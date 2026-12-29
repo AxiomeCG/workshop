@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Workshop kit</title>
+    <style>
+      @font-face { font-family: Inter; font-weight: 400; src: url('/modules/@fontsource/inter/files/inter-latin-400-normal.woff2'); }
+      @font-face { font-family: Inter; font-weight: 600; src: url('/modules/@fontsource/inter/files/inter-latin-600-normal.woff2'); }
+      :root { --paper: #f5f6f7; --ink: #1e232d; --soft: #66707d; --fine: #eceef0; --bold: #dfe3e6; }
+      * { box-sizing: border-box; margin: 0; }
+      body { width: 2000px; padding: 60px; color: var(--ink); font: 400 19px/1.45 Inter, sans-serif; font-variant-numeric: tabular-nums; background: var(--paper); }
+      header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 28px; }
+      h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+      main {
+        display: grid; grid-template-columns: repeat(6, 1fr); grid-template-rows: 470px 470px 440px 440px;
+        grid-template-areas: 'd d d d o o' 'd d d d g g' 'a a b b c c' 'e e f f h h';
+        border-top: 1px solid var(--bold); border-left: 1px solid var(--bold);
+      }
+      figure {
+        position: relative; border-right: 1px solid var(--bold); border-bottom: 1px solid var(--bold);
+        background: linear-gradient(var(--fine) 1px, transparent 1px) 0 -1px / 100% 40px, linear-gradient(90deg, var(--fine) 1px, transparent 1px) -1px 0 / 40px 100%;
+      }
+      canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+      figcaption { position: absolute; left: 22px; right: 22px; bottom: 16px; display: flex; gap: 12px; align-items: baseline; }
+      b { font-weight: 600; }
+      i, span { color: var(--soft); font-style: normal; }
+      figcaption span { margin-left: auto; }
+    </style>
+    <script type="importmap">
+      { "imports": { "three": "/modules/three/build/three.module.js", "three/addons/": "/modules/three/examples/jsm/" } }
+    </script>
+  </head>
+  <body>
+    <header>
+      <h1>Workshop kit</h1>
+      <span id="total"></span>
+    </header>
+    <main></main>
+    <script type="module">
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+      /** Each frame is drawn this many times larger, then reduced. */
+      const FINER = 2;
+      const BIRCH = '#d8bd94';
+
+      const kit = await (await fetch('/kit/manifest.json')).json();
+      const assets = Object.fromEntries(kit.assets.map((one) => [one.id, one]));
+      const { seat } = assets['workshop-dummy'].anchors;
+      const { grasp } = assets['workshop-hand'].anchors;
+
+      /** Wooden rods, [radius, length], where the anchors of the manifest say that the actor touches something. */
+      const stool = [
+        { rod: [0.165, 0.028], at: [seat[0], seat[1] - 0.014, seat[2]] },
+        ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, z]) => ({ rod: [0.013, seat[1] - 0.028], at: [seat[0] + x * 0.095, (seat[1] - 0.028) / 2, seat[2] + z * 0.095] })),
+      ];
+      const bar = [{ rod: [0.015, 0.16], at: grasp, turn: [0, 0, 90] }];
+
+      /** What each frame shows. `from` is where the eye is, seen from the model. Angles are in degrees, `span` is in meters. */
+      const FRAMES = [
+        { area: 'd', id: 'workshop-dummy', from: [0, 0.09, 1], floor: true, note: 'at rest, and seated by Sit', facts: ['bones', 'clips', 'weight'], items: [{ turn: [0, 24, 0], at: [-0.58, 0, 0] }, { clip: 'Sit', turn: [0, -41, 0], at: [0.54, 0, 0], props: stool }] },
+        { area: 'o', id: 'workshop-hand', from: [-0.35, 0.75, 0.75], span: 0.165, note: 'Open', facts: ['bones', 'weight'], items: [{ clip: 'Open', turn: [0, -90, 0] }] },
+        { area: 'g', id: 'workshop-hand', from: [-0.75, 0.3, 0.6], span: 0.165, note: 'Grasp, a bar of 30 mm', facts: ['clips'], items: [{ clip: 'Grasp', turn: [0, -90, 0], props: bar }] },
+        { area: 'a', id: 'drill-driver', from: [-0.62, 0.3, 0.85], items: [{ turn: [0, 180, 90] }] },
+        { area: 'b', id: 'circular-saw', from: [-0.62, 0.36, 0.85], items: [{ turn: [0, 180, 0] }] },
+        { area: 'c', id: 'miter-saw', from: [0.66, 0.46, 0.85], items: [{}] },
+        { area: 'e', id: 'orbital-sander', from: [-0.62, 0.3, 0.85], items: [{ turn: [0, 180, 0] }] },
+        { area: 'f', id: 'jigsaw', from: [-0.62, 0.3, 0.85], items: [{ turn: [0, 180, 0] }] },
+        { area: 'h', id: 'bar-clamp', from: [-0.42, 0.24, 0.9], items: [{}] },
+      ];
+
+      /** A white studio with a dark floor. In the dark room that Three.js has, metal looks like slate. */
+      function studio() {
+        const room = new THREE.Scene();
+        const paint = (color, light = 1) => new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(light), side: THREE.DoubleSide });
+        room.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), paint('#dcdfe3')));
+        for (const [width, height, light, ...at] of [[9, 6, 1.8, -4, 7, 4], [5, 7, 1.26, 8, 2, 3], [12, 2, 1.44, 0, 3, -8]]) {
+          const lamp = new THREE.Mesh(new THREE.PlaneGeometry(width, height), paint('#ffffff', light));
+          lamp.position.set(...at);
+          lamp.lookAt(0, 0, 0);
+          room.add(lamp);
+        }
+        const ground = new THREE.Mesh(new THREE.CircleGeometry(9.5, 48).rotateX(-Math.PI / 2), paint('#4a5058'));
+        ground.position.y = -3;
+        return room.add(ground);
+      }
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer.toneMapping = THREE.NeutralToneMapping;
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      const environment = new THREE.PMREMGenerator(renderer).fromScene(studio(), 0.04).texture;
+      const loader = new GLTFLoader();
+
+      function place(node, at = [0, 0, 0], turn = [0, 0, 0]) {
+        node.position.set(...at);
+        node.rotation.set(...turn.map(THREE.MathUtils.degToRad), 'YXZ');
+        return node;
+      }
+
+      /** A model of the kit, at rest or at the end of a clip, with what it touches. */
+      async function make({ id, clip, at, turn, props = [] }) {
+        const { scene, animations } = await loader.loadAsync(`/kit/${assets[id].file}`);
+        if (clip) {
+          const action = new THREE.AnimationMixer(scene).clipAction(THREE.AnimationClip.findByName(animations, clip)).setLoop(THREE.LoopOnce);
+          action.clampWhenFinished = true;
+          action.play().getMixer().setTime(action.getClip().duration);
+        }
+        const rods = props.map(({ rod: [radius, length], ...prop }) =>
+          place(new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 64), new THREE.MeshStandardMaterial({ color: BIRCH, roughness: 0.6 })), prop.at, prop.turn),
+        );
+        const group = place(new THREE.Group().add(scene, ...rods), at, turn);
+        group.traverse((node) => (node.castShadow = node.receiveShadow = true));
+        return group;
+      }
+
+      /** Draws one frame. The eye is far away, and everything fits, unless `span` gives the height of the view in meters. */
+      async function draw(canvas, { id, items, from, floor = false, span }) {
+        const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+        const scene = new THREE.Scene();
+        scene.environment = environment;
+        scene.environmentIntensity = 0.9;
+        scene.add(...(await Promise.all(items.map((item) => make({ id, ...item })))));
+        scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(scene, true);
+        const [centre, size] = [box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3()).length()];
+
+        const eye = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, size * 8);
+        eye.position.copy(centre).addScaledVector(new THREE.Vector3(...from).normalize(), size * 3);
+        eye.lookAt(centre);
+        eye.updateMatrixWorld();
+        const seen = new THREE.Box3();
+        scene.traverse((node) => {
+          const points = node.geometry?.attributes.position;
+          for (let i = 0; i < (points?.count ?? 0); i++) seen.expandByPoint(new THREE.Vector3().fromBufferAttribute(points, i).applyMatrix4(node.matrixWorld).applyMatrix4(eye.matrixWorldInverse));
+        });
+        // The caption takes the bottom of the frame.
+        const [free, low] = [height - 118, 26 / height];
+        const half = (span ?? Math.max(seen.max.y - seen.min.y, ((seen.max.x - seen.min.x) * free) / (width - 100))) * (height / free) * 0.5;
+        const [x, y] = [(seen.min.x + seen.max.x) / 2, (seen.min.y + seen.max.y) / 2 - half * low];
+        Object.assign(eye, { left: x - (half * width) / height, right: x + (half * width) / height, top: y + half, bottom: y - half });
+        eye.updateProjectionMatrix();
+
+        const sun = new THREE.DirectionalLight('#ffffff', 0.95);
+        sun.position.copy(centre).addScaledVector(new THREE.Vector3(-0.3, 1.35, 0.8).normalize(), size * 1.5);
+        sun.target.position.copy(centre);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(4096, 4096);
+        Object.assign(sun.shadow.camera, { left: -size * 0.62, right: size * 0.62, top: size * 0.62, bottom: -size * 0.62, near: size * 0.1, far: size * 3 });
+        Object.assign(sun.shadow, { radius: 5, bias: -0.0001, normalBias: size * 0.0006 });
+        scene.add(sun, sun.target);
+        if (floor) {
+          const ground = new THREE.Mesh(new THREE.PlaneGeometry(50, 50).rotateX(-Math.PI / 2), new THREE.ShadowMaterial({ opacity: 0.14 }));
+          ground.receiveShadow = true;
+          scene.add(ground);
+        }
+        [canvas.width, canvas.height] = [width * FINER, height * FINER];
+        renderer.setSize(canvas.width, canvas.height, false);
+        renderer.render(scene, eye);
+        canvas.getContext('2d').drawImage(renderer.domElement, 0, 0);
+      }
+
+      const weights = Object.fromEntries(await Promise.all(kit.assets.map(async ({ id, file }) => [id, (await (await fetch(`/kit/${file}`)).blob()).size / 1000])));
+      const kB = (n) => `${Math.round(n)} kB`;
+      document.querySelector('#total').textContent = `${kit.assets.length} glTF 2.0 files, ${kB(Object.values(weights).reduce((a, b) => a + b))} in all. Meters, Y up. MIT.`;
+      for (const frame of FRAMES) {
+        const { name, animatedNodes, animations } = assets[frame.id];
+        const facts = { bones: `${animatedNodes.length} bones`, clips: animations.join(', '), nodes: animatedNodes.join(', '), weight: kB(weights[frame.id]) };
+        const figure = document.createElement('figure');
+        figure.style.gridArea = frame.area;
+        figure.innerHTML = '<canvas></canvas><figcaption><b></b><i></i><span></span></figcaption>';
+        const write = (tag, text = '') => (figure.querySelector(tag).textContent = text);
+        write('b', name);
+        write('i', frame.note);
+        write('span', (frame.facts ?? ['nodes', 'weight']).map((one) => facts[one]).join(' \u00b7 '));
+        document.querySelector('main').append(figure);
+        await draw(figure.querySelector('canvas'), frame);
+      }
+      await document.fonts.ready;
+      document.body.dataset.ready = 'yes';
+    </script>
+  </body>
+</html>

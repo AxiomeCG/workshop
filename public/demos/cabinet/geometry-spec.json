@@ -1,0 +1,451 @@
+{
+  "id": "cabinet",
+  "name": "Wall Cabinet",
+  "version": 1,
+  "license": "MIT",
+  "copyright": "2026 Adam Naili",
+  "units": {
+    "mesh": "meters-yup",
+    "dimensions": "mm"
+  },
+  "frame": "Every file is in the frame of the assembled cabinet, door shut: no part has a place of its own. The bottom is at y = 0, x = 0 and z = 0 are in the middle, the door looks to +Z.",
+  "boundsMm": {
+    "width": 400.0,
+    "depth": 320.0,
+    "height": 520.0
+  },
+  "boundsM": {
+    "min": [
+      -0.2,
+      0.0,
+      -0.16
+    ],
+    "max": [
+      0.2,
+      0.52,
+      0.16
+    ]
+  },
+  "materials": {
+    "birch-ply-18": {
+      "color": "#DEBE8C",
+      "roughness": 0.62,
+      "metalness": 0,
+      "densityKgM3": 680
+    },
+    "birch-ply-6": {
+      "color": "#D4B280",
+      "roughness": 0.62,
+      "metalness": 0,
+      "densityKgM3": 680
+    },
+    "oak-solid": {
+      "color": "#A67646",
+      "roughness": 0.55,
+      "metalness": 0,
+      "densityKgM3": 720
+    }
+  },
+  "parts": [
+    {
+      "id": "bottom-panel",
+      "name": "Bottom panel",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/bottom-panel.glb",
+      "nodes": {
+        "bottom-panel": "birch-ply-18"
+      },
+      "dimensionsMm": {
+        "x": 364.0,
+        "y": 18.0,
+        "z": 300.0
+      },
+      "boundsM": {
+        "min": [
+          -0.182,
+          0.0,
+          -0.16
+        ],
+        "max": [
+          0.182,
+          0.018,
+          0.14
+        ]
+      },
+      "assembledCenterM": [
+        0.0,
+        0.009,
+        -0.01
+      ],
+      "volumeCm3": 1965.6,
+      "massKg": 1.3366
+    },
+    {
+      "id": "top-panel",
+      "name": "Top panel",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/top-panel.glb",
+      "nodes": {
+        "top-panel": "birch-ply-18"
+      },
+      "dimensionsMm": {
+        "x": 364.0,
+        "y": 18.0,
+        "z": 300.0
+      },
+      "boundsM": {
+        "min": [
+          -0.182,
+          0.502,
+          -0.16
+        ],
+        "max": [
+          0.182,
+          0.52,
+          0.14
+        ]
+      },
+      "assembledCenterM": [
+        0.0,
+        0.511,
+        -0.01
+      ],
+      "volumeCm3": 1965.6,
+      "massKg": 1.3366
+    },
+    {
+      "id": "side-left",
+      "name": "Left side",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/side-left.glb",
+      "nodes": {
+        "side-left": "birch-ply-18"
+      },
+      "dimensionsMm": {
+        "x": 18.0,
+        "y": 520.0,
+        "z": 300.0
+      },
+      "boundsM": {
+        "min": [
+          -0.2,
+          0.0,
+          -0.16
+        ],
+        "max": [
+          -0.182,
+          0.52,
+          0.14
+        ]
+      },
+      "assembledCenterM": [
+        -0.191,
+        0.26,
+        -0.01
+      ],
+      "volumeCm3": 2807.068,
+      "massKg": 1.9088
+    },
+    {
+      "id": "side-right",
+      "name": "Right side",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/side-right.glb",
+      "nodes": {
+        "side-right": "birch-ply-18"
+      },
+      "dimensionsMm": {
+        "x": 18.0,
+        "y": 520.0,
+        "z": 300.0
+      },
+      "boundsM": {
+        "min": [
+          0.182,
+          0.0,
+          -0.16
+        ],
+        "max": [
+          0.2,
+          0.52,
+          0.14
+        ]
+      },
+      "assembledCenterM": [
+        0.191,
+        0.26,
+        -0.01
+      ],
+      "volumeCm3": 2808.0,
+      "massKg": 1.9094
+    },
+    {
+      "id": "shelf",
+      "name": "Middle shelf",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/shelf.glb",
+      "nodes": {
+        "shelf": "birch-ply-18"
+      },
+      "dimensionsMm": {
+        "x": 364.0,
+        "y": 18.0,
+        "z": 284.0
+      },
+      "boundsM": {
+        "min": [
+          -0.182,
+          0.251,
+          -0.154
+        ],
+        "max": [
+          0.182,
+          0.269,
+          0.13
+        ]
+      },
+      "assembledCenterM": [
+        0.0,
+        0.26,
+        -0.012
+      ],
+      "volumeCm3": 1860.768,
+      "massKg": 1.2653
+    },
+    {
+      "id": "back-panel",
+      "name": "Back panel",
+      "group": "carcass",
+      "materialId": "birch-ply-6",
+      "file": "parts/back-panel.glb",
+      "nodes": {
+        "back-panel": "birch-ply-6"
+      },
+      "dimensionsMm": {
+        "x": 364.0,
+        "y": 484.0,
+        "z": 6.0
+      },
+      "boundsM": {
+        "min": [
+          -0.182,
+          0.018,
+          -0.16
+        ],
+        "max": [
+          0.182,
+          0.502,
+          -0.154
+        ]
+      },
+      "assembledCenterM": [
+        0.0,
+        0.26,
+        -0.157
+      ],
+      "volumeCm3": 1057.056,
+      "massKg": 0.7188
+    },
+    {
+      "id": "door",
+      "name": "Door",
+      "group": "door",
+      "materialId": "birch-ply-18",
+      "file": "parts/door.glb",
+      "nodes": {
+        "door": "birch-ply-18",
+        "DoorKnob": "oak-solid"
+      },
+      "dimensionsMm": {
+        "x": 396.0,
+        "y": 516.0,
+        "z": 18.0
+      },
+      "boundsM": {
+        "min": [
+          -0.198,
+          0.002,
+          0.142
+        ],
+        "max": [
+          0.198,
+          0.518,
+          0.16
+        ]
+      },
+      "assembledCenterM": [
+        0.0,
+        0.26,
+        0.151
+      ],
+      "volumeCm3": 3622.68,
+      "massKg": 2.4635
+    }
+  ],
+  "doorJoint": {
+    "id": "door-hinge",
+    "name": "Door hinge",
+    "type": "revolute",
+    "partIds": [
+      "door"
+    ],
+    "axis": [
+      0,
+      -1,
+      0
+    ],
+    "pivotM": [
+      -0.194,
+      0.26,
+      0.151
+    ],
+    "minDeg": 0,
+    "maxDeg": 105.0,
+    "defaultDeg": 0,
+    "minClearanceMm": 1.513,
+    "note": "A positive angle opens the door towards +Z, by the right-hand rule about `axis`. In Three.js, with the door in a group at `pivotM`: rotation.y = -angle. The axis is in the left edge of the door, 4 mm from its left face and at half its thickness."
+  },
+  "hinges": [
+    {
+      "id": "hinge-bottom",
+      "kind": "cup-hinge-35",
+      "file": "kit/hardware/cup-hinge-35.glb",
+      "positionM": [
+        -0.177,
+        0.11,
+        0.136
+      ],
+      "rotationDeg": [
+        0,
+        0,
+        0
+      ],
+      "mirrorX": false,
+      "attach": {
+        "Cup": "door",
+        "Arm": "side-left"
+      },
+      "cupCenterM": [
+        -0.169,
+        0.11,
+        0.142
+      ],
+      "cupBoreMm": {
+        "diameter": 35.2,
+        "depth": 12.5
+      },
+      "cupScrewsM": [
+        [
+          -0.163,
+          0.086,
+          0.142
+        ],
+        [
+          -0.163,
+          0.134,
+          0.142
+        ]
+      ],
+      "plateScrewsM": [
+        [
+          -0.182,
+          0.094,
+          0.098
+        ],
+        [
+          -0.182,
+          0.126,
+          0.098
+        ]
+      ]
+    },
+    {
+      "id": "hinge-top",
+      "kind": "cup-hinge-35",
+      "file": "kit/hardware/cup-hinge-35.glb",
+      "positionM": [
+        -0.177,
+        0.41,
+        0.136
+      ],
+      "rotationDeg": [
+        0,
+        0,
+        0
+      ],
+      "mirrorX": false,
+      "attach": {
+        "Cup": "door",
+        "Arm": "side-left"
+      },
+      "cupCenterM": [
+        -0.169,
+        0.41,
+        0.142
+      ],
+      "cupBoreMm": {
+        "diameter": 35.2,
+        "depth": 12.5
+      },
+      "cupScrewsM": [
+        [
+          -0.163,
+          0.386,
+          0.142
+        ],
+        [
+          -0.163,
+          0.434,
+          0.142
+        ]
+      ],
+      "plateScrewsM": [
+        [
+          -0.182,
+          0.394,
+          0.098
+        ],
+        [
+          -0.182,
+          0.426,
+          0.098
+        ]
+      ]
+    }
+  ],
+  "hingeMotion": {
+    "cup": "Goes with the door, about `doorJoint.pivotM`.",
+    "arm": "Stays on the side of the cabinet: no motion at all.",
+    "pinOffsetMm": {
+      "x": 17.0,
+      "z": -15.0
+    },
+    "pinTravelMm": 35.97,
+    "note": "The pin of the file is not the axis of the door: about that pin the door would cut into the side. A real hinge has links that carry the cup from one to the other, and the file has none. So the cup leaves the arm as the door opens, by `pinTravelMm` when it is wide open. Do not turn `Arm` back about its pin here: its plate would leave the side."
+  },
+  "handle": {
+    "type": "oak knob in a milled dish",
+    "partId": "door",
+    "node": "DoorKnob",
+    "centerM": [
+      0.15,
+      0.11,
+      0.16
+    ],
+    "normal": [
+      0,
+      0,
+      1
+    ],
+    "knobDiameterMm": 22.5,
+    "dishDiameterMm": 64.0,
+    "dishDepthMm": 11.0,
+    "distanceToAxisMm": 344.0,
+    "note": "With the door shut. It turns with the door. The knob is flush with the front."
+  }
+}

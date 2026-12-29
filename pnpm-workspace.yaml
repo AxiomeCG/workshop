@@ -1,0 +1,8 @@
+# @classcad/client and @classcad/sdkjs 3.0.0 depend on @classcad/api-js, which is not on npm: ClassCAD only publishes
+# it as a tarball on its own CDN (https://awvstatic.com/classcad/download/…). pnpm 11 blocks such a source for a
+# dependency of a dependency, and has no exception per package: the setting is on or off for the whole project.
+#
+# What still protects the install: pnpm-lock.yaml pins the address and the hash of that tarball, so install with
+# --frozen-lockfile. When the lockfile changes, check that awvstatic.com is still the only `tarball:` address in it.
+# Remove this setting once @classcad/api-js is on npm.
+blockExoticSubdeps: false

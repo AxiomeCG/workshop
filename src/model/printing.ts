@@ -1,0 +1,43 @@
+/** A part as a 3D printer makes it: the plate it stands on, its layers and the outline of each. */
+
+import type { BufferGeometry } from 'three';
+import type { PrinterId, PrintSpec } from './assemblySchema';
+
+export const PRINTERS: Record<PrinterId, { label: string; widthMm: number; depthMm: number }> = {
+  'bambu-a1': { label: 'Bambu A1 / P1 / X1', widthMm: 256, depthMm: 256 },
+  'prusa-mk4': { label: 'Prusa MK4', widthMm: 250, depthMm: 210 },
+};
+
+/** How long the whole print takes on screen. */
+export const LAYERS_S = 14;
+
+export const layerCount = (heightMm: number, { layerHeightMm }: PrintSpec): number => Math.ceil(heightMm / layerHeightMm - 1e-6);
+
+/** How many layers are down, `clockS` after the print began. */
+export const layerAt = (clockS: number, total: number): number => Math.round(total * Math.min(1, Math.max(0, clockS / LAYERS_S)));
+export const clockOfLayer = (layer: number, total: number): number => (layer / total) * LAYERS_S;
+
+/** `Layer 142 / 490 · 18 g PLA · 52 min · 0 supports`. */
+export function printReadout(layer: number, total: number, { grams, filament, printMinutes, supports }: PrintSpec): string {
+  return `Layer ${layer} / ${total} · ${grams} g ${filament.split(' ')[0]} · ${printMinutes} min · ${supports ? 'with supports' : '0 supports'}`;
+}
+
+/** Where a mesh crosses the height `y`: pairs of points, one pair for each triangle that goes through it. */
+export function sliceAt(geometry: BufferGeometry, y: number): Float32Array {
+  const position = geometry.getAttribute('position');
+  const index = geometry.getIndex();
+  const count = index ? index.count : position.count;
+  const segments: number[] = [];
+  for (let i = 0; i < count; i += 3) {
+    const corners = [0, 1, 2].map((k) => (index ? index.getX(i + k) : i + k)) as [number, number, number];
+    const over = corners.map((corner) => position.getY(corner) > y);
+    if (over[0] === over[1] && over[1] === over[2]) continue;
+    for (const k of [0, 1, 2]) {
+      const [a, b] = [corners[k]!, corners[(k + 1) % 3]!];
+      if (over[k] === over[(k + 1) % 3]) continue;
+      const share = (y - position.getY(a)) / (position.getY(b) - position.getY(a));
+      segments.push(position.getX(a) + share * (position.getX(b) - position.getX(a)), y, position.getZ(a) + share * (position.getZ(b) - position.getZ(a)));
+    }
+  }
+  return Float32Array.from(segments);
+}

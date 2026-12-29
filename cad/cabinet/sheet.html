@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Wall Cabinet</title>
+    <style>
+      @font-face { font-family: Inter; font-weight: 400; src: url('/modules/@fontsource/inter/files/inter-latin-400-normal.woff2'); }
+      @font-face { font-family: Inter; font-weight: 600; src: url('/modules/@fontsource/inter/files/inter-latin-600-normal.woff2'); }
+      :root { --paper: #f5f6f7; --ink: #1e232d; --soft: #5c6673; --fine: #eceef0; --bold: #dfe3e6; --signal: #e10600; }
+      * { box-sizing: border-box; margin: 0; }
+      body { width: 1800px; padding: 54px; color: var(--ink); font: 400 19px/1.45 Inter, sans-serif; font-variant-numeric: tabular-nums; background: var(--paper); }
+      header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 26px; }
+      h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+      main { display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 560px; border-top: 1px solid var(--bold); border-left: 1px solid var(--bold); }
+      figure {
+        position: relative; border-right: 1px solid var(--bold); border-bottom: 1px solid var(--bold);
+        background: linear-gradient(var(--fine) 1px, transparent 1px) 0 -1px / 100% 40px, linear-gradient(90deg, var(--fine) 1px, transparent 1px) -1px 0 / 40px 100%;
+      }
+      figure.big { grid-column: span 2; grid-row: span 2; }
+      canvas, svg { position: absolute; inset: 0; width: 100%; height: calc(100% - 92px); }
+      svg text { fill: var(--ink); font: 600 17px Inter, sans-serif; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--paper); stroke-width: 7px; }
+      figcaption { position: absolute; left: 22px; right: 22px; bottom: 14px; }
+      figcaption div { color: var(--soft); font-size: 17px; }
+      b { font-weight: 600; }
+      span { color: var(--soft); }
+    </style>
+    <script type="importmap">
+      { "imports": { "three": "/modules/three/build/three.module.js", "three/addons/": "/modules/three/examples/jsm/" } }
+    </script>
+  </head>
+  <body>
+    <header><h1>Wall Cabinet</h1><span id="total"></span></header>
+    <main></main>
+    <script type="module">
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+      const FINER = 2;
+      const RADIANS = Math.PI / 180;
+      const spec = await (await fetch('/cabinet/geometry-spec.json')).json();
+      const { doorJoint: joint, hinges, handle } = spec;
+      const loader = new GLTFLoader();
+      const models = Object.fromEntries(await Promise.all(spec.parts.map(async ({ id, file }) => [id, (await loader.loadAsync(`/cabinet/${file}`)).scene])));
+      const hinge = (await loader.loadAsync('/hardware/cup-hinge-35.glb')).scene;
+
+      /** `open` in degrees. `apart` moves each part, in meters. The camera looks from `from` to `at`, `high` meters high. */
+      const VIEWS = [
+        { big: true, name: 'Open by 75°', note: `${hinges.length} concealed hinges Ø 35 mm on the left side, middle shelf, back of 6 mm`, open: 75, from: [0.62, 0.42, 1], at: [-0.035, 0.215, 0.1], high: 0.78 },
+        { name: 'Shut', note: 'Door 396 × 516 × 18 mm, oak knob in a milled dish', open: 0, from: [0.5, 0.32, 1], at: [0, 0.275, 0], high: 0.72, sizes: [[[-0.2, 0.52, 0.16], [0.2, 0.52, 0.16], '400', [0, -46]], [[-0.2, 0, 0.16], [-0.2, 0.52, 0.16], '520', [-40, 0]], [[0.2, 0.52, 0.16], [0.2, 0.52, -0.16], '320', [16, -44]]] },
+        { plan: true, name: 'The axis, from above', note: `pivotM = [${joint.pivotM.map((v) => v.toFixed(3)).join(', ')}], ${joint.minClearanceMm.toFixed(1)} mm clear up to ${joint.maxDeg}°` },
+        { name: 'Seven parts', note: 'Bottom, top, two sides, shelf, back, door', open: 0, from: [0.75, 0.5, 1], at: [0.02, 0.27, 0.06], high: 1.06, hideHinges: true,
+          apart: { 'top-panel': [0, 0.16, 0], 'bottom-panel': [0, -0.12, 0], 'side-left': [-0.14, 0, 0], 'side-right': [0.14, 0, 0], 'back-panel': [0, 0, -0.3], door: [0, 0, 0.36] } },
+        { name: 'Back of the door', note: `Cups at y = ${hinges.map(({ positionM }) => positionM[1] * 1000).join(' and ')} mm, open by 105°`, open: 105, from: [1, 0.3, 0.42], at: [-0.16, 0.26, 0.16], high: 0.78 },
+        { name: 'Handle', note: `Knob Ø ${handle.knobDiameterMm} mm in a dish Ø ${handle.dishDiameterMm} × ${handle.dishDepthMm} mm, flush with the door`, open: 0, from: [0.35, 0.45, 1], at: [handle.centerM[0] - 0.01, handle.centerM[1] - 0.012, 0.16], high: 0.16 },
+      ];
+
+      function studio() {
+        const room = new THREE.Scene();
+        const paint = (color, light = 1) => new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(light), side: THREE.DoubleSide });
+        room.add(new THREE.Mesh(new THREE.SphereGeometry(10, 48, 24), paint('#c4c8cd')));
+        for (const [width, height, light, ...place] of [[9, 6, 2.2, -4, 7, 4], [5, 7, 1.5, 8, 2, 3], [12, 2, 1.4, 0, 3, -8]]) {
+          const lamp = new THREE.Mesh(new THREE.PlaneGeometry(width, height), paint('#ffffff', light));
+          lamp.position.set(...place);
+          lamp.lookAt(0, 0, 0);
+          room.add(lamp);
+        }
+        return room;
+      }
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer.toneMapping = THREE.NeutralToneMapping;
+      renderer.shadowMap.enabled = true;
+      const environment = new THREE.PMREMGenerator(renderer).fromScene(studio(), 0.03).texture;
+
+      /** The cabinet as the spec tells it: the door and the cups turn about `pivotM`, the arms stay. */
+      function cabinet({ open, apart = {}, hideHinges }) {
+        const all = new THREE.Group();
+        const pivot = new THREE.Vector3(...joint.pivotM);
+        const leaf = new THREE.Group();
+        leaf.position.copy(pivot);
+        leaf.quaternion.setFromAxisAngle(new THREE.Vector3(...joint.axis), open * RADIANS);
+        const inside = new THREE.Group();
+        inside.position.copy(pivot).negate();
+        all.add(leaf.add(inside));
+        for (const [id, model] of Object.entries(models)) {
+          const part = model.clone();
+          part.position.set(...(apart[id] ?? [0, 0, 0]));
+          (joint.partIds.includes(id) ? inside : all).add(part);
+        }
+        for (const { positionM } of hideHinges ? [] : hinges) {
+          for (const [name, home] of [['Cup', inside], ['Arm', all]]) {
+            const piece = hinge.getObjectByName(name).clone();
+            piece.position.set(...positionM);
+            home.add(piece);
+          }
+        }
+        return all;
+      }
+
+      function draw(figure, view) {
+        const { clientWidth: width, clientHeight: height } = figure.querySelector('canvas');
+        const scene = new THREE.Scene().add(cabinet(view));
+        scene.traverse((node) => (node.castShadow = node.receiveShadow = true));
+        scene.environment = environment;
+        scene.environmentIntensity = 0.62;
+        const at = new THREE.Vector3(...view.at);
+        const eye = new THREE.PerspectiveCamera(18, width / height, 0.05, 20);
+        eye.position.copy(at).addScaledVector(new THREE.Vector3(...view.from).normalize(), view.high / 2 / Math.tan(9 * RADIANS));
+        eye.lookAt(at);
+        eye.updateMatrixWorld();
+        const sun = new THREE.DirectionalLight('#fffaf2', 2.1);
+        sun.position.set(0.7, 1.35, 1.5);
+        sun.target.position.set(0, 0.2, 0);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(4096, 4096);
+        Object.assign(sun.shadow.camera, { left: -0.9, right: 0.9, top: 0.9, bottom: -0.9, near: 0.1, far: 4 });
+        Object.assign(sun.shadow, { radius: 4, normalBias: 0.0008 });
+        scene.add(sun, sun.target);
+        const canvas = figure.querySelector('canvas');
+        [canvas.width, canvas.height] = [width * FINER, height * FINER];
+        renderer.setSize(canvas.width, canvas.height, false);
+        renderer.render(scene, eye);
+        canvas.getContext('2d').drawImage(renderer.domElement, 0, 0);
+        const on = (p) => {
+          const q = new THREE.Vector3(...p).project(eye);
+          return [((q.x + 1) / 2) * width, ((1 - q.y) / 2) * height];
+        };
+        const line = (a, b) => `<line stroke="#e10600" stroke-width="1.5" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" />`;
+        figure.querySelector('svg').innerHTML = (view.sizes ?? []).map(([p, q, label, push]) => {
+          const [a, b] = [on(p), on(q)];
+          const [c, d] = [a, b].map((e) => [e[0] + push[0], e[1] + push[1]]);
+          return line(a, c) + line(b, d) + line(c, d) + `<text x="${(c[0] + d[0]) / 2}" y="${(c[1] + d[1]) / 2}">${label}</text>`;
+        }).join('');
+      }
+
+      /** Around the axis, 4 pixels for a millimeter: x to the right, the front of the cabinet down. */
+      function plan(figure) {
+        const scale = 4.4;
+        const of = (id) => spec.parts.find((part) => part.id === id).boundsM;
+        const [side, door] = [of('side-left'), of('door')];
+        const [px, , pz] = joint.pivotM.map((v) => v * 1000);
+        const at = (x, z) => [150 + (x + 200) * scale, 60 + (z - 118) * scale];
+        const quad = ({ min, max }, look, degrees = 0) => {
+          const [c, s] = [Math.cos(degrees * RADIANS), Math.sin(degrees * RADIANS)];
+          const points = [[min[0], min[2]], [max[0], min[2]], [max[0], max[2]], [min[0], max[2]]].map(([x, z]) => {
+            const [u, v] = [x * 1000 - px, z * 1000 - pz];
+            return at(px + u * c - v * s, pz + u * s + v * c).join(',');
+          });
+          return `<polygon points="${points.join(' ')}" ${look} />`;
+        };
+        const ghost = 'fill="#debe8c" fill-opacity="0.28" stroke="#a67646" stroke-width="1.5"';
+        const [cx, cy] = at(px, pz);
+        const label = (x, y, text) => `<text x="${x}" y="${y}">${text}</text>`;
+        const canvas = figure.querySelector('svg');
+        canvas.innerHTML = `<clipPath id="frame"><rect x="0" y="0" width="${figure.clientWidth}" height="${figure.clientHeight - 92}" /></clipPath><g clip-path="url(#frame)">
+          ${[105, 90, 45].map((angle) => quad(door, ghost, angle)).join('')}
+          ${quad(door, 'fill="#debe8c" stroke="#8a5f33" stroke-width="2"')}
+          ${quad(side, 'fill="#c9a673" stroke="#8a5f33" stroke-width="2"')}</g>
+          <circle cx="${cx}" cy="${cy}" r="6" fill="#e10600" />
+          <path d="M${cx},${cy} L${cx - 60},${cy - 18}" stroke="#e10600" stroke-width="1.5" />
+          ${label(cx - 88, cy - 24, 'pivotM')}
+          ${label(...at(-191, 124), 'side')}${label(...at(-130, 151), '0°')}${label(...at(-141, 200), '45°')}${label(...at(-189, 200), '90°')}${label(...at(-216, 200), '105°')}`;
+      }
+
+      for (const view of VIEWS) {
+        const figure = document.createElement('figure');
+        if (view.big) figure.className = 'big';
+        figure.innerHTML = '<canvas></canvas><svg></svg><figcaption><b></b><div></div></figcaption>';
+        figure.querySelector('b').textContent = view.name;
+        figure.querySelector('div').textContent = view.note;
+        document.querySelector('main').append(figure);
+        if (view.plan) plan(figure);
+        else draw(figure, view);
+      }
+      const { width, depth, height } = spec.boundsMm;
+      document.querySelector('#total').textContent = `${width} × ${depth} × ${height} mm, birch plywood 18 mm, ${spec.parts.length} glTF 2.0 files. Full size, meters, Y up. MIT.`;
+      await document.fonts.ready;
+      document.body.dataset.ready = 'yes';
+    </script>
+  </body>
+</html>

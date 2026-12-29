@@ -1,0 +1,46 @@
+{
+  "name": "workshop",
+  "version": "0.1.0",
+  "description": "Build it, Try it and Inspect any parametric CAD assembly in the browser.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "check:model": "node scripts/check-model.ts",
+    "workshop:serve": "node scripts/serve-workshop.ts",
+    "workshop:mcp": "node mcp/workshop-mcp.ts"
+  },
+  "dependencies": {
+    "@classcad/client": "3.0.0",
+    "@classcad/react": "3.0.0",
+    "@classcad/sdkjs": "3.0.0",
+    "@fontsource/barlow-condensed": "5.3.1",
+    "@fontsource/inter": "5.3.2",
+    "@fontsource/jetbrains-mono": "5.3.1",
+    "@react-three/drei": "10.7.9",
+    "@react-three/fiber": "9.8.2",
+    "box3d-wasm": "0.2.0",
+    "lucide-react": "1.94.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "three": "0.188.0",
+    "three-stdlib": "2.36.1"
+  },
+  "devDependencies": {
+    "@testing-library/react": "16.3.3",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.188.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "jsdom": "31.3.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}

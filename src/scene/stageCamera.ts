@@ -1,0 +1,88 @@
+/** Where to look from at each stage of the build. */
+
+import { Box3, Ray, Vector3 } from 'three';
+import { printedParts, type Manifest, type TimelineStage } from '../model/assemblySchema';
+import { isWallStage, operationGroups } from '../model/buildTimeline';
+import type { CutPlan } from '../model/cutPlan';
+import { benchBounds, layoutBench } from './benchLayout';
+import type { CameraPose } from './cameraHome';
+import { BED_TOP_M } from './LaserScene';
+import { PLATE_TOP_M } from './PrintScene';
+import { headOf, turnOf } from './HardwareItems';
+import { wallShot } from './WallMountScene';
+import { closeUpOf, isBored, onBench, partOf, setUpBounds, setUpFor } from './setUp';
+
+export type Shot = {
+  /** What must be in the picture; the size of the view then decides how far the camera stands. */
+  bounds: Box3 | null;
+  direction?: Vector3;
+  /** Room around it: 1 is none. */
+  framing?: number;
+  /** Asked for by the manifest, for a view wider than it is high. */
+  pose?: CameraPose;
+};
+
+/** Boards lie flat: they are read from above. */
+const OVER_THE_BENCH = new Vector3(0.16, 0.92, 0.72).normalize();
+/** Closer, and higher: the pencil line and the chips are on the upper face. */
+const AT_THE_HOLE = new Vector3(0.42, 0.66, 1).normalize();
+const AT_THE_BENCH = new Vector3(0.5, 0.62, 1).normalize();
+/** High enough to read the lines on the sheet, and low enough to see the beam under the head. */
+const AT_THE_BED = new Vector3(0.36, 0.72, 0.9).normalize();
+const AT_THE_PLATE = new Vector3(0.62, 0.6, 1).normalize();
+/** Around the part: the whole plate at first, then the print. */
+const PLATE_ROOM_M = { 'print-bed': 0.125, 'print-layers': 0.05 };
+
+/** Whether a board that is there by this step stands between a slot and the eye, as the front of a drawer does. */
+function isHidden({ parts, steps }: Manifest, step: number, { at, normal }: { at: Vector3; normal: Vector3 }, direction: Vector3): boolean {
+  const here = new Set(steps.filter((one) => one.step <= step).flatMap(({ partIds }) => partIds));
+  const sight = new Ray(at.clone().addScaledVector(normal, 0.002), direction);
+  return parts.some(({ id, dimensionsMm: { x, y, z }, assembledCenterM }) => here.has(id) && sight.intersectsBox(new Box3().setFromCenterAndSize(new Vector3(...assembledCenterM), new Vector3(x, y, z).multiplyScalar(0.001))));
+}
+
+/**
+ * The shot of a stage; null bounds mean the model itself. `group` is the set-up shown, for the stages that have one piece at a time, and
+ * `working` whether its tool is there already: a screwdriver is only looked at once the boards have come in.
+ */
+export function shotOf(manifest: Manifest, plan: CutPlan, stage: TimelineStage, group: number, working = true): Shot {
+  const pose = stage.camera && { position: new Vector3(...stage.camera.position), target: new Vector3(...stage.camera.target) };
+  if (isWallStage(stage)) return wallShot(manifest, group);
+  if (stage.phase === 'assemble') {
+    const turned = working ? (operationGroups(stage)[group] ?? []).flatMap((one) => (one.toolId === 'screwdriver' && 'hardwareId' in one ? (manifest.hardware ?? []).filter(({ id }) => id === one.hardwareId) : [])) : [];
+    if (turned.length === 0) return { bounds: null, pose };
+    const heads = turned.map(headOf);
+    // On the side of the slot, from the open front, and level with a board that comes down: from above, it would hide its own cams.
+    const bolt = new Vector3(1, 0, 0).applyQuaternion(turnOf(turned[0]!));
+    const direction = heads[0]!.normal.clone().multiplyScalar(0.55).add(new Vector3(0, bolt.y > 0.5 ? 0.02 : 0.25, 1)).normalize();
+    // The one in front, with the length of the tool: the others are behind it.
+    const nearest = heads.reduce((best, one) => (one.at.z > best.at.z ? one : best));
+    if (isHidden(manifest, stage.step!, nearest, direction)) return { bounds: null, pose };
+    const bounds = new Box3().setFromPoints([nearest.at, nearest.at.clone().addScaledVector(nearest.normal, 0.11), nearest.at.clone().addScaledVector(bolt, 0.04)]).expandByScalar(0.03);
+    return { bounds, direction, framing: 1.05 };
+  }
+  if (stage.phase === 'prep') {
+    const operations = operationGroups(stage)[group];
+    const id = operations && partOf(operations);
+    const part = manifest.parts.find((candidate) => candidate.id === id);
+    const first = operations?.[0];
+    if (!part || !first || !('partId' in first)) return { bounds: null, pose };
+    const setUp = setUpFor(first, part);
+    if (!isBored(first)) return { bounds: setUpBounds(setUp), direction: AT_THE_BENCH, framing: 1.12, pose };
+    const holes = operations.flatMap((one) => ('atLocalM' in one ? [onBench(setUp, one.atLocalM)] : []));
+    return { bounds: closeUpOf(holes), direction: AT_THE_HOLE, framing: 1.02, pose };
+  }
+  if (stage.phase === 'print-bed' || stage.phase === 'print-layers') {
+    const room = PLATE_ROOM_M[stage.phase];
+    const tall = Math.max(...printedParts(manifest).map(({ dimensionsMm }) => dimensionsMm.y)) / 1000;
+    // Room for the head over the last layer.
+    const over = stage.phase === 'print-layers' ? 0.03 : 0;
+    return { bounds: new Box3(new Vector3(-room, 0, -room), new Vector3(room, PLATE_TOP_M + tall + over, room)), direction: AT_THE_PLATE, framing: 1.04, pose };
+  }
+  if (stage.phase === 'laser-bed' || stage.phase === 'laser-cut') {
+    const [halfW, halfD] = manifest.laserSpec!.bedMm.map((side) => side / 2000 + 0.02) as [number, number];
+    // Room for the gantry over the sheet.
+    const over = stage.phase === 'laser-cut' ? 0.07 : 0.01;
+    return { bounds: new Box3(new Vector3(-halfW, 0, -halfD), new Vector3(halfW, BED_TOP_M + over, halfD)), direction: AT_THE_BED, framing: 1.02, pose };
+  }
+  return { bounds: benchBounds(layoutBench(manifest, plan)), direction: OVER_THE_BENCH, framing: 1.03, pose };
+}

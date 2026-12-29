@@ -1,0 +1,1535 @@
+{
+  "schemaVersion": "1.0",
+  "id": "wall-cabinet",
+  "name": "Wall Cabinet",
+  "subtitle": "Birch plywood, one shelf, one door on concealed hinges",
+  "source": {
+    "engine": "python",
+    "sessionHint": "Rebuild with cad/cabinet/build_cabinet.py. The places are those of geometry-spec.json."
+  },
+  "units": {
+    "mesh": "meters-yup",
+    "dimensions": "mm"
+  },
+  "boundsMm": {
+    "width": 400.0,
+    "depth": 320.0,
+    "height": 520.0
+  },
+  "materials": {
+    "birch-ply-18": {
+      "name": "Birch plywood 18 mm",
+      "color": "#DEBE8C",
+      "roughness": 0.62,
+      "metalness": 0,
+      "densityKgM3": 680,
+      "youngsModulusMPa": 9500,
+      "yieldStrengthMPa": 38,
+      "unitCostEur": 48
+    },
+    "birch-ply-6": {
+      "name": "Birch plywood 6 mm",
+      "color": "#D4B280",
+      "roughness": 0.62,
+      "metalness": 0,
+      "densityKgM3": 680,
+      "youngsModulusMPa": 9500,
+      "yieldStrengthMPa": 38,
+      "unitCostEur": 22
+    },
+    "oak-solid": {
+      "name": "Solid oak",
+      "color": "#A67646",
+      "roughness": 0.55,
+      "metalness": 0,
+      "densityKgM3": 720,
+      "youngsModulusMPa": 11000,
+      "yieldStrengthMPa": 45,
+      "unitCostEur": 5
+    }
+  },
+  "parts": [
+    {
+      "id": "bottom-panel",
+      "name": "Bottom panel",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/bottom-panel.glb",
+      "dimensionsMm": {
+        "x": 364.0,
+        "y": 18.0,
+        "z": 300.0
+      },
+      "volumeCm3": 1965.6,
+      "massKg": 1.3366,
+      "assembledCenterM": [0.0, 0.009, -0.01],
+      "explodeOffsetM": [0, -0.08, 0],
+      "insertOffsetM": [0.25, 0, 0]
+    },
+    {
+      "id": "top-panel",
+      "name": "Top panel",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/top-panel.glb",
+      "dimensionsMm": {
+        "x": 364.0,
+        "y": 18.0,
+        "z": 300.0
+      },
+      "volumeCm3": 1965.6,
+      "massKg": 1.3366,
+      "assembledCenterM": [0.0, 0.511, -0.01],
+      "explodeOffsetM": [0, 0.12, 0],
+      "insertOffsetM": [0.25, 0, 0]
+    },
+    {
+      "id": "side-left",
+      "name": "Left side",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/side-left.glb",
+      "dimensionsMm": {
+        "x": 18.0,
+        "y": 520.0,
+        "z": 300.0
+      },
+      "volumeCm3": 2807.068,
+      "massKg": 1.9088,
+      "assembledCenterM": [-0.191, 0.26, -0.01],
+      "explodeOffsetM": [-0.15, 0, 0],
+      "insertOffsetM": [0, 0, 0],
+      "notes": "Carries both hinge plates, 37 mm behind its front edge."
+    },
+    {
+      "id": "side-right",
+      "name": "Right side",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/side-right.glb",
+      "dimensionsMm": {
+        "x": 18.0,
+        "y": 520.0,
+        "z": 300.0
+      },
+      "volumeCm3": 2808.0,
+      "massKg": 1.9094,
+      "assembledCenterM": [0.191, 0.26, -0.01],
+      "explodeOffsetM": [0.15, 0, 0],
+      "insertOffsetM": [0.25, 0, 0]
+    },
+    {
+      "id": "shelf",
+      "name": "Middle shelf",
+      "group": "carcass",
+      "materialId": "birch-ply-18",
+      "file": "parts/shelf.glb",
+      "dimensionsMm": {
+        "x": 364.0,
+        "y": 18.0,
+        "z": 284.0
+      },
+      "volumeCm3": 1860.768,
+      "massKg": 1.2653,
+      "assembledCenterM": [0.0, 0.26, -0.012],
+      "explodeOffsetM": [0, 0, 0.06],
+      "insertOffsetM": [0.25, 0, 0],
+      "notes": "Set back 10 mm from the front edges."
+    },
+    {
+      "id": "back-panel",
+      "name": "Back panel",
+      "group": "carcass",
+      "materialId": "birch-ply-6",
+      "file": "parts/back-panel.glb",
+      "dimensionsMm": {
+        "x": 364.0,
+        "y": 484.0,
+        "z": 6.0
+      },
+      "volumeCm3": 1057.056,
+      "massKg": 0.7188,
+      "assembledCenterM": [0.0, 0.26, -0.157],
+      "explodeOffsetM": [0, 0, -0.18],
+      "insertOffsetM": [0, 0, -0.2],
+      "notes": "Between the sides, against the shelf."
+    },
+    {
+      "id": "door",
+      "name": "Door",
+      "group": "door",
+      "materialId": "birch-ply-18",
+      "file": "parts/door.glb",
+      "dimensionsMm": {
+        "x": 396.0,
+        "y": 516.0,
+        "z": 18.0
+      },
+      "volumeCm3": 3622.68,
+      "massKg": 2.4635,
+      "assembledCenterM": [0.0, 0.26, 0.151],
+      "explodeOffsetM": [0, 0, 0.22],
+      "insertOffsetM": [0, 0, 0.22],
+      "notes": "Two cups Ø 35 mm, 12.5 mm deep. Oak knob Ø 22.5 mm, flush in a milled dish. 2 mm gap on every side."
+    }
+  ],
+  "joints": [
+    {
+      "id": "door-hinge",
+      "name": "Door",
+      "type": "revolute",
+      "classcadConstraint": "v1.assembly.revolute",
+      "partIds": [
+        "door"
+      ],
+      "axis": [0, -1, 0],
+      "pivotM": [-0.194, 0.26, 0.151],
+      "minDeg": 0,
+      "maxDeg": 105.0,
+      "defaultDeg": 0
+    }
+  ],
+  "hardware": [
+    {
+      "id": "dowel-bottom-left-1",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [-0.174, 0.009, 0.09],
+      "rotationDeg": [0, 0, 90],
+      "attachToPartId": "bottom-panel",
+      "step": 1
+    },
+    {
+      "id": "dowel-bottom-left-2",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [-0.174, 0.009, -0.01],
+      "rotationDeg": [0, 0, 90],
+      "attachToPartId": "bottom-panel",
+      "step": 1
+    },
+    {
+      "id": "dowel-bottom-left-3",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [-0.174, 0.009, -0.11],
+      "rotationDeg": [0, 0, 90],
+      "attachToPartId": "bottom-panel",
+      "step": 1
+    },
+    {
+      "id": "dowel-shelf-left-1",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [-0.174, 0.26, 0.09],
+      "rotationDeg": [0, 0, 90],
+      "attachToPartId": "shelf",
+      "step": 2
+    },
+    {
+      "id": "dowel-shelf-left-2",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [-0.174, 0.26, -0.01],
+      "rotationDeg": [0, 0, 90],
+      "attachToPartId": "shelf",
+      "step": 2
+    },
+    {
+      "id": "dowel-shelf-left-3",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [-0.174, 0.26, -0.11],
+      "rotationDeg": [0, 0, 90],
+      "attachToPartId": "shelf",
+      "step": 2
+    },
+    {
+      "id": "dowel-top-left-1",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [-0.174, 0.511, 0.09],
+      "rotationDeg": [0, 0, 90],
+      "attachToPartId": "top-panel",
+      "step": 2
+    },
+    {
+      "id": "dowel-top-left-2",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [-0.174, 0.511, -0.01],
+      "rotationDeg": [0, 0, 90],
+      "attachToPartId": "top-panel",
+      "step": 2
+    },
+    {
+      "id": "dowel-top-left-3",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [-0.174, 0.511, -0.11],
+      "rotationDeg": [0, 0, 90],
+      "attachToPartId": "top-panel",
+      "step": 2
+    },
+    {
+      "id": "dowel-bottom-right-1",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [0.174, 0.009, 0.09],
+      "rotationDeg": [0, 0, -90],
+      "attachToPartId": "side-right",
+      "step": 3
+    },
+    {
+      "id": "dowel-bottom-right-2",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [0.174, 0.009, -0.01],
+      "rotationDeg": [0, 0, -90],
+      "attachToPartId": "side-right",
+      "step": 3
+    },
+    {
+      "id": "dowel-bottom-right-3",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [0.174, 0.009, -0.11],
+      "rotationDeg": [0, 0, -90],
+      "attachToPartId": "side-right",
+      "step": 3
+    },
+    {
+      "id": "dowel-shelf-right-1",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [0.174, 0.26, 0.09],
+      "rotationDeg": [0, 0, -90],
+      "attachToPartId": "side-right",
+      "step": 3
+    },
+    {
+      "id": "dowel-shelf-right-2",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [0.174, 0.26, -0.01],
+      "rotationDeg": [0, 0, -90],
+      "attachToPartId": "side-right",
+      "step": 3
+    },
+    {
+      "id": "dowel-shelf-right-3",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [0.174, 0.26, -0.11],
+      "rotationDeg": [0, 0, -90],
+      "attachToPartId": "side-right",
+      "step": 3
+    },
+    {
+      "id": "dowel-top-right-1",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [0.174, 0.511, 0.09],
+      "rotationDeg": [0, 0, -90],
+      "attachToPartId": "side-right",
+      "step": 3
+    },
+    {
+      "id": "dowel-top-right-2",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [0.174, 0.511, -0.01],
+      "rotationDeg": [0, 0, -90],
+      "attachToPartId": "side-right",
+      "step": 3
+    },
+    {
+      "id": "dowel-top-right-3",
+      "kind": "dowel-8x40",
+      "name": "Dowel",
+      "positionM": [0.174, 0.511, -0.11],
+      "rotationDeg": [0, 0, -90],
+      "attachToPartId": "side-right",
+      "step": 3
+    },
+    {
+      "id": "screw-back-1",
+      "kind": "wood-screw-4x40",
+      "name": "Screw of the back",
+      "positionM": [-0.12, 0.26, -0.158],
+      "rotationDeg": [-90, 0, 0],
+      "attachToPartId": "back-panel",
+      "step": 4
+    },
+    {
+      "id": "screw-back-2",
+      "kind": "wood-screw-4x40",
+      "name": "Screw of the back",
+      "positionM": [0, 0.26, -0.158],
+      "rotationDeg": [-90, 0, 0],
+      "attachToPartId": "back-panel",
+      "step": 4
+    },
+    {
+      "id": "screw-back-3",
+      "kind": "wood-screw-4x40",
+      "name": "Screw of the back",
+      "positionM": [0.12, 0.26, -0.158],
+      "rotationDeg": [-90, 0, 0],
+      "attachToPartId": "back-panel",
+      "step": 4
+    },
+    {
+      "id": "hinge-bottom",
+      "kind": "cup-hinge-35",
+      "name": "Concealed hinge Ø 35 mm",
+      "positionM": [-0.177, 0.11, 0.136],
+      "rotationDeg": [0, 0, 0],
+      "attachToPartId": "door",
+      "jointId": "door-hinge",
+      "step": 5
+    },
+    {
+      "id": "hinge-top",
+      "kind": "cup-hinge-35",
+      "name": "Concealed hinge Ø 35 mm",
+      "positionM": [-0.177, 0.41, 0.136],
+      "rotationDeg": [0, 0, 0],
+      "attachToPartId": "door",
+      "jointId": "door-hinge",
+      "step": 5
+    }
+  ],
+  "loadZones": [
+    {
+      "id": "top-load",
+      "name": "Top panel",
+      "partId": "top-panel",
+      "surfaceCenterM": [0, 0.52, -0.01],
+      "spanMm": 364,
+      "widthMm": 300,
+      "thicknessMm": 18,
+      "supportType": "simply-supported"
+    },
+    {
+      "id": "shelf-load",
+      "name": "Middle shelf",
+      "partId": "shelf",
+      "surfaceCenterM": [0, 0.269, -0.012],
+      "spanMm": 364,
+      "widthMm": 284,
+      "thicknessMm": 18,
+      "supportType": "simply-supported"
+    }
+  ],
+  "wallMount": {
+    "anchorsM": [
+      [-0.14, 0.46, -0.16],
+      [0.14, 0.46, -0.16]
+    ],
+    "bottomEdgeY": 0,
+    "wallZ": -0.16,
+    "defaultWall": "placo-ba13"
+  },
+  "steps": [
+    {
+      "step": 1,
+      "title": "Join the bottom to the left side",
+      "description": "Lay the left side on its outer face. Glue three dowels and press the bottom panel into it, front edges flush.",
+      "partIds": [
+        "side-left",
+        "bottom-panel"
+      ],
+      "fasteners": "3 × dowel 8 × 40 mm, wood glue",
+      "tip": "The plates of the hinges go on the left side: keep that face up."
+    },
+    {
+      "step": 2,
+      "title": "Add the shelf and the top",
+      "description": "Glue the dowels of the shelf and of the top the same way. The shelf stands 10 mm behind the front edges.",
+      "partIds": [
+        "shelf",
+        "top-panel"
+      ],
+      "fasteners": "6 × dowel 8 × 40 mm, wood glue"
+    },
+    {
+      "step": 3,
+      "title": "Close the right side",
+      "description": "Lower the right side onto the nine dowels, and clamp the carcass until the glue is dry.",
+      "partIds": [
+        "side-right"
+      ],
+      "fasteners": "9 × dowel 8 × 40 mm, wood glue",
+      "tip": "Both diagonals of the carcass must measure the same."
+    },
+    {
+      "step": 4,
+      "title": "Close the back",
+      "description": "Push the back panel in from behind until it touches the shelf. Glue its edges and screw it to the shelf.",
+      "partIds": [
+        "back-panel"
+      ],
+      "fasteners": "3 × wood screw 4 × 40 mm, wood glue"
+    },
+    {
+      "step": 5,
+      "title": "Hang the door",
+      "description": "Press the hinge cups into the door and screw the hinge plates to the left side, 110 and 410 mm above the floor. Clip the hinges on, and set the gap to 2 mm all around with their screws.",
+      "partIds": [
+        "door"
+      ],
+      "fasteners": "2 × concealed hinge Ø 35 mm, 105°, with plates",
+      "tip": "Open the door to 105° once before you hang the cabinet: the hinges must not rub."
+    }
+  ],
+  "bom": [
+    {
+      "category": "panel",
+      "name": "Sides",
+      "spec": "Birch plywood 18 mm, 520 × 300 mm",
+      "qty": 2,
+      "unit": "pcs",
+      "estCostEur": 14.8,
+      "partIds": [
+        "side-left",
+        "side-right"
+      ]
+    },
+    {
+      "category": "panel",
+      "name": "Top and bottom panels",
+      "spec": "Birch plywood 18 mm, 364 × 300 mm",
+      "qty": 2,
+      "unit": "pcs",
+      "estCostEur": 10.4,
+      "partIds": [
+        "top-panel",
+        "bottom-panel"
+      ]
+    },
+    {
+      "category": "panel",
+      "name": "Middle shelf",
+      "spec": "Birch plywood 18 mm, 364 × 284 mm",
+      "qty": 1,
+      "unit": "pcs",
+      "estCostEur": 4.9,
+      "partIds": [
+        "shelf"
+      ]
+    },
+    {
+      "category": "panel",
+      "name": "Door",
+      "spec": "Birch plywood 18 mm, 516 × 396 mm",
+      "qty": 1,
+      "unit": "pcs",
+      "estCostEur": 9.8,
+      "partIds": [
+        "door"
+      ]
+    },
+    {
+      "category": "panel",
+      "name": "Back panel",
+      "spec": "Birch plywood 6 mm, 484 × 364 mm",
+      "qty": 1,
+      "unit": "pcs",
+      "estCostEur": 3.9,
+      "partIds": [
+        "back-panel"
+      ]
+    },
+    {
+      "category": "hardware",
+      "name": "Concealed hinges",
+      "spec": "Ø 35 mm, 105°, with plates",
+      "qty": 2,
+      "unit": "pcs",
+      "estCostEur": 5.8
+    },
+    {
+      "category": "hardware",
+      "name": "Oak knob",
+      "spec": "Solid oak, Ø 22.5 mm",
+      "qty": 1,
+      "unit": "pcs",
+      "estCostEur": 2.5
+    },
+    {
+      "category": "hardware",
+      "name": "Dowels",
+      "spec": "Beech, 8 × 40 mm",
+      "qty": 18,
+      "unit": "pcs",
+      "estCostEur": 1.8
+    },
+    {
+      "category": "hardware",
+      "name": "Wood screws",
+      "spec": "4 × 40 mm",
+      "qty": 3,
+      "unit": "pcs",
+      "estCostEur": 0.3
+    },
+    {
+      "category": "finish",
+      "name": "Wood glue",
+      "spec": "PVA D3",
+      "qty": 80,
+      "unit": "ml",
+      "estCostEur": 1.8
+    },
+    {
+      "category": "finish",
+      "name": "Hardwax oil",
+      "spec": "Matte, clear",
+      "qty": 125,
+      "unit": "ml",
+      "estCostEur": 9.5
+    }
+  ],
+  "timeline": [
+    {
+      "phase": "prep",
+      "title": "Bore the hinges, drill, sand",
+      "description": "Bore the cups first, with the door face down: 12.5 mm deep, never through. Then every hole at its place, while the pieces are flat.",
+      "operations": [
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.169, -0.15, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Forstner bit, cups of the hinges",
+          "diameterMm": 35,
+          "depthMm": 12.5
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.169, 0.15, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Forstner bit, cups of the hinges",
+          "diameterMm": 35,
+          "depthMm": 12.5
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.163, -0.174, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the hinge cups",
+          "diameterMm": 3,
+          "depthMm": 10
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.163, -0.126, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the hinge cups",
+          "diameterMm": 3,
+          "depthMm": 10
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.163, 0.126, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the hinge cups",
+          "diameterMm": 3,
+          "depthMm": 10
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.163, 0.174, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the hinge cups",
+          "diameterMm": 3,
+          "depthMm": 10
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, -0.166, 0.108],
+          "normal": [1, 0, 0],
+          "callout": "Screws of the hinge plates",
+          "diameterMm": 3,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, -0.134, 0.108],
+          "normal": [1, 0, 0],
+          "callout": "Screws of the hinge plates",
+          "diameterMm": 3,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.134, 0.108],
+          "normal": [1, 0, 0],
+          "callout": "Screws of the hinge plates",
+          "diameterMm": 3,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.166, 0.108],
+          "normal": [1, 0, 0],
+          "callout": "Screws of the hinge plates",
+          "diameterMm": 3,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, -0.251, 0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, -0.251, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, -0.251, -0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.0, 0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.0, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.0, -0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.251, 0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.251, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.251, -0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-right",
+          "atLocalM": [-0.009, -0.251, 0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-right",
+          "atLocalM": [-0.009, -0.251, 0.0],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-right",
+          "atLocalM": [-0.009, -0.251, -0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-right",
+          "atLocalM": [-0.009, 0.0, 0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-right",
+          "atLocalM": [-0.009, 0.0, 0.0],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-right",
+          "atLocalM": [-0.009, 0.0, -0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-right",
+          "atLocalM": [-0.009, 0.251, 0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-right",
+          "atLocalM": [-0.009, 0.251, 0.0],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "side-right",
+          "atLocalM": [-0.009, 0.251, -0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, inner face",
+          "diameterMm": 8,
+          "depthMm": 12
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "bottom-panel",
+          "atLocalM": [-0.182, 0.0, 0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "bottom-panel",
+          "atLocalM": [-0.182, 0.0, 0.0],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "bottom-panel",
+          "atLocalM": [-0.182, 0.0, -0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "bottom-panel",
+          "atLocalM": [0.182, 0.0, 0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "bottom-panel",
+          "atLocalM": [0.182, 0.0, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "bottom-panel",
+          "atLocalM": [0.182, 0.0, -0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "shelf",
+          "atLocalM": [-0.182, 0.0, 0.102],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "shelf",
+          "atLocalM": [-0.182, 0.0, 0.002],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "shelf",
+          "atLocalM": [-0.182, 0.0, -0.098],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "shelf",
+          "atLocalM": [0.182, 0.0, 0.102],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "shelf",
+          "atLocalM": [0.182, 0.0, 0.002],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "shelf",
+          "atLocalM": [0.182, 0.0, -0.098],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "top-panel",
+          "atLocalM": [-0.182, 0.0, 0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "top-panel",
+          "atLocalM": [-0.182, 0.0, 0.0],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "top-panel",
+          "atLocalM": [-0.182, 0.0, -0.1],
+          "normal": [-1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "top-panel",
+          "atLocalM": [0.182, 0.0, 0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "top-panel",
+          "atLocalM": [0.182, 0.0, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "top-panel",
+          "atLocalM": [0.182, 0.0, -0.1],
+          "normal": [1, 0, 0],
+          "callout": "Dowels, end of the panel",
+          "diameterMm": 8,
+          "depthMm": 29
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "back-panel",
+          "atLocalM": [-0.12, 0.0, -0.003],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the back, through",
+          "diameterMm": 4,
+          "depthMm": 6
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "back-panel",
+          "atLocalM": [0.0, 0.0, -0.003],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the back, through",
+          "diameterMm": 4,
+          "depthMm": 6
+        },
+        {
+          "kind": "drill",
+          "toolId": "drill-driver",
+          "partId": "back-panel",
+          "atLocalM": [0.12, 0.0, -0.003],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the back, through",
+          "diameterMm": 4,
+          "depthMm": 6
+        },
+        {
+          "kind": "sand",
+          "toolId": "orbital-sander",
+          "partId": "door",
+          "callout": "120, then 180, then 240 grit"
+        }
+      ]
+    },
+    {
+      "phase": "assemble",
+      "step": 1,
+      "title": "Join the bottom to the left side",
+      "operations": [
+        {
+          "kind": "fasten",
+          "toolId": "wood-glue",
+          "partId": "side-left",
+          "atLocalM": [0.009, -0.251, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Glue the dowels and the joint"
+        }
+      ]
+    },
+    {
+      "phase": "assemble",
+      "step": 2,
+      "title": "Add the shelf and the top",
+      "operations": [
+        {
+          "kind": "fasten",
+          "toolId": "wood-glue",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.0, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Glue the dowels and the joint"
+        },
+        {
+          "kind": "fasten",
+          "toolId": "wood-glue",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.251, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Glue the dowels and the joint"
+        }
+      ]
+    },
+    {
+      "phase": "assemble",
+      "step": 3,
+      "title": "Close the right side",
+      "operations": [
+        {
+          "kind": "fasten",
+          "toolId": "wood-glue",
+          "partId": "bottom-panel",
+          "atLocalM": [0.182, 0.0, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Glue the dowels and the end of the panel"
+        },
+        {
+          "kind": "fasten",
+          "toolId": "wood-glue",
+          "partId": "shelf",
+          "atLocalM": [0.182, 0.0, 0.002],
+          "normal": [1, 0, 0],
+          "callout": "Glue the dowels and the end of the panel"
+        },
+        {
+          "kind": "fasten",
+          "toolId": "wood-glue",
+          "partId": "top-panel",
+          "atLocalM": [0.182, 0.0, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Glue the dowels and the end of the panel"
+        },
+        {
+          "kind": "fasten",
+          "toolId": "mallet",
+          "partId": "side-right",
+          "atLocalM": [0.009, -0.2, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Knock the side home"
+        },
+        {
+          "kind": "fasten",
+          "toolId": "mallet",
+          "partId": "side-right",
+          "atLocalM": [0.009, 0.2, 0.0],
+          "normal": [1, 0, 0],
+          "callout": "Knock the side home"
+        },
+        {
+          "kind": "clamp",
+          "toolId": "bar-clamp",
+          "partIds": [
+            "side-left",
+            "shelf",
+            "side-right"
+          ],
+          "spanMm": 400,
+          "callout": "Until the glue is dry"
+        }
+      ]
+    },
+    {
+      "phase": "assemble",
+      "step": 4,
+      "title": "Close the back",
+      "operations": [
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "back-panel",
+          "atLocalM": [-0.12, 0.0, -0.003],
+          "normal": [0, 0, -1],
+          "callout": "Screws 4 × 40 mm, into the shelf"
+        },
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "back-panel",
+          "atLocalM": [0.0, 0.0, -0.003],
+          "normal": [0, 0, -1],
+          "callout": "Screws 4 × 40 mm, into the shelf"
+        },
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "back-panel",
+          "atLocalM": [0.12, 0.0, -0.003],
+          "normal": [0, 0, -1],
+          "callout": "Screws 4 × 40 mm, into the shelf"
+        }
+      ],
+      "camera": {
+        "position": [0.9, 0.8, -1.5],
+        "target": [0, 0.26, 0]
+      }
+    },
+    {
+      "phase": "assemble",
+      "step": 5,
+      "title": "Hang the door",
+      "operations": [
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, -0.166, 0.108],
+          "normal": [1, 0, 0],
+          "callout": "Screws of the hinge plates",
+          "beforeInsert": true
+        },
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, -0.134, 0.108],
+          "normal": [1, 0, 0],
+          "callout": "Screws of the hinge plates",
+          "beforeInsert": true
+        },
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.134, 0.108],
+          "normal": [1, 0, 0],
+          "callout": "Screws of the hinge plates",
+          "beforeInsert": true
+        },
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "side-left",
+          "atLocalM": [0.009, 0.166, 0.108],
+          "normal": [1, 0, 0],
+          "callout": "Screws of the hinge plates",
+          "beforeInsert": true
+        },
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.163, -0.174, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the hinge cups",
+          "beforeInsert": true
+        },
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.163, -0.126, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the hinge cups",
+          "beforeInsert": true
+        },
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.163, 0.126, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the hinge cups",
+          "beforeInsert": true
+        },
+        {
+          "kind": "fasten",
+          "toolId": "drill-driver",
+          "partId": "door",
+          "atLocalM": [-0.163, 0.174, -0.009],
+          "normal": [0, 0, -1],
+          "callout": "Screws of the hinge cups",
+          "beforeInsert": true
+        }
+      ]
+    }
+  ],
+  "tryIt": {
+    "environment": "grid",
+    "scenarios": [
+      {
+        "id": "open-door",
+        "name": "Open cabinet door",
+        "description": "Two fingers take the oak knob, open the door to 95° with 15 kg on the shelf, and close it again.",
+        "actor": {
+          "assetId": "workshop-hand",
+          "clip": "SidePinch",
+          "anchorM": [0.204, 0.1603, 0.2425],
+          "rotationYDeg": 180,
+          "followJointId": "door-hinge"
+        },
+        "actions": [
+          {
+            "atS": 0,
+            "kind": "set-wall",
+            "wall": "placo-ba13"
+          },
+          {
+            "atS": 0,
+            "kind": "actor-clip",
+            "clip": "Open"
+          },
+          {
+            "atS": 0.2,
+            "kind": "set-load",
+            "loadKg": 15,
+            "zoneId": "shelf-load"
+          },
+          {
+            "atS": 0.9,
+            "kind": "actor-clip",
+            "clip": "SidePinch"
+          },
+          {
+            "atS": 1.8,
+            "kind": "open-joint",
+            "jointId": "door-hinge",
+            "toDeg": 95
+          },
+          {
+            "atS": 4.8,
+            "kind": "close-joint",
+            "jointId": "door-hinge"
+          },
+          {
+            "atS": 6.8,
+            "kind": "actor-clip",
+            "clip": "Open"
+          }
+        ],
+        "assertions": [
+          {
+            "metric": "remainsStanding",
+            "op": "==",
+            "value": true,
+            "label": "Stays standing"
+          },
+          {
+            "metric": "maxTiltDeg",
+            "op": "<=",
+            "value": 3,
+            "label": "Tilt with the door at 95°"
+          },
+          {
+            "metric": "safetyFactor",
+            "op": ">=",
+            "value": 5,
+            "label": "Strength of the shelf"
+          },
+          {
+            "metric": "wallAnchorSafety",
+            "op": ">=",
+            "value": 1,
+            "label": "Anchors in the BA13"
+          }
+        ]
+      },
+      {
+        "id": "side-bump",
+        "name": "Side bump",
+        "description": "A dummy kneels on the left and shoves the side, with 15 kg on the shelf and the door shut.",
+        "actor": {
+          "assetId": "workshop-dummy",
+          "clip": "Push",
+          "anchorM": [-0.695, 0, 0],
+          "rotationYDeg": 90
+        },
+        "actions": [
+          {
+            "atS": 0,
+            "kind": "actor-clip",
+            "clip": "Idle"
+          },
+          {
+            "atS": 0.2,
+            "kind": "set-load",
+            "loadKg": 15,
+            "zoneId": "shelf-load"
+          },
+          {
+            "atS": 1,
+            "kind": "actor-clip",
+            "clip": "Push"
+          },
+          {
+            "atS": 2.1,
+            "kind": "push",
+            "direction": "side",
+            "multiplier": 2.5
+          }
+        ],
+        "assertions": [
+          {
+            "metric": "remainsStanding",
+            "op": "==",
+            "value": true,
+            "label": "Stays standing"
+          },
+          {
+            "metric": "maxTiltDeg",
+            "op": "<=",
+            "value": 12,
+            "label": "Tilt after the shove"
+          }
+        ]
+      },
+      {
+        "id": "wall-pull-out",
+        "name": "Wall pull-out test",
+        "description": "The door open, and up to 35 kg on the shelf. The anchors tear out of the BA13, and the cabinet falls. Then the same load on concrete, and on a timber rail.",
+        "actions": [
+          {
+            "atS": 0,
+            "kind": "set-wall",
+            "wall": "placo-ba13"
+          },
+          {
+            "atS": 0,
+            "kind": "open-joint",
+            "jointId": "door-hinge",
+            "toDeg": 95
+          },
+          {
+            "atS": 1.6,
+            "kind": "set-load",
+            "loadKg": 5,
+            "zoneId": "shelf-load"
+          },
+          {
+            "atS": 3.0,
+            "kind": "set-load",
+            "loadKg": 15,
+            "zoneId": "shelf-load"
+          },
+          {
+            "atS": 4.4,
+            "kind": "set-load",
+            "loadKg": 25,
+            "zoneId": "shelf-load"
+          },
+          {
+            "atS": 5.8,
+            "kind": "set-load",
+            "loadKg": 35,
+            "zoneId": "shelf-load"
+          },
+          {
+            "atS": 9,
+            "kind": "set-wall",
+            "wall": "concrete"
+          },
+          {
+            "atS": 12,
+            "kind": "set-wall",
+            "wall": "wood-studs"
+          }
+        ],
+        "assertions": [
+          {
+            "metric": "wallAnchorSafety",
+            "op": "<=",
+            "value": 1,
+            "wall": "placo-ba13",
+            "label": "BA13, 35 kg: over the limit"
+          },
+          {
+            "metric": "remainsStanding",
+            "op": "==",
+            "value": false,
+            "wall": "placo-ba13",
+            "label": "BA13: stays up"
+          },
+          {
+            "metric": "wallAnchorSafety",
+            "op": ">=",
+            "value": 2,
+            "wall": "concrete",
+            "label": "Concrete, same load"
+          },
+          {
+            "metric": "remainsStanding",
+            "op": "==",
+            "value": true,
+            "wall": "concrete",
+            "label": "Concrete: stays up"
+          },
+          {
+            "metric": "wallAnchorSafety",
+            "op": ">=",
+            "value": 2,
+            "wall": "wood-studs",
+            "label": "Timber rail, same load"
+          },
+          {
+            "metric": "remainsStanding",
+            "op": "==",
+            "value": true,
+            "wall": "wood-studs",
+            "label": "Timber rail: stays up"
+          }
+        ]
+      }
+    ]
+  }
+}

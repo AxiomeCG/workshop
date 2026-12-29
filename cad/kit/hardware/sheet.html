@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Workshop hardware</title>
+    <style>
+      @font-face { font-family: Inter; font-weight: 400; src: url('/modules/@fontsource/inter/files/inter-latin-400-normal.woff2'); }
+      @font-face { font-family: Inter; font-weight: 600; src: url('/modules/@fontsource/inter/files/inter-latin-600-normal.woff2'); }
+      :root { --paper: #f5f6f7; --ink: #1e232d; --soft: #5c6673; --fine: #eceef0; --bold: #dfe3e6; --signal: #e10600; }
+      * { box-sizing: border-box; margin: 0; }
+      body { width: 1800px; padding: 54px; color: var(--ink); font: 400 19px/1.45 Inter, sans-serif; font-variant-numeric: tabular-nums; background: var(--paper); }
+      header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 26px; }
+      h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+      main { display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 500px; border-top: 1px solid var(--bold); border-left: 1px solid var(--bold); }
+      figure {
+        position: relative; border-right: 1px solid var(--bold); border-bottom: 1px solid var(--bold);
+        background: linear-gradient(var(--fine) 1px, transparent 1px) 0 -1px / 100% 40px, linear-gradient(90deg, var(--fine) 1px, transparent 1px) -1px 0 / 40px 100%;
+      }
+      canvas, svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+      canvas.detail { inset: 18px auto auto 18px; width: 230px; height: 230px; border: 1px solid var(--bold); border-radius: 50%; background: var(--paper); }
+      svg line { stroke: var(--signal); stroke-width: 1.5; }
+      svg text { fill: var(--ink); font: 600 17px Inter, sans-serif; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--paper); stroke-width: 7px; }
+      figcaption { position: absolute; left: 22px; right: 22px; bottom: 14px; }
+      figcaption div { display: flex; justify-content: space-between; color: var(--soft); font-size: 17px; }
+      b { font-weight: 600; }
+      span { color: var(--soft); }
+    </style>
+    <script type="importmap">
+      { "imports": { "three": "/modules/three/build/three.module.js", "three/addons/": "/modules/three/examples/jsm/" } }
+    </script>
+  </head>
+  <body>
+    <header><h1>Workshop hardware</h1><span id="total"></span></header>
+    <main></main>
+    <script type="module">
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+      import { studio } from './studio.js';
+
+      const FINER = 2;
+      const kit = await (await fetch('/hardware/manifest.json')).json();
+      const only = new URLSearchParams(location.search).get('only');
+      const at = Number(new URLSearchParams(location.search).get('travel') ?? NaN);
+
+      /** `from` is where the eye is. `travel` opens the part, as the manifest tells it. `sizes` are lines in mm: from, to, label, and how far to push them, in pixels. */
+      const FRAMES = {
+        'drawer-slide-300': { from: [0.95, 0.5, 0.62], travel: 0.15, note: 'open by 150 mm', drop: 34, detail: { travel: 0, from: [0.32, 0.24, 1], around: [6.25, 0, 150], span: 43 }, sizes: [[[0, -17.5, -150], [0, -17.5, 150], '300', [0, 40]]] },
+        'cup-hinge-35': { from: [0.75, 0.55, -0.9], travel: 60, note: 'open by 60°', sizes: [[[26, -17.5, 18], [26, 17.5, 18], 'Ø 35', [-40, 0]]] },
+        'butt-hinge-40': { from: [0.5, 0.75, 0.8], turn: 180, travel: 90, note: 'around a corner, at 90°', sizes: [[[-20, -1.5, -15], [20, -1.5, -15], '40', [0, -60]]] },
+        'dowel-8x40': { from: [0.3, 0.25, 1], turn: -62, sizes: [[[-4, -20, 0], [-4, 20, 0], '40', [-26, -40]], [[-4, 20, 0], [4, 20, 0], 'Ø 8', [30, -16]]] },
+        'wood-screw-4x40': { from: [0.2, 0.62, 1], turn: -62, sizes: [[[-4, -40, 0], [-4, 0, 0], '40', [-26, -40]], [[-4, 0, 0], [4, 0, 0], 'Ø 8', [34, -18]]] },
+        'cam-lock-15': { from: [0.35, 0.85, 0.75], sizes: [[[-1.5, -11, 0], [32.5, -11, 0], '34', [0, 66]], [[-7.5, 0, 0], [7.5, 0, 0], 'Ø 15', [0, -84]]] },
+        'corner-bracket-30': { from: [0.75, 0.62, 0.8], sizes: [[[0, 0, 7.5], [30, 0, 7.5], '30', [-6, 36]], [[0, 0, 7.5], [0, 30, 7.5], '30', [-36, 0]], [[30, 0, 7.5], [30, 0, -7.5], '15', [30, 26]]] },
+        'threaded-insert-m4': { from: [0.45, 0.65, 0.85], sizes: [[[-3, -3, 0], [-3, 3, 0], '6', [-34, 0]], [[-3, 3, 0], [3, 3, 0], 'Ø 6', [0, -62]]] },
+        'wood-wedge-key': { from: [0.5, 0.4, 1], turn: -20, sizes: [[[-7, -22.5, 5], [-7, 22.5, 5], '45', [-40, -14]], [[-7, 22.5, 5], [7, 22.5, 5], '14', [12, -34]], [[7, 22.5, 5], [7, 22.5, -5], '10', [40, 14]]] },
+        'drawbore-peg': { from: [0.3, 0.45, 1], turn: -62, sizes: [[[-5, -24, 0], [-5, 24, 0], '48', [-26, -40]], [[-5, 24, 0], [5, 24, 0], 'Ø 10', [36, -20]]] },
+        'magnet-8x3': { from: [0.4, 0.6, 0.9], sizes: [[[-4, 1.5, 0], [4, 1.5, 0], 'Ø 8', [0, -84]], [[4, -1.5, 0], [4, 1.5, 0], '3', [38, 0]]] },
+      };
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer.toneMapping = THREE.NeutralToneMapping;
+      renderer.shadowMap.enabled = true;
+      const environment = new THREE.PMREMGenerator(renderer).fromScene(studio(), 0.03).texture;
+      const loader = new GLTFLoader();
+
+      function open(scene, { motion, axis, nodes }, value) {
+        const along = new THREE.Vector3(...axis);
+        for (const [name, factor] of Object.entries(nodes)) {
+          const node = scene.getObjectByName(name);
+          if (motion === 'slide') node.position.copy(along).multiplyScalar(value * factor);
+          else node.quaternion.setFromAxisAngle(along, THREE.MathUtils.degToRad(value * factor));
+        }
+      }
+
+      async function draw(figure, asset, { from, travel = 0, turn = 0, drop = 0, detail, sizes }) {
+        const [width, height] = [figure.clientWidth, figure.clientHeight];
+        const { scene: model } = await loader.loadAsync(`/hardware/${asset.file}`);
+        if (asset.travel) open(model, asset.travel, travel);
+        const holder = new THREE.Group().add(model);
+        holder.rotation.z = THREE.MathUtils.degToRad(turn);
+        holder.traverse((node) => (node.castShadow = node.receiveShadow = true));
+        const scene = new THREE.Scene().add(holder);
+        scene.environment = environment;
+        scene.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(scene, true);
+        const [centre, size] = [box.getCenter(new THREE.Vector3()), box.getSize(new THREE.Vector3()).length()];
+        const eye = new THREE.OrthographicCamera(-1, 1, 1, -1, size * 0.01, size * 8);
+        eye.position.copy(centre).addScaledVector(new THREE.Vector3(...from).normalize(), size * 3);
+        eye.lookAt(centre);
+        eye.updateMatrixWorld();
+        const seen = new THREE.Box3();
+        scene.traverse((node) => {
+          const points = node.geometry?.attributes.position;
+          for (let i = 0; i < (points?.count ?? 0); i++) seen.expandByPoint(new THREE.Vector3().fromBufferAttribute(points, i).applyMatrix4(node.matrixWorld).applyMatrix4(eye.matrixWorldInverse));
+        });
+        // The caption takes the bottom of the frame, and the sizes need room around the part.
+        const [free, low] = [height - 230, 36 / height];
+        const half = Math.max(seen.max.y - seen.min.y, ((seen.max.x - seen.min.x) * free) / (width - 170)) * (height / free) * 0.5;
+        const [x, y] = [(seen.min.x + seen.max.x) / 2, (seen.min.y + seen.max.y) / 2 - half * 2 * low + (half * 2 * drop) / height];
+        Object.assign(eye, { left: x - (half * width) / height, right: x + (half * width) / height, top: y + half, bottom: y - half });
+        eye.updateProjectionMatrix();
+
+        const sun = new THREE.DirectionalLight('#ffffff', 1.1);
+        sun.position.copy(centre).addScaledVector(new THREE.Vector3(-0.4, 1.35, 0.8 * Math.sign(from[2])).normalize(), size * 1.5);
+        sun.target.position.copy(centre);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(4096, 4096);
+        Object.assign(sun.shadow.camera, { left: -size * 0.6, right: size * 0.6, top: size * 0.6, bottom: -size * 0.6, near: size * 0.1, far: size * 3 });
+        Object.assign(sun.shadow, { radius: 3, normalBias: size * 0.0008 });
+        scene.add(sun, sun.target);
+        const canvas = figure.querySelector('canvas');
+        [canvas.width, canvas.height] = [width * FINER, height * FINER];
+        renderer.setSize(canvas.width, canvas.height, false);
+        renderer.render(scene, eye);
+        canvas.getContext('2d').drawImage(renderer.domElement, 0, 0);
+        if (detail) {
+          // A close view of the end, `span` millimeters high, at a travel of its own.
+          const lens = figure.insertBefore(Object.assign(document.createElement('canvas'), { className: 'detail', width: 460, height: 460 }), figure.querySelector('svg'));
+          const near = new THREE.OrthographicCamera(...[-1, 1, 1, -1].map((v) => (v * detail.span) / 2000), size * 0.01, size * 8);
+          const target = new THREE.Vector3(...detail.around).divideScalar(1000);
+          near.position.copy(target).addScaledVector(new THREE.Vector3(...detail.from).normalize(), size * 3);
+          near.lookAt(target);
+          open(model, asset.travel, detail.travel);
+          renderer.setSize(460, 460, false);
+          renderer.render(scene, near);
+          lens.getContext('2d').drawImage(renderer.domElement, 0, 0);
+        }
+
+        const on = (p) => {
+          const q = new THREE.Vector3(...p).divideScalar(1000).applyMatrix4(holder.matrixWorld).project(eye);
+          return [((q.x + 1) / 2) * width, ((1 - q.y) / 2) * height];
+        };
+        const line = (a, b) => `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" />`;
+        figure.querySelector('svg').innerHTML = sizes.map(([p, q, label, push]) => {
+          const [a, b] = [on(p), on(q)];
+          const [c, d] = [a, b].map((e) => [e[0] + push[0], e[1] + push[1]]);
+          return line(a, c) + line(b, d) + line(c, d) + `<text x="${(c[0] + d[0]) / 2}" y="${(c[1] + d[1]) / 2}">${label}</text>`;
+        }).join('');
+      }
+
+      let weight = 0;
+      for (const asset of kit.assets.filter(({ id }) => (only ? id === only : FRAMES[id]))) {
+        const frame = { ...FRAMES[asset.id], ...(Number.isNaN(at) ? {} : { travel: at }) };
+        const size = (await (await fetch(`/hardware/${asset.file}`)).blob()).size / 1000;
+        weight += size;
+        const figure = document.createElement('figure');
+        figure.innerHTML = '<canvas></canvas><svg></svg><figcaption><b></b><div><i style="font-style: normal"></i><span></span></div></figcaption>';
+        figure.querySelector('b').textContent = asset.name;
+        figure.querySelector('i').textContent = [`${asset.nominalMm.join(' × ')} mm`, frame.note].filter(Boolean).join(', ');
+        figure.querySelector('span').textContent = `${size.toFixed(1)} kB`;
+        document.querySelector('main').append(figure);
+        await draw(figure, asset, frame);
+      }
+      document.querySelector('#total').textContent = `${Object.keys(FRAMES).length} glTF 2.0 files, ${Math.round(weight)} kB in all. Full size, meters, Y up. MIT.`;
+      await document.fonts.ready;
+      document.body.dataset.ready = 'yes';
+    </script>
+  </body>
+</html>

@@ -1,0 +1,751 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Workshop Assembly Manifest (v1)",
+  "description": "Open interchange contract between CAD engines (ClassCAD, CadQuery) and Workshop (Build it, Try it, Inspect). All lengths in assembly.json use millimeters for human/BOM display, while 3D positions/vectors use meters in right-handed Y-up Three.js coordinates with floor at y = 0.",
+  "type": "object",
+  "required": ["schemaVersion", "id", "name", "units", "boundsMm", "materials", "parts", "joints", "loadZones", "steps", "bom"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "id": { "type": "string" },
+    "name": { "type": "string" },
+    "subtitle": { "type": "string" },
+    "source": {
+      "type": "object",
+      "properties": {
+        "engine": { "type": "string", "description": "e.g. classcad" },
+        "ofbFile": { "type": "string" },
+        "stepFile": { "type": "string" },
+        "sessionHint": { "type": "string" }
+      }
+    },
+    "manufacturing": {
+      "enum": ["woodwork", "fdm-print", "laser-cut"],
+      "default": "woodwork",
+      "description": "Optional. How the model is made. `woodwork`: boards, saws and tools. `fdm-print`: Build it shows the plate of a 3D printer and the layers, and offers an STL. `laser-cut`: Build it shows a sheet on the bed of a laser, engraves and cuts it, and offers an SVG. Every part is printed or cut but those of the group `hardware`, which are bought."
+    },
+    "printSpec": {
+      "type": "object",
+      "description": "Goes with `fdm-print`, which needs it.",
+      "required": ["printer", "filament", "grams", "printMinutes", "layerHeightMm", "supports"],
+      "properties": {
+        "printer": { "enum": ["bambu-a1", "prusa-mk4"], "description": "The plate shown at first: 256 × 256 mm (Bambu A1, P1, X1) or 250 × 210 mm (Prusa MK4)." },
+        "filament": { "type": "string", "description": "Its kind comes first, e.g. PLA Crystal." },
+        "grams": { "type": "number", "exclusiveMinimum": 0 },
+        "printMinutes": { "type": "number", "exclusiveMinimum": 0 },
+        "layerHeightMm": { "type": "number", "exclusiveMinimum": 0 },
+        "supports": { "type": "boolean" }
+      }
+    },
+    "laserSpec": { "$ref": "#/$defs/laserSpec" },
+    "hardware": {
+      "type": "array",
+      "description": "Optional. Bought parts drawn at their place, at full size. They come in at their step in Build it, and move with their part or their joint in Try it. They are to be seen: their weight and their shape are not in the physics.",
+      "items": { "$ref": "#/$defs/hardwareItem" }
+    },
+    "units": {
+      "type": "object",
+      "required": ["mesh", "dimensions"],
+      "properties": {
+        "mesh": { "const": "meters-yup" },
+        "dimensions": { "const": "mm" }
+      }
+    },
+    "boundsMm": {
+      "type": "object",
+      "required": ["width", "depth", "height"],
+      "properties": {
+        "width": { "type": "number" },
+        "depth": { "type": "number" },
+        "height": { "type": "number" }
+      }
+    },
+    "materials": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["name", "color", "roughness", "metalness", "densityKgM3", "youngsModulusMPa", "yieldStrengthMPa"],
+        "properties": {
+          "name": { "type": "string" },
+          "color": { "type": "string" },
+          "roughness": { "type": "number" },
+          "metalness": { "type": "number" },
+          "densityKgM3": { "type": "number" },
+          "youngsModulusMPa": { "type": "number" },
+          "yieldStrengthMPa": { "type": "number" },
+          "unitCostEur": { "type": "number" }
+        }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "group", "materialId", "file", "dimensionsMm", "volumeCm3", "massKg", "assembledCenterM", "explodeOffsetM", "insertOffsetM"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "group": { "type": "string", "description": "carcass | drawer | hardware" },
+          "materialId": { "type": "string" },
+          "file": { "type": "string", "description": "Relative path to part GLB in meters Y-up, baked at assembled world position (floor y=0)." },
+          "dimensionsMm": {
+            "type": "object",
+            "required": ["x", "y", "z"],
+            "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" } }
+          },
+          "volumeCm3": { "type": "number" },
+          "massKg": { "type": "number" },
+          "assembledCenterM": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "explodeOffsetM": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "insertOffsetM": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "joints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "type", "classcadConstraint", "partIds", "axis"],
+        "if": { "required": ["type"], "properties": { "type": { "const": "revolute" } } },
+        "then": {
+          "required": ["pivotM"],
+          "allOf": [
+            { "anyOf": [{ "required": ["minDeg"] }, { "required": ["minM"] }] },
+            { "anyOf": [{ "required": ["maxDeg"] }, { "required": ["maxM"] }] }
+          ]
+        },
+        "else": { "required": ["minM", "maxM", "defaultM"] },
+        "properties": {
+          "id": { "type": "string", "description": "Unique in the manifest." },
+          "name": { "type": "string" },
+          "type": { "enum": ["slider", "revolute"] },
+          "classcadConstraint": { "type": "string", "description": "e.g. v1.assembly.slider" },
+          "partIds": { "type": "array", "items": { "type": "string" } },
+          "axis": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "The way a slider goes, or the axis a revolute joint turns about: a positive angle turns as the fingers of a right hand close, with its thumb along the axis." },
+          "minM": { "type": "number", "description": "Meters for a slider. For a revolute joint, the angle in radians: `minDeg` is easier to read, and if both are there they must agree. The same goes for `maxM` and `defaultM`." },
+          "maxM": { "type": "number" },
+          "defaultM": { "type": "number" },
+          "pivotM": { "$ref": "#/$defs/vec3", "description": "Required for a revolute joint: a point of its axis in the assembled model, in meters." },
+          "minDeg": { "type": "number", "minimum": -178, "maximum": 178, "description": "Revolute only, in degrees. The parts are modeled at 0." },
+          "maxDeg": { "type": "number", "minimum": -178, "maximum": 178, "description": "Revolute only, above `minDeg`." },
+          "defaultDeg": { "type": "number", "minimum": -178, "maximum": 178, "description": "Revolute only. Default: 0, or the limit that is nearest to it." }
+        }
+      }
+    },
+    "loadZones": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "partId", "surfaceCenterM", "spanMm", "widthMm", "thicknessMm", "supportType"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "partId": { "type": "string" },
+          "surfaceCenterM": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+          "spanMm": { "type": "number" },
+          "widthMm": { "type": "number" },
+          "thicknessMm": { "type": "number" },
+          "supportType": { "enum": ["simply-supported", "fixed-ends", "cantilever"] }
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step", "title", "description", "partIds"],
+        "properties": {
+          "step": { "type": "integer", "minimum": 1 },
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "partIds": { "type": "array", "items": { "type": "string" } },
+          "fasteners": { "type": "string" },
+          "tip": { "type": "string" }
+        }
+      }
+    },
+    "bom": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["category", "name", "spec", "qty", "unit", "estCostEur"],
+        "properties": {
+          "category": { "enum": ["panel", "hardware", "finish"] },
+          "name": { "type": "string" },
+          "spec": { "type": "string" },
+          "qty": { "type": "number" },
+          "unit": { "type": "string" },
+          "estCostEur": { "type": "number" },
+          "partIds": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "wallMount": {
+      "type": "object",
+      "description": "Optional. For a piece that is fixed to a wall, which stands behind it. Build it then ends with a step that drills, sets the anchors and hangs the piece, and Try it hangs it at 1.15 m and tears the anchors out when they carry more than they hold.",
+      "required": ["anchorsM", "bottomEdgeY", "wallZ", "defaultWall"],
+      "properties": {
+        "anchorsM": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/vec3" }, "description": "Where each anchor goes into the wall, in the assembled model: above `bottomEdgeY`, at `wallZ`. Those at the top carry the piece." },
+        "bottomEdgeY": { "type": "number", "description": "The height, in meters, of the edge that leans on the wall. The load turns about it." },
+        "wallZ": { "type": "number", "description": "The face of the wall, in meters: where the back of the piece ends." },
+        "defaultWall": { "$ref": "#/$defs/wallMaterial" }
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "description": "Optional. How the build is staged in 3D, from the boards of the store to the finished piece. Phases go in the order stock, cut, prep, assemble. A phase that is left out is made from the cut plan, the notes of the parts and the steps. Once there is one `assemble` stage, there must be one for every step, in order.",
+      "items": {
+        "type": "object",
+        "required": [
+          "phase",
+          "title",
+          "operations"
+        ],
+        "properties": {
+          "phase": {
+            "enum": [
+              "stock",
+              "cut",
+              "prep",
+              "assemble"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "step": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The step of `steps` this stage plays. Required in the assemble phase, and only allowed there."
+          },
+          "operations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/operation"
+            }
+          },
+          "camera": {
+            "type": "object",
+            "description": "Optional. In meters, in the frame of the assembled model. Ignored while the user holds the camera.",
+            "required": [
+              "position",
+              "target"
+            ],
+            "properties": {
+              "position": {
+                "$ref": "#/$defs/vec3"
+              },
+              "target": {
+                "$ref": "#/$defs/vec3"
+              }
+            }
+          }
+        }
+      }
+    },
+    "tryIt": {
+      "type": "object",
+      "description": "Optional. How Try it stages and tests the piece: every scenario is played in 3D with its actor, and run in the Box3D physics engine to answer PASS or FAIL.",
+      "required": ["environment", "scenarios"],
+      "properties": {
+        "environment": { "enum": ["grid", "bedroom", "workbench"], "description": "The scenery at first: none, a corner of a bedroom, or the top of a workbench." },
+        "scenarios": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scenario" } }
+      }
+    }
+  },
+  "if": { "required": ["manufacturing"], "properties": { "manufacturing": { "const": "fdm-print" } } },
+  "then": { "required": ["printSpec"] },
+  "allOf": [
+    { "if": { "required": ["manufacturing"], "properties": { "manufacturing": { "const": "laser-cut" } } }, "then": { "required": ["laserSpec"] } }
+  ],
+  "$defs": {
+    "wallMaterial": {
+      "enum": ["placo-ba13", "placo-double", "hollow-brick", "concrete", "wood-studs"],
+      "description": "What one anchor of the middle size holds, straight out and along the wall. placo-ba13: 12.5 mm board, Molly M5, 15 and 25 kg. placo-double: 25 mm, Molly M6 long, 30 and 45 kg. hollow-brick: DuoPower 8 mm, 30 and 45 kg. concrete: DuoPower 8 mm, 65 and 85 kg. wood-studs: lag bolt 6 x 70 mm in the timber, 75 and 95 kg. The user may take a smaller or a larger one, and 2 to 4 of them."
+    },
+    "hardwareItem": {
+      "type": "object",
+      "required": ["id", "kind", "name", "positionM"],
+      "properties": {
+        "id": { "type": "string", "description": "Unique in the manifest." },
+        "kind": {
+          "enum": ["drawer-slide-300", "cup-hinge-35", "butt-hinge-40", "dowel-8x40", "wood-screw-4x40", "cam-lock-15", "corner-bracket-30", "threaded-insert-m4", "magnet-8x3", "wood-wedge-key", "drawbore-peg", "molly-anchor-m5", "fischer-duopower-8", "lag-bolt-stud", "molly-setting-tool"],
+          "description": "Each has one frame, Y up. drawer-slide-300: fixed at X = 0, 12.5 mm thick to +X, 300 mm along Z, runs out to +Z. cup-hinge-35: pin along Y at the origin, the door 6 mm in front of it to +Z with the cup in it, the side of the cabinet at X = -5 mm. butt-hinge-40: pin along X at the origin, fixed leaf to -Z, moving leaf to +Z, wood side at Y = 0. wood-screw-4x40: head flush at Y = 0, tip to -Y. corner-bracket-30: inner corner at the origin, wings along +X and +Y. cam-lock-15: flush at Y = 0, its bolt to +X; its cam turns by -180 degrees about Y to lock. wood-wedge-key: 45 mm along Y, thick end up, its plumb face at X = -7 mm. drawbore-peg: 48 mm along Y, tip down. molly-anchor-m5, fischer-duopower-8, lag-bolt-stud: the face of the wall at Z = 0, the anchor to -Z, its head to +Z. molly-setting-tool: its nose at the origin, against the collar of the anchor, the rest to +Z. The others are centered, along Y."
+        },
+        "name": { "type": "string" },
+        "positionM": { "$ref": "#/$defs/vec3", "description": "Its origin in the assembled model, in meters." },
+        "rotationDeg": { "$ref": "#/$defs/vec3", "description": "Turns about X, then Y, then Z of its own axes (Euler order XYZ of three.js). Default: none." },
+        "mirrorX": { "type": "boolean", "default": false, "description": "The other hand of a pair: mirrored along its own X." },
+        "attachToPartId": { "type": "string", "description": "Goes along with this part. For a slide or a butt hinge on a joint: the part its fixed side is on, which the joint leaves in place. For a cup hinge: the door." },
+        "jointId": { "type": "string", "description": "What moves it: a slider joint for a slide, a revolute one for a hinge. Anything else goes along with what the joint moves." },
+        "restDeg": { "type": "number", "default": 0, "description": "Of a hinge: how far its leaf is folded, towards its own +Y, with the joint at 0. A hinge around an outer corner has 90." },
+        "step": { "type": "integer", "minimum": 1, "description": "The assembly step that puts it in. Default: the one of its part." },
+        "tenonAtMm": { "type": "number", "description": "Of a wedge key: draws the end of the tenon it goes through, whose middle is this far up the key." }
+      }
+    },
+    "laserSpec": {
+      "type": "object",
+      "description": "Goes with `laser-cut`, which needs it. One sheet on the bed of a laser. It is the drawing: the SVG is made from it.",
+      "required": ["machine", "bedMm", "material", "thicknessMm", "kerfMm", "powerCutPct", "speedCutMmS", "powerEngravePct", "speedEngraveMmS", "estMinutes", "paths"],
+      "properties": {
+        "machine": { "enum": ["xtool-s1", "glowforge"], "description": "The machine shown at first." },
+        "bedMm": { "type": "array", "items": { "type": "number", "exclusiveMinimum": 0 }, "minItems": 2, "maxItems": 2, "description": "Width and depth. It is the size of the SVG." },
+        "material": { "type": "string" },
+        "thicknessMm": { "type": "number", "exclusiveMinimum": 0 },
+        "kerfMm": { "type": "number", "exclusiveMinimum": 0, "description": "What the beam takes away. The outlines are nominal: the software of the laser makes up for it." },
+        "powerCutPct": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "speedCutMmS": { "type": "number", "exclusiveMinimum": 0 },
+        "powerEngravePct": { "type": "number", "exclusiveMinimum": 0, "maximum": 100 },
+        "speedEngraveMmS": { "type": "number", "exclusiveMinimum": 0 },
+        "estMinutes": { "type": "number", "exclusiveMinimum": 0 },
+        "paths": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/laserPart" }, "description": "Every part outside of the group `hardware`, once. On the bed, and clear of each other." }
+      }
+    },
+    "laserPart": {
+      "type": "object",
+      "description": "A panel on the bed, seen from above: x to the right, y to the front, from the far left corner.",
+      "required": ["partId", "xMm", "yMm", "wMm", "hMm"],
+      "properties": {
+        "partId": { "type": "string" },
+        "xMm": { "type": "number", "minimum": 0 },
+        "yMm": { "type": "number", "minimum": 0 },
+        "wMm": { "type": "number", "exclusiveMinimum": 0 },
+        "hMm": { "type": "number", "exclusiveMinimum": 0 },
+        "fingerJoints": { "type": "array", "items": { "$ref": "#/$defs/fingerJoint" } },
+        "cutouts": {
+          "type": "array",
+          "description": "Rectangles taken out, from the corner of the panel: a notch on an edge, a hole anywhere else.",
+          "items": {
+            "type": "object",
+            "required": ["xMm", "yMm", "wMm", "hMm"],
+            "properties": { "xMm": { "type": "number" }, "yMm": { "type": "number" }, "wMm": { "type": "number", "exclusiveMinimum": 0 }, "hMm": { "type": "number", "exclusiveMinimum": 0 } }
+          }
+        },
+        "engravings": { "type": "array", "items": { "$ref": "#/$defs/engraving" } }
+      }
+    },
+    "fingerJoint": {
+      "type": "object",
+      "description": "Tabs and gaps of equal length along an edge. Two panels that meet have the same `insetMm`: one starts with `tab` and n tabs, the other with `gap` and n - 1.",
+      "required": ["edge", "count", "depthMm"],
+      "properties": {
+        "edge": { "enum": ["top", "right", "bottom", "left"], "description": "On the bed: `top` is the far edge, where y is the smallest." },
+        "count": { "type": "integer", "minimum": 1, "maximum": 200, "description": "How many tabs." },
+        "depthMm": { "type": "number", "exclusiveMinimum": 0, "description": "The thickness of the other panel." },
+        "start": { "enum": ["tab", "gap"], "default": "tab" },
+        "insetMm": { "type": "number", "minimum": 0, "default": 0, "description": "Left out of the equal lengths at both ends, where a third panel meets." }
+      }
+    },
+    "engraving": {
+      "type": "object",
+      "required": ["kind", "linesMm"],
+      "properties": {
+        "kind": { "enum": ["text", "rect", "lines", "motif"], "description": "`rect` burns areas (layer engrave-raster), the others follow lines (layer engrave-score)." },
+        "label": { "type": "string" },
+        "linesMm": {
+          "type": "array",
+          "description": "Two points each, from the corner of the panel and inside of it. For `rect`: two opposite corners of an area.",
+          "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number", "minimum": 0 } } }
+        }
+      }
+    },
+    "vec3": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "minItems": 3,
+      "maxItems": 3
+    },
+    "scenario": {
+      "type": "object",
+      "required": ["id", "name", "description", "actions", "assertions"],
+      "properties": {
+        "id": { "type": "string", "description": "Unique in the manifest." },
+        "name": { "type": "string", "description": "Two or three words: it is the label of a button." },
+        "description": { "type": "string" },
+        "actor": { "$ref": "#/$defs/actor" },
+        "actions": { "type": "array", "items": { "$ref": "#/$defs/tryAction" } },
+        "assertions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/assertion" } }
+      },
+      "allOf": [
+        {
+          "description": "An `actor-clip` action needs an actor.",
+          "if": { "properties": { "actions": { "contains": { "$ref": "#/$defs/isActorClip" } } } },
+          "then": { "required": ["actor"] }
+        },
+        {
+          "description": "The dummy only has its own clips.",
+          "if": { "required": ["actor"], "properties": { "actor": { "required": ["assetId"], "properties": { "assetId": { "const": "workshop-dummy" } } } } },
+          "then": {
+            "properties": {
+              "actions": { "items": { "if": { "$ref": "#/$defs/isActorClip" }, "then": { "properties": { "clip": { "enum": ["Idle", "Sit", "Reach", "Push"] } } } } }
+            }
+          }
+        },
+        {
+          "description": "The hand only has its own clips.",
+          "if": { "required": ["actor"], "properties": { "actor": { "required": ["assetId"], "properties": { "assetId": { "const": "workshop-hand" } } } } },
+          "then": {
+            "properties": {
+              "actions": { "items": { "if": { "$ref": "#/$defs/isActorClip" }, "then": { "properties": { "clip": { "enum": ["Open", "Grasp", "Pinch", "SidePinch", "Push"] } } } } }
+            }
+          }
+        }
+      ]
+    },
+    "isActorClip": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "actor-clip" } } },
+    "actor": {
+      "type": "object",
+      "description": "Who uses the piece. It is scenery: only `push`, `set-load` and the joints act on the physics.",
+      "required": ["assetId", "clip", "anchorM"],
+      "properties": {
+        "assetId": { "enum": ["workshop-dummy", "workshop-hand"], "description": "A dummy 1.75 m tall, or a right hand 0.185 m long." },
+        "clip": { "enum": ["Idle", "Sit", "Reach", "Push", "Open", "Grasp", "Pinch", "SidePinch"], "description": "Dummy: Idle, Sit, Reach, Push. Hand: Open, Grasp, Pinch, SidePinch, Push. Pinch closes along the arm on a round of 22.5 mm; SidePinch has the thumb and the index on both sides of a flat tab 22.5 mm wide, straight ahead of the arm: with followJointId on a revolute joint, the tab turns between them and the hand stays upright. An open hand stands a little back from its anchor." },
+        "scale": { "type": "number", "exclusiveMinimum": 0, "default": 1 },
+        "anchorM": { "$ref": "#/$defs/vec3", "description": "Where its origin is in the assembled model, in meters: the floor between the feet of the dummy, or the wrist of the hand." },
+        "rotationYDeg": { "type": "number", "default": 0, "description": "At 0 the dummy looks to +Z, and the fingers of the hand point there, palm down." },
+        "followJointId": { "type": "string", "description": "A joint: the actor goes along with what it moves." }
+      },
+      "oneOf": [
+        { "properties": { "assetId": { "const": "workshop-dummy" }, "clip": { "enum": ["Idle", "Sit", "Reach", "Push"] } } },
+        { "properties": { "assetId": { "const": "workshop-hand" }, "clip": { "enum": ["Open", "Grasp", "Pinch", "SidePinch", "Push"] } } }
+      ]
+    },
+    "tryAction": {
+      "description": "`atS` is in seconds from the start of the scenario.",
+      "oneOf": [
+        {
+          "title": "open-joint, close-joint",
+          "description": "Moves a joint to its upper limit or to its lower one.",
+          "type": "object",
+          "required": ["atS", "kind", "jointId"],
+          "properties": { "atS": { "$ref": "#/$defs/atS" }, "kind": { "enum": ["open-joint", "close-joint"] }, "jointId": { "type": "string" }, "toDeg": { "type": "number", "description": "Only to open a revolute joint: stops at this angle, within its limits." } }
+        },
+        {
+          "title": "set-load",
+          "description": "Puts weights on a zone, instead of those that were there. 0 takes them away.",
+          "type": "object",
+          "required": ["atS", "kind", "loadKg"],
+          "properties": {
+            "atS": { "$ref": "#/$defs/atS" },
+            "kind": { "const": "set-load" },
+            "loadKg": { "type": "number", "minimum": 0 },
+            "zoneId": { "type": "string", "description": "Default: the first load zone." }
+          }
+        },
+        {
+          "title": "push",
+          "description": "One shove on the middle of the top edge.",
+          "type": "object",
+          "required": ["atS", "kind"],
+          "properties": {
+            "atS": { "$ref": "#/$defs/atS" },
+            "kind": { "const": "push" },
+            "direction": { "enum": ["side", "front"], "default": "side", "description": "`side`: from the left, to +X. `front`: from behind, to +Z." },
+            "multiplier": { "type": "number", "exclusiveMinimum": 0, "default": 1, "description": "1 would give the empty piece 0.55 m/s if it slid freely. A piece with a load needs more to move." }
+          }
+        },
+        {
+          "title": "actor-clip",
+          "description": "The actor goes on with another of its clips. The scenario must have an actor, and the clip must be one of its own.",
+          "type": "object",
+          "required": ["atS", "kind", "clip"],
+          "properties": {
+            "atS": { "$ref": "#/$defs/atS" },
+            "kind": { "const": "actor-clip" },
+            "clip": { "enum": ["Idle", "Sit", "Reach", "Push", "Open", "Grasp", "Pinch", "SidePinch"] }
+          }
+        },
+        {
+          "title": "set-wall",
+          "description": "Hangs the piece on this wall with new anchors, with the load it had, also when it had fallen off another one. Needs a `wallMount`. A scenario without it is played on the floor.",
+          "type": "object",
+          "required": ["atS", "kind", "wall"],
+          "properties": {
+            "atS": { "$ref": "#/$defs/atS" },
+            "kind": { "const": "set-wall" },
+            "wall": { "$ref": "#/$defs/wallMaterial" }
+          }
+        }
+      ]
+    },
+    "atS": { "type": "number", "minimum": 0, "maximum": 60 },
+    "assertion": {
+      "type": "object",
+      "description": "`maxTiltDeg` is the largest lean of the piece, and `remainsStanding` is false once it leans by 30 degrees. `safetyFactor` (the lowest) and `maxDeflectionMm` are those of the loaded panel, and need a `set-load`. `wallAnchorSafety` is the lowest factor of the anchors, pull and shear together, and needs a `set-wall`: below 1 they come out.",
+      "required": ["metric", "op", "value", "label"],
+      "properties": {
+        "metric": { "enum": ["maxTiltDeg", "safetyFactor", "maxDeflectionMm", "remainsStanding", "wallAnchorSafety"] },
+        "wall": { "$ref": "#/$defs/wallMaterial", "description": "Optional. Measured only while the piece hangs on this wall: one of the `set-wall` actions of the scenario." },
+        "op": { "enum": ["<=", ">=", "=="] },
+        "value": { "type": ["number", "boolean"] },
+        "label": { "type": "string", "description": "What is tested, in the words of the user." }
+      },
+      "if": { "properties": { "metric": { "const": "remainsStanding" } } },
+      "then": { "properties": { "op": { "const": "==" }, "value": { "type": "boolean" } } },
+      "else": { "properties": { "value": { "type": "number" } } }
+    },
+    "operation": {
+      "description": "Operations play one after the other. Neighbors with the same tool, part, face and size are one set-up.",
+      "oneOf": [
+        {
+          "title": "layout-stock",
+          "description": "Phases stock and cut. Lays the boards and bars of the chosen store flat on the bench.",
+          "type": "object",
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "layout-stock"
+            },
+            "callout": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "title": "saw-cut",
+          "description": "Phase cut. Runs the saw along every line of the cut plan.",
+          "type": "object",
+          "required": [
+            "kind",
+            "toolId",
+            "target"
+          ],
+          "properties": {
+            "kind": {
+              "const": "saw-cut"
+            },
+            "toolId": {
+              "enum": [
+                "circular-saw",
+                "miter-saw",
+                "jigsaw"
+              ]
+            },
+            "target": {
+              "enum": [
+                "sheets",
+                "bars"
+              ]
+            },
+            "callout": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "title": "drill",
+          "description": "Phases prep and assemble. The whole hole must be inside of the part.",
+          "type": "object",
+          "required": [
+            "kind",
+            "toolId",
+            "partId",
+            "atLocalM",
+            "normal",
+            "diameterMm",
+            "depthMm"
+          ],
+          "properties": {
+            "kind": {
+              "const": "drill"
+            },
+            "toolId": {
+              "enum": [
+                "drill-driver"
+              ]
+            },
+            "partId": {
+              "type": "string"
+            },
+            "atLocalM": {
+              "$ref": "#/$defs/vec3",
+              "description": "Where the tool touches the part: meters from its assembledCenterM, along the axes of the assembled model. It must be on the face that `normal` points out of."
+            },
+            "normal": {
+              "$ref": "#/$defs/vec3",
+              "description": "Unit vector out of that face. The tool comes from this side."
+            },
+            "callout": {
+              "type": "string",
+              "description": "What to write next to the tool."
+            },
+            "diameterMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "depthMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "From the face, against `normal`. The tip must stay in the part, whatever the slant; right through is allowed."
+            }
+          }
+        },
+        {
+          "title": "hole-saw",
+          "description": "Phases prep and assemble. Only the middle must be on the part: it may open an edge.",
+          "type": "object",
+          "required": [
+            "kind",
+            "toolId",
+            "partId",
+            "atLocalM",
+            "normal",
+            "diameterMm",
+            "depthMm"
+          ],
+          "properties": {
+            "kind": {
+              "const": "hole-saw"
+            },
+            "toolId": {
+              "enum": [
+                "hole-saw"
+              ]
+            },
+            "partId": {
+              "type": "string"
+            },
+            "atLocalM": {
+              "$ref": "#/$defs/vec3",
+              "description": "Where the tool touches the part: meters from its assembledCenterM, along the axes of the assembled model. It must be on the face that `normal` points out of."
+            },
+            "normal": {
+              "$ref": "#/$defs/vec3",
+              "description": "Unit vector out of that face. The tool comes from this side."
+            },
+            "callout": {
+              "type": "string",
+              "description": "What to write next to the tool."
+            },
+            "diameterMm": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "depthMm": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "From the face, against `normal`. The tip must stay in the part, whatever the slant; right through is allowed."
+            }
+          }
+        },
+        {
+          "title": "sand",
+          "description": "Phases prep and assemble. Sands the largest face.",
+          "type": "object",
+          "required": [
+            "kind",
+            "toolId",
+            "partId"
+          ],
+          "properties": {
+            "kind": {
+              "const": "sand"
+            },
+            "toolId": {
+              "enum": [
+                "orbital-sander"
+              ]
+            },
+            "partId": {
+              "type": "string"
+            },
+            "callout": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "title": "clamp",
+          "description": "Phase assemble. Two clamps, on opposite sides, over the place where all the parts meet.",
+          "type": "object",
+          "required": [
+            "kind",
+            "toolId",
+            "partIds",
+            "spanMm"
+          ],
+          "properties": {
+            "kind": {
+              "const": "clamp"
+            },
+            "toolId": {
+              "enum": [
+                "bar-clamp"
+              ]
+            },
+            "partIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "spanMm": {
+              "type": "number",
+              "description": "Must be the width, height or depth of the box around `partIds`: it says which way the clamps go."
+            },
+            "callout": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "title": "fasten",
+          "description": "Phases prep and assemble. Screws, glue, a knock of the mallet, a hex key, or half a turn of a screwdriver.",
+          "type": "object",
+          "required": [
+            "kind",
+            "toolId",
+            "partId",
+            "atLocalM",
+            "normal"
+          ],
+          "properties": {
+            "kind": {
+              "const": "fasten"
+            },
+            "toolId": {
+              "enum": [
+                "drill-driver",
+                "wood-glue",
+                "mallet",
+                "hex-key",
+                "screwdriver"
+              ]
+            },
+            "partId": {
+              "type": "string"
+            },
+            "atLocalM": {
+              "$ref": "#/$defs/vec3",
+              "description": "Where the tool touches the part: meters from its assembledCenterM, along the axes of the assembled model. It must be on the face that `normal` points out of."
+            },
+            "normal": {
+              "$ref": "#/$defs/vec3",
+              "description": "Unit vector out of that face. The tool comes from this side."
+            },
+            "callout": {
+              "type": "string",
+              "description": "What to write next to the tool."
+            },
+            "beforeInsert": {
+              "type": "boolean",
+              "description": "Before the parts of the step come in. Default: true for wood-glue, false for the others."
+            },
+            "hardwareId": {
+              "type": "string",
+              "description": "The piece of `hardware` it works on: the tool lands on it, turns a cam by half a turn, and drives a key or a peg in."
+            }
+          }
+        }
+      ]
+    }
+  }
+}

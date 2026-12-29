@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Workshop wall anchors</title>
+    <style>
+      @font-face { font-family: Inter; font-weight: 400; src: url('/modules/@fontsource/inter/files/inter-latin-400-normal.woff2'); }
+      @font-face { font-family: Inter; font-weight: 600; src: url('/modules/@fontsource/inter/files/inter-latin-600-normal.woff2'); }
+      :root { --paper: #f5f6f7; --ink: #1e232d; --soft: #5c6673; --fine: #eceef0; --bold: #dfe3e6; --signal: #e10600; }
+      * { box-sizing: border-box; margin: 0; }
+      body { width: 1800px; padding: 54px; color: var(--ink); font: 400 19px/1.45 Inter, sans-serif; font-variant-numeric: tabular-nums; background: var(--paper); }
+      header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 26px; }
+      h1 { font-size: 40px; font-weight: 600; letter-spacing: -0.02em; }
+      main { display: grid; grid-template-columns: repeat(12, 1fr); border-top: 1px solid var(--bold); border-left: 1px solid var(--bold); }
+      figure { position: relative; border-right: 1px solid var(--bold); border-bottom: 1px solid var(--bold); overflow: hidden; }
+      canvas, svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+      svg line { stroke: var(--signal); stroke-width: 1.5; }
+      svg text { fill: var(--ink); font: 600 18px Inter, sans-serif; text-anchor: middle; dominant-baseline: central; paint-order: stroke; stroke: var(--paper); stroke-width: 7px; }
+      figcaption { position: absolute; left: 22px; right: 22px; bottom: 14px; display: flex; justify-content: space-between; align-items: baseline; }
+      figcaption span { color: var(--soft); font-size: 17px; }
+      b { font-weight: 600; }
+    </style>
+    <script type="importmap">
+      { "imports": { "three": "/modules/three/build/three.module.js", "three/addons/": "/modules/three/examples/jsm/" } }
+    </script>
+  </head>
+  <body>
+    <header><h1>Workshop wall anchors</h1><span id="total"></span></header>
+    <main></main>
+    <script type="module">
+      import * as THREE from 'three';
+      import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+      import { studio } from './studio.js';
+
+      const FINER = 2;
+      const kit = await (await fetch('/hardware/manifest.json')).json();
+      const [MOLLY, PLUG, LAG, PLIERS] = ['molly-anchor-m5', 'fischer-duopower-8', 'lag-bolt-stud', 'molly-setting-tool'];
+
+      /** Walls are cut on the plane X = 0. Each layer is [from, to, color], in mm behind the face. */
+      const BOARD = { hole: 5, half: 29, layers: [[0, 0.45, '#b9bcc0'], [0.45, 12.05, '#efe9dc'], [12.05, 12.5, '#a99a86']] };
+      const BRICK = { hole: 4, half: 24, layers: [[0, 14, '#c0775a'], [50, 58, '#c0775a']] };
+      const STUD = { hole: 2, half: 24, layers: [[0, 80, '#d9bd93']] };
+      const [SIDE, BACK, BEHIND] = [[1, 0.16, 0.24], [1, 0.3, -0.5], [0.75, 0.5, -1]];
+
+      /**
+       * `parts` are files at a time of their clip. `look` is the middle of the picture and `high` its height, in mm.
+       * `sizes` are lines in mm: from, to, label, and how far to push them, in pixels.
+       */
+      const PICTURES = [
+        { wide: 6, tall: 660, parts: { [MOLLY]: 0 }, wall: BOARD, from: BACK, look: [0, -3, -20], high: 72, name: 'Molly M5 x 45, closed', note: 'in a 10 mm hole through a 12.5 mm board',
+          sizes: [[[0, -29, 0], [0, -29, -12.5], '12.5', [0, 26]], [[0, -5, 0], [0, -5, -45], '45', [0, 120]]] },
+        { wide: 6, tall: 660, parts: { [MOLLY]: 1 }, wall: BOARD, from: BACK, look: [0, -3, -20], high: 72, name: 'The same, open at 100 %', note: 'the wings hold the back of the board',
+          sizes: [[[0, -29, 0], [0, -29, -12.5], '12.5', [0, 26]], [[0, 18, -13], [0, -18, -13], 'Ø 36', [250, 0]]] },
+        ...[[0, '0 s'], [0.2, '0.2 s'], [0.35, '0.35 s, one squeeze'], [0.5, '0.5 s'], [0.7, '0.7 s, two squeezes'], [1, '1 s, screw back in']].map(([t, note]) => (
+          { wide: 2, tall: 330, parts: { [MOLLY]: t }, from: BEHIND, look: [0, 0, -9], high: 78, name: '', note, sizes: [] })),
+        { wide: 4, tall: 540, parts: { [PLUG]: 0 }, from: [1, 0.35, 0.3], look: [0, -5, 0], high: 92, name: 'Nylon plug 8 x 40', note: 'screw 5 x 45, ready', sizes: [[[0, -4.8, 0], [0, -4.8, -40], '40', [0, 90]], [[0, 4, -30], [0, -4, -30], 'Ø 8', [86, 0]]] },
+        { wide: 4, tall: 540, parts: { [PLUG]: 1 }, wall: BRICK, from: SIDE, look: [0, -3, -26], high: 66, name: 'Open', note: 'jaws 1.8 mm out, in a hollow brick', sizes: [[[0, 5.8, -39], [0, -5.8, -39], '11.6', [50, 0]]] },
+        { wide: 4, tall: 540, parts: { [LAG]: 0 }, wall: STUD, from: SIDE, look: [0, -5, -34], high: 88, name: 'Lag screw 6 x 70', note: 'in a wooden stud', sizes: [[[0, -9, 0], [0, -9, -70], '70', [0, 60]]] },
+        { wide: 6, tall: 760, parts: { [PLIERS]: 0, [MOLLY]: 0 }, wall: BOARD, from: [1, 0.2, 0.3], look: [0, -60, 28], high: 182, name: 'Setting pliers, open', note: 'fork under the head of the screw', sizes: [] },
+        { wide: 6, tall: 760, parts: { [PLIERS]: 1, [MOLLY]: 0.35 }, wall: BOARD, from: [1, 0.2, 0.3], look: [0, -60, 28], high: 182, name: 'Squeezed once', note: 'lever 28°, rod and screw 14 mm', sizes: [[[0, 5, 87], [0, 5, 101], '14', [0, -70]]] },
+      ];
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+      renderer.toneMapping = THREE.NeutralToneMapping;
+      renderer.shadowMap.enabled = true;
+      const environment = new THREE.PMREMGenerator(renderer).fromScene(studio(), 0.03).texture;
+      const loader = new GLTFLoader();
+
+      function cutWall({ hole, half, layers }) {
+        const wall = new THREE.Group();
+        for (const [from, to, color] of layers) {
+          const shape = new THREE.Shape().moveTo(0, -half).lineTo(0, -hole).absarc(0, 0, hole, -Math.PI / 2, Math.PI / 2, true).lineTo(0, half).lineTo(-half, half).lineTo(-half, -half);
+          const layer = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: to - from, bevelEnabled: false, curveSegments: 24 }), new THREE.MeshStandardMaterial({ color, roughness: 0.95 }));
+          layer.position.z = -to;
+          wall.add(layer);
+        }
+        wall.scale.setScalar(0.001);
+        return wall;
+      }
+
+      async function draw(figure, { parts, wall, from, look, high, sizes }) {
+        const [width, height] = [figure.clientWidth, figure.clientHeight];
+        const scene = new THREE.Scene();
+        for (const [id, time] of Object.entries(parts)) {
+          const { scene: model, animations } = await loader.loadAsync(`/hardware/${id}.glb`);
+          for (const clip of animations) {
+            const mixer = new THREE.AnimationMixer(model);
+            Object.assign(mixer.clipAction(clip).setLoop(THREE.LoopOnce).play(), { clampWhenFinished: true });
+            mixer.setTime(time * clip.duration);
+          }
+          scene.add(model);
+        }
+        if (wall) scene.add(cutWall(wall));
+        scene.traverse((node) => (node.castShadow = node.receiveShadow = true));
+        scene.environment = environment;
+        const [centre, size] = [new THREE.Vector3(...look).divideScalar(1000), high / 1000];
+        const eye = new THREE.OrthographicCamera((-size * width) / height / 2, (size * width) / height / 2, size / 2, -size / 2, size * 0.01, size * 8);
+        eye.position.copy(centre).addScaledVector(new THREE.Vector3(...from).normalize(), size * 4);
+        eye.lookAt(centre);
+        eye.updateMatrixWorld();
+        const sun = new THREE.DirectionalLight('#ffffff', 1.1);
+        sun.position.copy(centre).addScaledVector(new THREE.Vector3(1, 1.35, 0.5 * Math.sign(from[2])).normalize(), size * 2);
+        sun.target.position.copy(centre);
+        sun.castShadow = true;
+        sun.shadow.mapSize.set(4096, 4096);
+        Object.assign(sun.shadow.camera, { left: -size, right: size, top: size, bottom: -size, near: size * 0.1, far: size * 5 });
+        Object.assign(sun.shadow, { radius: 3, normalBias: size * 0.0008 });
+        scene.add(sun, sun.target);
+        const canvas = figure.querySelector('canvas');
+        [canvas.width, canvas.height] = [width * FINER, height * FINER];
+        renderer.setSize(canvas.width, canvas.height, false);
+        renderer.render(scene, eye);
+        canvas.getContext('2d').drawImage(renderer.domElement, 0, 0);
+
+        const on = (p) => {
+          const q = new THREE.Vector3(...p).divideScalar(1000).project(eye);
+          return [((q.x + 1) / 2) * width, ((1 - q.y) / 2) * height];
+        };
+        const line = (a, b) => `<line x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" />`;
+        figure.querySelector('svg').innerHTML = sizes.map(([p, q, label, push]) => {
+          const [a, b] = [on(p), on(q)];
+          const [c, d] = [a, b].map((e) => [e[0] + push[0], e[1] + push[1]]);
+          return line(a, c) + line(b, d) + line(c, d) + `<text x="${(c[0] + d[0]) / 2}" y="${(c[1] + d[1]) / 2}">${label}</text>`;
+        }).join('');
+      }
+
+      for (const picture of PICTURES) {
+        const figure = document.createElement('figure');
+        Object.assign(figure.style, { gridColumn: `span ${picture.wide}`, height: `${picture.tall}px` });
+        figure.innerHTML = '<canvas></canvas><svg></svg><figcaption><b></b><span></span></figcaption>';
+        figure.querySelector('b').textContent = picture.name;
+        figure.querySelector('span').textContent = picture.note;
+        document.querySelector('main').append(figure);
+        await draw(figure, picture);
+      }
+      let weight = 0;
+      for (const id of [MOLLY, PLUG, LAG, PLIERS]) weight += (await (await fetch(`/hardware/${kit.assets.find((one) => one.id === id).file}`)).blob()).size / 1000;
+      document.querySelector('#total').textContent = `4 glTF 2.0 files, ${Math.round(weight)} kB in all. Full size, meters, Y up. Sizes in mm. MIT.`;
+      await document.fonts.ready;
+      document.body.dataset.ready = 'yes';
+    </script>
+  </body>
+</html>

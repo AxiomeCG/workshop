@@ -1,0 +1,14 @@
+{
+  "demos": [
+    {
+      "id": "nightstand",
+      "name": "Scandinavian Nightstand",
+      "manifest": "demos/nightstand/assembly.json"
+    },
+    {
+      "id": "cabinet",
+      "name": "Wall Cabinet",
+      "manifest": "demos/cabinet/assembly.json"
+    }
+  ]
+}

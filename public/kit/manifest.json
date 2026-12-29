@@ -1,0 +1,531 @@
+{
+  "name": "Workshop kit",
+  "version": 1,
+  "units": "m",
+  "up": "+Y",
+  "frame": "A tool acts at its origin. +Y goes out of the wood and a saw advances to +X, with its blade in the XY plane. A positive turn about the axis of a spin is the way it cuts.",
+  "license": "MIT",
+  "copyright": "2026 Adam Naili",
+  "assets": [
+    {
+      "id": "workshop-dummy",
+      "name": "Dummy",
+      "kind": "actor",
+      "file": "actors/workshop-dummy.glb",
+      "boundsM": {
+        "min": [
+          -0.4083,
+          0.0,
+          -0.1338
+        ],
+        "max": [
+          0.4083,
+          1.75,
+          0.1805
+        ]
+      },
+      "actionOrigin": {
+        "pointM": [
+          0,
+          0,
+          0
+        ],
+        "description": "On the floor, between the feet. It is 1.75 m tall and looks to +Z"
+      },
+      "animatedNodes": [
+        "mixamorigHips",
+        "mixamorigSpine",
+        "mixamorigSpine1",
+        "mixamorigSpine2",
+        "mixamorigNeck",
+        "mixamorigHead",
+        "mixamorigLeftShoulder",
+        "mixamorigLeftArm",
+        "mixamorigLeftForeArm",
+        "mixamorigLeftHand",
+        "mixamorigLeftUpLeg",
+        "mixamorigLeftLeg",
+        "mixamorigLeftFoot",
+        "mixamorigLeftToeBase",
+        "mixamorigRightShoulder",
+        "mixamorigRightArm",
+        "mixamorigRightForeArm",
+        "mixamorigRightHand",
+        "mixamorigRightUpLeg",
+        "mixamorigRightLeg",
+        "mixamorigRightFoot",
+        "mixamorigRightToeBase"
+      ],
+      "animations": [
+        "Idle",
+        "Sit",
+        "Reach",
+        "Push"
+      ],
+      "anchors": {
+        "seat": [
+          0.0,
+          0.45,
+          -0.269
+        ],
+        "reach": [
+          -0.146,
+          1.056,
+          0.619
+        ],
+        "push": [
+          0.0,
+          0.387,
+          0.495
+        ]
+      },
+      "clips": {
+        "Idle": {
+          "durationS": 2.4,
+          "loop": true,
+          "note": "Breath and a slow sway."
+        },
+        "Sit": {
+          "durationS": 1.8,
+          "loop": false,
+          "note": "From standing to a seat 0.45 m high, at the anchor `seat`. The feet stay, the hips go back. It ends seated: play it once, or back and forth."
+        },
+        "Reach": {
+          "durationS": 2.3,
+          "loop": true,
+          "note": "The right hand goes to a handle at the anchor `reach`, waits, and comes back."
+        },
+        "Push": {
+          "durationS": 2.8,
+          "loop": true,
+          "note": "On one knee, both hands shove a low side at the anchor `push`, 1.1 s after the start."
+        }
+      },
+      "license": "MIT"
+    },
+    {
+      "id": "workshop-hand",
+      "name": "Hand",
+      "kind": "actor",
+      "file": "actors/workshop-hand.glb",
+      "boundsM": {
+        "min": [
+          -0.0446,
+          -0.0425,
+          -0.0442
+        ],
+        "max": [
+          0.078,
+          0.0224,
+          0.185
+        ]
+      },
+      "actionOrigin": {
+        "pointM": [
+          0,
+          0,
+          0
+        ],
+        "description": "Centre of the wrist. A right hand: fingers to +Z, palm to -Y"
+      },
+      "animatedNodes": [
+        "mixamorigRightHand",
+        "mixamorigRightHandThumb1",
+        "mixamorigRightHandThumb2",
+        "mixamorigRightHandThumb3",
+        "mixamorigRightHandIndex1",
+        "mixamorigRightHandIndex2",
+        "mixamorigRightHandIndex3",
+        "mixamorigRightHandMiddle1",
+        "mixamorigRightHandMiddle2",
+        "mixamorigRightHandMiddle3",
+        "mixamorigRightHandRing1",
+        "mixamorigRightHandRing2",
+        "mixamorigRightHandRing3",
+        "mixamorigRightHandPinky1",
+        "mixamorigRightHandPinky2",
+        "mixamorigRightHandPinky3"
+      ],
+      "animations": [
+        "Open",
+        "Grasp",
+        "Pinch",
+        "Push"
+      ],
+      "anchors": {
+        "grasp": [
+          0.0,
+          -0.0315,
+          0.077
+        ],
+        "pinch": [
+          0.035,
+          -0.068,
+          0.09
+        ]
+      },
+      "clips": {
+        "Open": {
+          "durationS": 0.8,
+          "loop": false,
+          "note": "From half closed to flat."
+        },
+        "Grasp": {
+          "durationS": 0.9,
+          "loop": false,
+          "note": "Closes on a bar 30 mm thick that lies along X at the anchor `grasp`."
+        },
+        "Pinch": {
+          "durationS": 0.9,
+          "loop": false,
+          "note": "Holds a round 22.5 mm thick that lies along X, or stands along Y, at the anchor `pinch`."
+        },
+        "Push": {
+          "durationS": 0.8,
+          "loop": false,
+          "note": "Open palm to +Z."
+        }
+      },
+      "license": "MIT"
+    },
+    {
+      "id": "drill-driver",
+      "name": "Drill driver",
+      "kind": "tool",
+      "file": "tools/drill-driver.glb",
+      "boundsM": {
+        "min": [
+          -0.1952,
+          0.0,
+          -0.0392
+        ],
+        "max": [
+          0.035,
+          0.2747,
+          0.0392
+        ]
+      },
+      "actionOrigin": {
+        "pointM": [
+          0,
+          0,
+          0
+        ],
+        "description": "Tip of the bit"
+      },
+      "animatedNodes": [
+        "Chuck"
+      ],
+      "animations": [],
+      "anchors": {},
+      "motions": {
+        "Chuck": {
+          "motion": "spin",
+          "axis": [
+            0,
+            -1,
+            0
+          ]
+        },
+        "Bit": {
+          "motion": "scale",
+          "axis": [
+            1,
+            0,
+            1
+          ],
+          "note": "An 8 mm bit, 62 mm long, at scale 1."
+        }
+      },
+      "license": "MIT"
+    },
+    {
+      "id": "circular-saw",
+      "name": "Circular saw",
+      "kind": "tool",
+      "file": "tools/circular-saw.glb",
+      "boundsM": {
+        "min": [
+          -0.1899,
+          -0.0087,
+          -0.042
+        ],
+        "max": [
+          0.155,
+          0.2538,
+          0.104
+        ]
+      },
+      "actionOrigin": {
+        "pointM": [
+          0,
+          0,
+          0
+        ],
+        "description": "Lowest point of the blade, in its plane"
+      },
+      "animatedNodes": [
+        "Blade",
+        "Guard"
+      ],
+      "animations": [],
+      "anchors": {
+        "sole": [
+          0.0,
+          0.049,
+          0.0
+        ]
+      },
+      "motions": {
+        "Blade": {
+          "motion": "spin",
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "note": "165 mm."
+        },
+        "Guard": {
+          "motion": "turn",
+          "axis": [
+            0,
+            0,
+            -1
+          ],
+          "rangeRad": [
+            0,
+            1.88
+          ],
+          "note": "The lower guard. It opens as the blade enters the wood."
+        }
+      },
+      "license": "MIT"
+    },
+    {
+      "id": "miter-saw",
+      "name": "Miter saw",
+      "kind": "tool",
+      "file": "tools/miter-saw.glb",
+      "boundsM": {
+        "min": [
+          -0.3105,
+          -0.0817,
+          -0.222
+        ],
+        "max": [
+          0.218,
+          0.4093,
+          0.2295
+        ]
+      },
+      "actionOrigin": {
+        "pointM": [
+          0,
+          0,
+          0
+        ],
+        "description": "Lowest point of the blade when the arm is down"
+      },
+      "animatedNodes": [
+        "Arm",
+        "Blade"
+      ],
+      "animations": [],
+      "anchors": {
+        "table": [
+          0.0,
+          0.005,
+          0.0
+        ]
+      },
+      "motions": {
+        "Arm": {
+          "motion": "turn",
+          "axis": [
+            0,
+            0,
+            1
+          ],
+          "rangeRad": [
+            0,
+            0.5323
+          ],
+          "note": "0 is down, at the end of the cut. The file shows it raised."
+        },
+        "Blade": {
+          "motion": "spin",
+          "axis": [
+            0,
+            0,
+            -1
+          ],
+          "note": "216 mm."
+        }
+      },
+      "license": "MIT"
+    },
+    {
+      "id": "orbital-sander",
+      "name": "Orbital sander",
+      "kind": "tool",
+      "file": "tools/orbital-sander.glb",
+      "boundsM": {
+        "min": [
+          -0.2208,
+          0.0,
+          -0.075
+        ],
+        "max": [
+          0.075,
+          0.1947,
+          0.075
+        ]
+      },
+      "actionOrigin": {
+        "pointM": [
+          0,
+          0,
+          0
+        ],
+        "description": "Centre of the abrasive disc, on the wood"
+      },
+      "animatedNodes": [
+        "Pad"
+      ],
+      "animations": [],
+      "anchors": {},
+      "motions": {
+        "Pad": {
+          "motion": "spin",
+          "axis": [
+            0,
+            1,
+            0
+          ],
+          "note": "150 mm. It also moves on a circle of 1.25 mm in X and Z."
+        }
+      },
+      "license": "MIT"
+    },
+    {
+      "id": "jigsaw",
+      "name": "Jigsaw",
+      "kind": "tool",
+      "file": "tools/jigsaw.glb",
+      "boundsM": {
+        "min": [
+          -0.2394,
+          0.0,
+          -0.0392
+        ],
+        "max": [
+          0.025,
+          0.2518,
+          0.0392
+        ]
+      },
+      "actionOrigin": {
+        "pointM": [
+          0,
+          0,
+          0
+        ],
+        "description": "Tip of the blade, on the line of its teeth"
+      },
+      "animatedNodes": [
+        "Blade"
+      ],
+      "animations": [],
+      "anchors": {
+        "sole": [
+          0.0,
+          0.043,
+          0.0
+        ]
+      },
+      "motions": {
+        "Blade": {
+          "motion": "slide",
+          "axis": [
+            0,
+            1,
+            0
+          ],
+          "rangeM": [
+            0,
+            0.02
+          ]
+        }
+      },
+      "license": "MIT"
+    },
+    {
+      "id": "bar-clamp",
+      "name": "Bar clamp",
+      "kind": "tool",
+      "file": "tools/bar-clamp.glb",
+      "boundsM": {
+        "min": [
+          -0.077,
+          -0.1823,
+          -0.0185
+        ],
+        "max": [
+          0.2206,
+          0.0203,
+          0.0185
+        ]
+      },
+      "actionOrigin": {
+        "pointM": [
+          0,
+          0,
+          0
+        ],
+        "description": "Midway between the two pads"
+      },
+      "animatedNodes": [
+        "MovingJaw"
+      ],
+      "animations": [],
+      "anchors": {
+        "fixedPad": [
+          -0.02,
+          0.0,
+          0.0
+        ],
+        "movingPad": [
+          0.02,
+          0.0,
+          0.0
+        ]
+      },
+      "motions": {
+        "MovingJaw": {
+          "motion": "slide",
+          "axis": [
+            1,
+            0,
+            0
+          ],
+          "rangeM": [
+            -0.04,
+            0.1
+          ],
+          "note": "At 0 the pads are 40 mm apart."
+        },
+        "Rail": {
+          "motion": "scale",
+          "axis": [
+            1,
+            0,
+            0
+          ],
+          "note": "For a wider piece."
+        }
+      },
+      "license": "MIT"
+    }
+  ]
+}
