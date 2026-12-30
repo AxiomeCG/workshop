@@ -8,6 +8,8 @@ import { beamFor, LOADS_KG, type PushDirection } from '../physics/physicsSetup';
 import type { AnchorCheck } from '../physics/wallAnchorPhysics';
 import { Choice, Range, Section, Toggle } from './controls';
 import { ChecksBadge } from './DesignChecks';
+import { LightControls, type Lighting } from './LightControls';
+import { NoPlaceCard } from './PlaceCard';
 import { ViewInRoom } from './ViewInRoom';
 import { WallCheckCard, WallPicker, type WallPick } from './WallControls';
 
@@ -33,6 +35,10 @@ type Props = {
   checks?: ReactNode;
   /** For a piece that can hang on a wall. */
   mounting?: Mounting;
+  /** Where it is tried, when that place is described. */
+  place?: ReactNode;
+  /** For a model with lamps. */
+  lighting?: Lighting;
 };
 
 export type Mounting = WallPick & { hung: boolean; onHung: (hung: boolean) => void };
@@ -53,6 +59,8 @@ export function TryPanel(props: Props) {
         <h2>Try it</h2>
         <ViewInRoom onOpen={props.onRoom} compact />
       </section>
+      {props.place ?? <NoPlaceCard manifest={manifest} />}
+      {props.lighting && <LightControls lighting={props.lighting} inPlace={Boolean(props.place)} />}
       {mounting && (
         <Section title="Mounting">
           <Choice
@@ -160,12 +168,14 @@ const SUPPORT_LABEL: Record<LoadZone['supportType'], string> = {
 };
 
 /** The numbers of the load test, over the 3D view. */
-export function LoadHud({ manifest, zone, loadKg, heatmap, tiltDeg, results, anchors, fallen = false }: {
+export function LoadHud({ manifest, zone, loadKg, heatmap, tiltDeg, held = false, results, anchors, fallen = false }: {
   manifest: Manifest;
   zone: LoadZone | undefined;
   loadKg: number;
   heatmap: boolean;
   tiltDeg: number;
+  /** By the hand of a scenario: one that leans in a hand does not fall. */
+  held?: boolean;
   results: ScenarioResult[] | null;
   /** For a piece on a wall: what its anchors carry, and whether they came out. */
   anchors?: AnchorCheck | null;
@@ -173,7 +183,7 @@ export function LoadHud({ manifest, zone, loadKg, heatmap, tiltDeg, results, anc
 }) {
   // The load has left what fell.
   const beam = zone && loadKg > 0 && !(anchors && fallen) ? beamFor(manifest, zone, loadKg) : null;
-  const status = tiltStatus(tiltDeg);
+  const status = held ? 'HELD' : tiltStatus(tiltDeg);
   const word = !anchors ? status : fallen ? 'OFF THE WALL' : 'ON THE WALL';
   return (
     <div className={anchors ? 'hud on-wall' : 'hud'}>

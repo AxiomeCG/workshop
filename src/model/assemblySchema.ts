@@ -1,6 +1,10 @@
 /** The Workshop assembly manifest, v1: types and validation of `spec/assembly-schema.json`. */
 
 import type { SupportType } from '../physics/beamStress';
+import { FILAMENTS, NOT_MEASURED, OPTICS_STATUSES, type Optics } from './filaments';
+import { checkHand, type HandScript } from './handScript';
+import type { Plate } from './printPlates';
+import { checkPlace, libraryRef, NAME, type Expected, type Place, type SceneEvent } from './sceneFile';
 
 export type Vec3 = [number, number, number];
 
@@ -13,6 +17,11 @@ export type Material = {
   youngsModulusMPa: number;
   yieldStrengthMPa: number;
   unitCostEur?: number;
+  /**
+   * For one that lets light through: its numbers with their source, the id of a filament of `filaments.ts`, or “not
+   * measured”. Without it, the material is opaque.
+   */
+  optics?: Optics | string;
 };
 
 export type Part = {
@@ -29,6 +38,15 @@ export type Part = {
   explodeOffsetM: Vec3;
   insertOffsetM: Vec3;
   notes?: string;
+  /** Of a printed part. What is left out, Workshop chooses. */
+  print?: PartPrint;
+};
+
+export type PartPrint = {
+  /** What lies on the plate: the way out of that face, in the assembled model. `[0, 1, 0]` prints the part upside down. */
+  down?: Vec3;
+  /** From 1. Those without one go on plates of their own, one material on each. */
+  plate?: number;
 };
 
 export type Joint = {
@@ -49,6 +67,8 @@ export type Joint = {
   minDeg?: number;
   maxDeg?: number;
   defaultDeg?: number;
+  /** Of a handle: what turns it back to where it rests when a hand lets go, in newton meters. Without it, it stays where it was left. */
+  springBackNm?: number;
 };
 
 /**
@@ -150,11 +170,29 @@ export type BomLine = {
   partIds?: string[];
 };
 
+/** A lamp of the model: a point of light. */
+export type Light = {
+  id: string;
+  name: string;
+  /** In the assembled model. */
+  positionM: Vec3;
+  /** 2700 is warm, 6500 is daylight. */
+  kelvin: number;
+  lumens: number;
+  /** Which way it looks, as an LED on its board: most of its light goes straight ahead, and none behind. Without it, it shines the same all around. */
+  aim?: Vec3;
+  /** What it is in: the lamp moves with this part, which does not stand in its light, unless it lets light through. */
+  partId?: string;
+  notes?: string;
+};
+/** Each one draws the shadows around it, which a phone does for a few. */
+export const MOST_LIGHTS = 4;
+
 /** How a model is made. Wood is the default. */
 export const MANUFACTURING = ['woodwork', 'fdm-print', 'laser-cut'] as const;
 export type Manufacturing = (typeof MANUFACTURING)[number];
 
-export const PRINTER_IDS = ['bambu-a1', 'prusa-mk4'] as const;
+export const PRINTER_IDS = ['bambu-a1', 'prusa-mk4', 'bambu-p3c'] as const;
 export type PrinterId = (typeof PRINTER_IDS)[number];
 export type PrintSpec = {
   printer: PrinterId;
@@ -260,6 +298,8 @@ export type TimelineStage = {
   step?: number;
   operations: Operation[];
   camera?: { position: Vec3; target: Vec3 };
+  /** What a printing stage shows. Made by Workshop, which lays the plates out: a file cannot have it. */
+  plate?: Plate;
 };
 
 /** The actors of the kit, and what each one can do. */
@@ -306,11 +346,44 @@ export type TryScenario = {
   description: string;
   actor?: TryActor;
   actions: TryAction[];
+  /** May be empty when something is in `expect`. */
   assertions: TryAssertion[];
+  /** Where it is played, when that is not the `environment` of `tryIt`. */
+  environment?: Environment;
+  /** In a described place: what happens there, and what is expected, as in a `scene.json`. The model is the item `object`. */
+  events?: SceneEvent[];
+  expect?: Expected[];
+  /** A hand that really touches: it pushes, holds and turns with a limited force. Instead of an `actor`. */
+  hand?: HandScript;
 };
 
 export const ENVIRONMENTS = ['grid', 'bedroom', 'workbench'] as const;
-export type TryIt = { environment: (typeof ENVIRONMENTS)[number]; scenarios: TryScenario[] };
+type Scenery = (typeof ENVIRONMENTS)[number];
+/** A scenery of the app, the name of one of `places`, a place of the library as `name@version`, or a place described here. */
+export type Environment = Scenery | Place | (string & {});
+export type TryIt = {
+  environment: Environment;
+  /** Described places, by name: for scenarios that share one, or change it. */
+  places?: Record<string, Place>;
+  /** Why it is tried in no particular place, in a sentence that is shown. Without a place and without this, it is not published. */
+  neutral?: string;
+  scenarios: TryScenario[];
+};
+
+/** Keys with a space: no place can be named like them. */
+const DESCRIBED = 'described here';
+
+/** The place an environment names: its key among those of the model, and what it is. Null for a scenery of the app. */
+export function environmentOf(tryIt: TryIt | undefined, scenario?: TryScenario): { key: string; place: Place; path: string } | null {
+  if (!tryIt) return null;
+  const own = scenario?.environment !== undefined;
+  const environment = own ? scenario!.environment! : tryIt.environment;
+  const path = own ? `tryIt.scenarios[${tryIt.scenarios.indexOf(scenario!)}].environment` : 'tryIt.environment';
+  if (typeof environment !== 'string') return { key: own ? `scenario ${scenario!.id}` : DESCRIBED, place: environment, path };
+  if ((ENVIRONMENTS as readonly string[]).includes(environment)) return null;
+  const places = tryIt.places ?? {};
+  return Object.hasOwn(places, environment) ? { key: environment, place: places[environment]!, path: `tryIt.places.${environment}` } : { key: environment, place: { use: environment }, path };
+}
 
 export type Manifest = {
   schemaVersion: '1.0';
@@ -332,6 +405,8 @@ export type Manifest = {
   /** Bought parts drawn at their place. They are to be seen: their weight and their shape are not in the physics. */
   hardware?: HardwareItem[];
   loadZones: LoadZone[];
+  /** The lamps of the model, for Try it. */
+  lights?: Light[];
   /** Only for a piece that is fixed to a wall. */
   wallMount?: WallMount;
   steps: Step[];
@@ -373,6 +448,10 @@ const oneOf = (value: unknown, path: string, options: readonly string[]) => {
 
 const vector = (value: unknown, path: string) => {
   if (!Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) fail(path, 'three numbers');
+};
+const direction = (value: unknown, path: string) => {
+  vector(value, path);
+  if (Math.hypot(...(value as Vec3)) < 1e-6) fail(path, 'a direction');
 };
 
 /** What can be done in each phase, and with which tools. */
@@ -456,6 +535,7 @@ function checkTimeline(value: unknown, parts: Map<string, Part>, steps: number[]
       if (!steps.includes(stage.step as number)) fail(`${path}.step`, 'the number of an assembly step');
       played.push(stage.step as number);
     } else if (stage.step !== undefined) fail(`${path}.step`, 'left out before the assemble phase');
+    if (stage.plate !== undefined) fail(`${path}.plate`, 'left out: only the app writes it');
     if (stage.camera !== undefined) {
       const camera = object(stage.camera, `${path}.camera`);
       vector(camera.position, `${path}.camera.position`);
@@ -518,7 +598,23 @@ function checkWallMount(value: unknown) {
 
 function checkTryIt(value: unknown, { joints, loadZones, wallMount }: Manifest) {
   const tryIt = object(value, 'tryIt');
-  oneOf(tryIt.environment, 'tryIt.environment', ENVIRONMENTS);
+  const places = tryIt.places === undefined ? {} : object(tryIt.places, 'tryIt.places');
+  for (const [name, place] of Object.entries(places)) {
+    if (!NAME.test(name) || (ENVIRONMENTS as readonly string[]).includes(name)) fail(`tryIt.places.${name.slice(0, 40)}`, `a short name of a-z, 0-9, - and _, and not ${ENVIRONMENTS.join(', ')}`);
+    checkPlace(place, `tryIt.places.${name}`);
+  }
+  /** Whether it is a described place. */
+  const environmentAt = (environment: unknown, path: string): boolean => {
+    if (typeof environment === 'object' && environment !== null) {
+      checkPlace(environment, path);
+      return true;
+    }
+    const named = typeof environment === 'string' && (Object.hasOwn(places, environment) || libraryRef(environment) !== null);
+    if (!named) oneOf(environment, path, [...ENVIRONMENTS, ...Object.keys(places)]);
+    return named;
+  };
+  const described = environmentAt(tryIt.environment, 'tryIt.environment');
+  if (tryIt.neutral !== undefined && (typeof tryIt.neutral !== 'string' || tryIt.neutral.trim() === '' || tryIt.neutral.length > 200)) fail('tryIt.neutral', 'the reason in one sentence, 200 characters at most');
   const scenarios = array(tryIt.scenarios, 'tryIt.scenarios');
   if (scenarios.length === 0) fail('tryIt.scenarios', 'a list with at least one scenario');
   const positive = (value: unknown, path: string) => {
@@ -533,6 +629,24 @@ function checkTryIt(value: unknown, { joints, loadZones, wallMount }: Manifest) 
     fields(scenario, path, 'string', ['id', 'name', 'description']);
     if (ids.has(scenario.id)) fail(`${path}.id`, `unique ("${scenario.id}" is used twice)`);
     ids.add(scenario.id);
+
+    const inPlace = scenario.environment === undefined ? described : environmentAt(scenario.environment, `${path}.environment`);
+    for (const name of ['events', 'expect']) {
+      if (scenario[name] === undefined) continue;
+      array(scenario[name], `${path}.${name}`);
+      if (!inPlace) fail(`${path}.${name}`, 'left out: it goes with a described place, as `environment`');
+    }
+
+    if (scenario.hand !== undefined) {
+      checkHand(scenario.hand, `${path}.hand`, joints, (at, problem) => {
+        throw new ManifestError(`assembly.json: ${at} ${problem}.`);
+      });
+      if (scenario.actor !== undefined) fail(`${path}.actor`, 'left out: this scenario has a `hand`, which does what it is asked to');
+      array(scenario.actions, `${path}.actions`).forEach((one, j) => {
+        const { kind } = object(one, `${path}.actions[${j}]`);
+        if (kind === 'set-wall' || kind === 'set-load') fail(`${path}.actions[${j}].kind`, `left out: “${kind as string}” starts the physics again, and the hand would lose what it holds`);
+      });
+    }
 
     let clips: readonly string[] | null = null;
     if (scenario.actor !== undefined) {
@@ -583,13 +697,14 @@ function checkTryIt(value: unknown, { joints, loadZones, wallMount }: Manifest) 
           break;
         case 'set-wall':
           if (!wallMount) fail(`${at}.kind`, 'left out: this model has no wallMount');
+          if (inPlace) fail(`${path}.environment`, '"grid", "bedroom" or "workbench": a set-wall action brings its own wall, and a described place has others');
           oneOf(action.wall, `${at}.wall`, WALL_MATERIAL_IDS);
           walls.add(action.wall);
       }
     });
 
     const assertions = array(scenario.assertions, `${path}.assertions`);
-    if (assertions.length === 0) fail(`${path}.assertions`, 'a list with at least one test');
+    if (assertions.length === 0 && !(scenario.expect as unknown[] | undefined)?.length) fail(`${path}.assertions`, 'a list with at least one test');
     assertions.forEach((one, j) => {
       const at = `${path}.assertions[${j}]`;
       const assertion = object(one, at);
@@ -623,6 +738,58 @@ function checkPrintSpec(value: unknown) {
   if (typeof spec.supports !== 'boolean') fail('printSpec.supports', 'true or false');
 }
 
+/** What one sees. */
+const WAVELENGTHS_NM = [380, 780] as const;
+
+/** A number without its source is refused: a guess must say that it is one. */
+function checkOptics(value: unknown, path: string) {
+  if (typeof value === 'string') return oneOf(value, path, [NOT_MEASURED, ...FILAMENTS.map(({ id }) => id)]);
+  const optics = object(value, path);
+  fields(optics, path, 'number', ['absorptionPerMm', 'scatteringPerMm', 'wavelengthNm']);
+  if ((optics.absorptionPerMm as number) < 0) fail(`${path}.absorptionPerMm`, 'a number, 0 or more');
+  if ((optics.scatteringPerMm as number) <= 0) fail(`${path}.scatteringPerMm`, 'a number above 0');
+  const nm = optics.wavelengthNm as number;
+  if (nm < WAVELENGTHS_NM[0] || nm > WAVELENGTHS_NM[1]) fail(`${path}.wavelengthNm`, `from ${WAVELENGTHS_NM[0]} to ${WAVELENGTHS_NM[1]}`);
+  oneOf(optics.status, `${path}.status`, OPTICS_STATUSES);
+  fields(optics, path, 'string', ['source']);
+  fields(optics, path, 'string', ['url', 'notes'], true);
+  if ((optics.source as string).trim() === '') fail(`${path}.source`, 'where the numbers come from');
+  if (optics.url !== undefined && !/^https?:\/\//.test(optics.url as string)) fail(`${path}.url`, 'an address that starts with http');
+}
+
+/** From a candle to a clear sky: the range the color of a light is known for. */
+const KELVINS = [1700, 20000] as const;
+
+function checkLights(value: unknown, partIds: ReadonlySet<string>) {
+  const lights = array(value, 'lights');
+  if (lights.length === 0 || lights.length > MOST_LIGHTS) fail('lights', `a list of 1 to ${MOST_LIGHTS} lamps`);
+  const ids = new Set<unknown>();
+  lights.forEach((entry, i) => {
+    const path = `lights[${i}]`;
+    const light = object(entry, path);
+    fields(light, path, 'string', ['id', 'name']);
+    fields(light, path, 'string', ['notes'], true);
+    if (ids.has(light.id)) fail(`${path}.id`, `unique ("${light.id}" is used twice)`);
+    ids.add(light.id);
+    vector(light.positionM, `${path}.positionM`);
+    fields(light, path, 'number', ['kelvin', 'lumens']);
+    const kelvin = light.kelvin as number;
+    if (kelvin < KELVINS[0] || kelvin > KELVINS[1]) fail(`${path}.kelvin`, `from ${KELVINS[0]} to ${KELVINS[1]}`);
+    if ((light.lumens as number) <= 0) fail(`${path}.lumens`, 'a number above 0');
+    if (light.aim !== undefined) direction(light.aim, `${path}.aim`);
+    if (light.partId !== undefined && !partIds.has(light.partId as string)) fail(`${path}.partId`, `a known part ("${light.partId}" is not)`);
+  });
+}
+
+const MOST_PLATES = 99;
+
+function checkPartPrint(value: unknown, path: string, { group }: Obj) {
+  if (group === 'hardware') fail(path, 'left out: a part of the group "hardware" is bought, not printed');
+  const { down, plate } = object(value, path);
+  if (down !== undefined) direction(down, `${path}.down`);
+  if (plate !== undefined && !(Number.isInteger(plate) && (plate as number) >= 1 && (plate as number) <= MOST_PLATES)) fail(`${path}.plate`, `a whole number from 1 to ${MOST_PLATES}`);
+}
+
 const RADIANS = Math.PI / 180;
 /** The limits of a revolute joint of Box3D. */
 const WIDEST_DEG = 178;
@@ -645,6 +812,7 @@ function hingeOf(joint: Obj, path: string): Joint {
   if (Math.abs(minDeg) > WIDEST_DEG) fail(`${path}.minDeg`, `from -${WIDEST_DEG} to ${WIDEST_DEG}`);
   if (maxDeg <= minDeg || maxDeg > WIDEST_DEG) fail(`${path}.maxDeg`, `above minDeg, and ${WIDEST_DEG} at most`);
   if (defaultDeg < minDeg || defaultDeg > maxDeg) fail(`${path}.defaultDeg`, 'from minDeg to maxDeg');
+  if (joint.springBackNm !== undefined && !(Number.isFinite(joint.springBackNm) && (joint.springBackNm as number) > 0 && (joint.springBackNm as number) <= 50)) fail(`${path}.springBackNm`, 'above 0, and 50 newton meters at most');
   return { ...(joint as unknown as Joint), minDeg, maxDeg, defaultDeg, minM: minDeg * RADIANS, maxM: maxDeg * RADIANS, defaultM: defaultDeg * RADIANS };
 }
 
@@ -775,6 +943,7 @@ export function parseManifest(input: unknown): Manifest {
     }
     fields(material, path, 'number', ['roughness', 'metalness', 'densityKgM3', 'youngsModulusMPa', 'yieldStrengthMPa']);
     fields(material, path, 'number', ['unitCostEur'], true);
+    if (material.optics !== undefined) checkOptics(material.optics, `${path}.optics`);
   }
 
   const partIds = new Set<string>();
@@ -791,6 +960,7 @@ export function parseManifest(input: unknown): Manifest {
     }
     if (partIds.has(part.id as string)) fail(`${path}.id`, `unique ("${part.id}" is used twice)`);
     partIds.add(part.id as string);
+    if (part.print !== undefined) checkPartPrint(part.print, `${path}.print`, part);
   });
   if (partIds.size === 0) fail('parts', 'a list with at least one part');
 
@@ -853,6 +1023,7 @@ export function parseManifest(input: unknown): Manifest {
     const parts = new Map(manifest.parts.map((part) => [part.id, part]));
     checkTimeline(root.timeline, parts, manifest.steps.map(({ step }) => step).sort((a, b) => a - b), new Set(manifest.hardware?.map(({ id }) => id)));
   }
+  if (root.lights !== undefined) checkLights(root.lights, partIds);
   if (root.wallMount !== undefined) checkWallMount(root.wallMount);
   if (root.tryIt !== undefined) checkTryIt(root.tryIt, manifest);
   return { ...manifest, steps: [...manifest.steps].sort((a, b) => a.step - b.step) };

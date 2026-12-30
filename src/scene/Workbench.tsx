@@ -1,20 +1,23 @@
 import { Environment, Grid, Lightformer, OrbitControls } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { NeutralToneMapping, PerspectiveCamera, Sphere, Vector3, type Box3 } from 'three';
+import { Color, NeutralToneMapping, PerspectiveCamera, ShaderChunk, ShadowMaterial, Sphere, Vector3, type Box3 } from 'three';
 import { KitProvider } from '../kit/useKit';
 import type { Assembly } from '../model/loadAssembly';
+import { cameraIn } from '../model/placeCamera';
+import type { SceneCamera } from '../model/sceneFile';
 import { easeInOutCubic } from '../model/stepAnimation';
 import { HANG_M } from '../physics/wallAnchorPhysics';
 import type { Theme } from '../ui/theme';
 import { handOnLid } from '../kit/sidePinch';
+import { handBounds } from '../physics/handPlay';
 import { actorBounds } from './ActorRig';
 import { BuildScene, REDUCED_MOTION, type Highlight } from './BuildScene';
 import { type CameraPose, distanceToFit, freeCamera, goHome, isAway, limitCamera, VIEW_DIRECTION, viewOfActor } from './cameraHome';
 import { ContactShadow } from './ContactShadow';
 import { InspectScene } from './InspectScene';
 import { ReleaseGeometries } from './modelGeometry';
-import { PaletteProvider, PALETTES, usePalette } from './palette';
+import { atNight, PaletteProvider, PALETTES, usePalette } from './palette';
 import { explodedBounds, modelBounds, sweptBounds, type SectionAxis } from './section';
 import { shotOf, type Shot } from './stageCamera';
 import { TimelineBuildScene, type StageView } from './TimelineBuildScene';
@@ -61,10 +64,17 @@ export function Workbench({ assembly, view, viewResetKey, onCameraMoved, theme }
   const bounds = useMemo(() => modelBounds(assembly.geometries), [assembly]);
   const { manifest } = assembly;
   const explode = view.kind === 'build' ? view.explode : 0;
-  const framing = view.kind === 'try' && view.wall ? WALL_FRAMING : view.kind === 'try' && view.actor ? ACTOR_FRAMING : view.kind === 'try' && view.room ? ROOM_FRAMING : FRAMING + ((EXPLODED_FRAMING - FRAMING) * explode) / 100;
+  const place = view.kind === 'try' ? (view.place ?? null) : null;
+  const framing = view.kind === 'try' && view.wall ? WALL_FRAMING : view.kind === 'try' && (view.actor || view.hand) ? ACTOR_FRAMING : view.kind === 'try' && view.room ? ROOM_FRAMING : FRAMING + ((EXPLODED_FRAMING - FRAMING) * explode) / 100;
   const stage = view.kind === 'build' ? view.stage : undefined;
   const [group, setGroup] = useState(0);
   const [working, setWorking] = useState(false);
+  /** The camera that an event of the place asks for. */
+  const [placeShot, setPlaceShot] = useState<{ camera: SceneCamera; forS: number } | null>(null);
+  const placePose = useMemo(() => {
+    const camera = placeShot?.camera ?? place?.camera;
+    return place && camera ? cameraIn(place, camera) : undefined;
+  }, [place, placeShot]);
   /** A drawer or a door is held: the view stays where it is. */
   const [dragging, setDragging] = useState(false);
   const played = stage?.timeline[stage.index];
@@ -78,6 +88,7 @@ export function Workbench({ assembly, view, viewResetKey, onCameraMoved, theme }
   const fallen = view.kind === 'try' && view.fallen === true;
   // One that stands on the floor is not there when the piece hangs on the wall.
   const actor = view.kind === 'try' && (!hangs || view.actor?.followJointId) ? view.actor : null;
+  const hand = view.kind === 'try' && !hangs ? (view.hand ?? null) : null;
   const framed = useMemo(() => {
     const around = shot.bounds ?? explodedBounds(assembly, explode);
     if (trying) {
@@ -91,6 +102,8 @@ export function Workbench({ assembly, view, viewResetKey, onCameraMoved, theme }
     if (hangs && !fallen) around.max.y += SIZES_OVER_M + 0.03;
     // All the way down to where it lies, and as far as its load rolls; the dock covers the bottom of the view.
     if (fallen) around.expandByPoint(new Vector3(0, -FALLEN_M.under, manifest.wallMount!.wallZ + FALLEN_M.rolls));
+    // All the way of a hand that acts.
+    if (hand) around.union(handBounds(hand, manifest.joints));
     if (!actor || hangs) return around;
     // With its actor, wherever the joint takes it.
     const room = actorBounds(actor);
@@ -99,12 +112,34 @@ export function Workbench({ assembly, view, viewResetKey, onCameraMoved, theme }
     // The dock covers the bottom of the view: the feet of a tall actor stay above it.
     around.min.y -= (around.max.y - around.min.y) * UNDER_DOCK;
     return around;
-  }, [shot, assembly, explode, actor, manifest, trying, hangs, fallen]);
+  }, [shot, assembly, explode, actor, hand, manifest, trying, hangs, fallen]);
+  /** A hand is looked at from near: with all of what fits in a hand, and with what is around it on a larger piece. */
+  const closeUp = useMemo(() => {
+    if (!hand) return null;
+    const reach = handBounds(hand, manifest.joints);
+    if (bounds.getBoundingSphere(new Sphere()).radius < SMALL_M) {
+      // Also where it may be pushed to.
+      const pushed = bounds.clone();
+      reach.union(pushed);
+      for (const act of hand.script.acts) if ('moveM' in act) reach.union(pushed.translate(new Vector3(...act.moveM)));
+    } else reach.expandByScalar(AROUND_HAND_M);
+    reach.min.y -= (reach.max.y - reach.min.y) * UNDER_DOCK;
+    return reach;
+  }, [hand, manifest, bounds]);
   // The light looks at the origin: an actor beside the piece is farther from it than the edge of the piece.
-  const aside = actor || hangs ? Math.hypot(...[framed.min, framed.max].map(({ x, z }) => Math.max(Math.abs(x), Math.abs(z))), framed.max.y) : 0;
+  const aside = actor || hand || hangs ? Math.hypot(...[framed.min, framed.max].map(({ x, z }) => Math.max(Math.abs(x), Math.abs(z))), framed.max.y) : 0;
   // What fits in a hand gets a finer shadow.
   const radius = framed.getBoundingSphere(new Sphere()).radius;
   const spread = Math.max(radius < SMALL_M ? 0.3 : 1.1, radius * 1.05, aside);
+  const dark = view.kind === 'try' && view.lamps?.dark === true;
+  const palette = useMemo(() => {
+    const [day, night] = [PALETTES[theme], atNight(PALETTES[theme])];
+    if (dark) return night;
+    const left = place?.room ? (place.daylight ?? 1) : 1;
+    // What is seen where a wall is left out.
+    return left < 0.6 ? { ...day, background: `#${new Color(day.background).lerp(new Color(night.background), 1 - left).getHexString()}` } : day;
+  }, [dark, theme, place]);
+  const placeDirection = useMemo(() => place && VIEW_DIRECTION.clone().applyAxisAngle(UP, (-(place.object.turnDeg?.[1] ?? 0) * Math.PI) / 180), [place]);
   return (
     <SceneBoundary>
       <Canvas
@@ -123,16 +158,19 @@ export function Workbench({ assembly, view, viewResetKey, onCameraMoved, theme }
         }}
         aria-label={`3D view of ${manifest.name}`}
       >
-        <PaletteProvider value={PALETTES[theme]}>
-          <color attach="background" args={[PALETTES[theme].background]} />
-          <StudioLights spread={spread} />
-          <StudioFloor spread={spread} />
+        <PaletteProvider value={palette}>
+          <color attach="background" args={[palette.background]} />
+          {/* A place has its own floor, and its own light. */}
+          {!place && <StudioLights spread={spread} />}
+          {!place && <StudioFloor spread={spread} dark={dark} />}
           <DrawOnChange />
           <CameraRig
-            bounds={framed}
-            framing={shot.framing ?? framing}
-            direction={shot.direction ?? (hangs ? WALL_DIRECTION : viewOfActor(actor, radius < SMALL_M))}
-            pose={shot.pose}
+            bounds={closeUp ?? framed}
+            framing={closeUp ? HAND_FRAMING : shot.framing ?? (place ? placeFraming(radius) : framing)}
+            direction={shot.direction ?? placeDirection ?? (hangs ? WALL_DIRECTION : closeUp ? VIEW_DIRECTION : viewOfActor(actor, radius < SMALL_M))}
+            // Unless an event asks for its own camera.
+            pose={closeUp && !placeShot ? undefined : place ? placePose : shot.pose}
+            glideMs={placeShot ? placeShot.forS * 1000 : GLIDE_MS}
             glide={stage !== undefined || view.kind === 'try'}
             model={assembly}
             resetKey={viewResetKey}
@@ -159,7 +197,7 @@ export function Workbench({ assembly, view, viewResetKey, onCameraMoved, theme }
                 ) : (
                   <BuildScene assembly={assembly} {...view} />
                 ))}
-              {view.kind === 'try' && <TryScene assembly={assembly} {...view} onDragging={setDragging} />}
+              {view.kind === 'try' && <TryScene assembly={assembly} {...view} onDragging={setDragging} onShot={setPlaceShot} />}
               {view.kind === 'inspect' && <InspectScene assembly={assembly} bounds={bounds} {...view} />}
               {view.kind === 'live' && <LiveScene drawingId={view.drawingId} />}
             </Suspense>
@@ -207,15 +245,29 @@ function StudioLights({ spread }: { spread: number }) {
   );
 }
 
+/** What the lamps of a model shine on in the dark. */
+const NIGHT_FLOOR = '#8D9096';
+
+/** Takes the shadows of the studio, and not those of the lamps of a model: it cannot tell how weak their light is. */
+function floorShadows(): ShadowMaterial {
+  const material = new ShadowMaterial({ transparent: true });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <shadowmask_pars_fragment>', ShaderChunk.shadowmask_pars_fragment.replace('#if NUM_POINT_LIGHT_SHADOWS > 0', '#if 0'));
+  };
+  return material;
+}
+
 /** Graph paper: 20 mm squares, a stronger line every 100 mm, and the shadows of what stands on it. */
-function StudioFloor({ spread }: { spread: number }) {
+export function StudioFloor({ spread, dark }: { spread: number; dark: boolean }) {
   const { background, grid, gridSection, shadow, contact } = usePalette();
+  const shadows = useMemo(floorShadows, []);
+  useEffect(() => () => shadows.dispose(), [shadows]);
   return (
     <>
-      {/* Takes only the shadows, so that the floor and the background are one color. */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.003, 0]} receiveShadow raycast={() => null}>
+      {/* Takes only the shadows, so that the floor and the background are one color. In the dark, it takes the light. */}
+      <mesh key={String(dark)} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.003, 0]} receiveShadow raycast={() => null}>
         <planeGeometry args={[8, 8]} />
-        <shadowMaterial opacity={shadow} transparent />
+        {dark ? <meshStandardMaterial color={NIGHT_FLOOR} roughness={1} /> : <primitive object={shadows} attach="material" opacity={shadow} />}
       </mesh>
       <Grid
         key={background}
@@ -256,6 +308,11 @@ const WALL_DIRECTION = new Vector3(0.85, 0.2, 1).normalize();
 const ROOM_FRAMING = 1.62;
 /** Width over height for which a manifest gives its camera. */
 const POSE_ASPECT = 1.2;
+const HAND_FRAMING = 1.05;
+const AROUND_HAND_M = 0.02;
+/** In a place without a camera: the model, and some 25 cm of what is around it. */
+const placeFraming = (radiusM: number) => Math.min(4, 1.1 + 0.25 / radiusM);
+const UP = new Vector3(0, 1, 0);
 const GLIDE_MS = 700;
 
 type CameraRigProps = {
@@ -267,6 +324,7 @@ type CameraRigProps = {
   pose?: CameraPose;
   /** Moves to a new place rather than cut to it. */
   glide: boolean;
+  glideMs: number;
   model: Assembly;
   resetKey: number;
   onMoved: (moved: boolean) => void;
@@ -275,11 +333,11 @@ type CameraRigProps = {
 };
 
 /** Frames the model, and frames it again when the view changes size, until the user takes the camera. */
-function CameraRig({ bounds, framing, direction, pose, glide, model, resetKey, onMoved, still }: CameraRigProps) {
+function CameraRig({ bounds, framing, direction, pose, glide, glideMs, model, resetKey, onMoved, still }: CameraRigProps) {
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const home = useRef<CameraPose>(null);
   const userMoved = useRef(false);
-  const move = useRef<{ from: CameraPose; to: CameraPose; startMs: number } | null>(null);
+  const move = useRef<{ from: CameraPose; to: CameraPose; startMs: number; forMs: number } | null>(null);
   const stillness = useRef(window.matchMedia(REDUCED_MOTION).matches);
   const invalidate = useThree((state) => state.invalidate);
   const report = (moved: boolean) => {
@@ -308,7 +366,7 @@ function CameraRig({ bounds, framing, direction, pose, glide, model, resetKey, o
       : center.clone().addScaledVector(direction ?? VIEW_DIRECTION, distance);
     const next = { position, target };
     if (glide && controls.current && home.current && !stillness.current) {
-      move.current = { from: { position: camera.position.clone(), target: controls.current.target.clone() }, to: next, startMs: performance.now() };
+      move.current = { from: { position: camera.position.clone(), target: controls.current.target.clone() }, to: next, startMs: performance.now(), forMs: glideMs };
       freeCamera(controls.current);
       invalidate();
     } else {
@@ -322,12 +380,13 @@ function CameraRig({ bounds, framing, direction, pose, glide, model, resetKey, o
     }
     userMoved.current = false;
     onMoved(false);
+    // `glideMs` comes with its pose.
   }, [camera, bounds, center, radius, framing, direction, pose, glide, width, height, resetKey, onMoved, invalidate, limits]);
 
   useFrame(() => {
     if (!move.current || !controls.current) return;
-    const { from, to, startMs } = move.current;
-    const share = easeInOutCubic((performance.now() - startMs) / GLIDE_MS);
+    const { from, to, startMs, forMs } = move.current;
+    const share = forMs > 0 ? easeInOutCubic(Math.min(1, (performance.now() - startMs) / forMs)) : 1;
     home.current = { position: from.position.clone().lerp(to.position, share), target: from.target.clone().lerp(to.target, share) };
     goHome(controls.current, home.current);
     if (share >= 1) {
@@ -358,7 +417,7 @@ function CameraRig({ bounds, framing, direction, pose, glide, model, resetKey, o
   );
 }
 
-class SceneBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+export class SceneBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   override state = { error: null as Error | null };
 
   static getDerivedStateFromError(error: Error) {

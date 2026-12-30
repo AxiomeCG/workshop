@@ -57,7 +57,7 @@ describe('the crowd', () => {
     expect(result.passed + result.failed).toBe(50);
     expect(result.passed).toBe(result.runs.filter(({ passed }) => passed).length);
     expect(result.survivalPct).toBe((result.passed / 50) * 100);
-    expect(result.worstTiltDeg).toBe(Math.max(...result.runs.map(({ tiltDeg }) => tiltDeg)));
+    expect(result.worstTiltDeg).toBe(Math.max(...result.runs.map(({ tiltDeg }) => tiltDeg!)));
     // 37.5 kg at most on the top: weaker than the 26× of the 30 kg of the scenario, but not by more.
     expect(result.minSafetyFactor).toBeGreaterThan(20);
     expect(result.minSafetyFactor).toBeLessThan(26.2);
@@ -94,13 +94,15 @@ describe('the crowd', () => {
     expect(all.every(({ impulse }) => impulse[1] === 0)).toBe(true);
   });
 
-  it('really runs in Box3D: a table on one thin foot falls in some runs, and those lean the most', async () => {
+  it('really runs in Box3D: a table on one thin foot falls in some runs, and only the lean of the others is told', async () => {
     const result = await runCrowdTest(wobbly(), wobbly().manifest.tryIt!.scenarios[0]!);
     expect(result.failed).toBeGreaterThan(5);
     expect(result.passed).toBeGreaterThan(0);
     const lean = (passed: boolean) => result.runs.filter((run) => run.passed === passed).map(({ tiltDeg }) => tiltDeg);
-    expect(Math.min(...lean(false))).toBeGreaterThanOrEqual(30);
-    expect(Math.max(...lean(true))).toBeLessThan(30);
+    // A fall is stopped on its way: what it had reached is not the most.
+    expect(new Set(lean(false))).toEqual(new Set([null]));
+    expect(result.worstTiltDeg).toBe(Math.max(...(lean(true) as number[])));
+    expect(result.worstTiltDeg).toBeLessThan(30);
   });
 
   /** Plays the crowd and keeps, for each run, the opening of a joint after each step, the targets it was given and the pushes. */
@@ -190,12 +192,14 @@ describe('the crowd', () => {
   });
 
   it('counts a broken panel as a failure, even when the piece stands', async () => {
-    const weak = builtInAssembly();
+    // A copy: the later tests are on the same nightstand.
+    const weak = { ...nightstand, manifest: structuredClone(nightstand.manifest) };
     weak.manifest.materials['birch-ply-18']!.yieldStrengthMPa = 1.5;
     const daily: TryScenario = { ...bump, actions: [{ atS: 0, kind: 'set-load', loadKg: 30, zoneId: 'top-load' }] };
     const result = await runCrowdTest(weak, daily);
     expect(result.minSafetyFactor).toBeLessThan(1);
-    expect(result.runs.some(({ passed, tiltDeg }) => !passed && tiltDeg < 5)).toBe(true);
+    expect(result.runs.some(({ how, tiltDeg }) => how === 'broke' && tiltDeg! < 5)).toBe(true);
+    expect(result.why).toMatch(/^\d+ of 50 broke/);
   });
 
   it.each(DEMOS.map(({ id, load }) => [id, load] as const).filter(([id]) => id !== 'nightstand'))('leaves the %s on its feet when it is used as it should be', async (_, load) => {
@@ -229,7 +233,9 @@ describe('the memory of Box3D', () => {
     // Box3D holds 128 worlds at most: a leak would also stop it here.
     for (let i = 0; i < 6; i++) await runCrowdTest(nightstand, bump, { seed: i });
     spy.mockRestore();
-    expect([made, most, alive]).toEqual([350, 1, 0]);
+    // Those that failed are played some more, to know why.
+    expect(made).toBeGreaterThanOrEqual(350);
+    expect([most, alive]).toEqual([1, 0]);
     expect(b3.HEAPU8.length).toBe(before);
     // Its speed is not tested here, and a busy server needs more than 5 s for seven crowds.
   }, 30_000);

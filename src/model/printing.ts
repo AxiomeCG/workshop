@@ -3,9 +3,11 @@
 import type { BufferGeometry } from 'three';
 import type { PrinterId, PrintSpec } from './assemblySchema';
 
-export const PRINTERS: Record<PrinterId, { label: string; widthMm: number; depthMm: number }> = {
-  'bambu-a1': { label: 'Bambu A1 / P1 / X1', widthMm: 256, depthMm: 256 },
-  'prusa-mk4': { label: 'Prusa MK4', widthMm: 250, depthMm: 210 },
+/** The build volumes their makers give: bambulab.com (A1, P1S, X1-Carbon and P3C) and prusa3d.com. */
+export const PRINTERS: Record<PrinterId, { label: string; widthMm: number; depthMm: number; heightMm: number }> = {
+  'bambu-a1': { label: 'Bambu A1 / P1 / X1', widthMm: 256, depthMm: 256, heightMm: 256 },
+  'prusa-mk4': { label: 'Prusa MK4', widthMm: 250, depthMm: 210, heightMm: 220 },
+  'bambu-p3c': { label: 'Bambu P3C', widthMm: 256, depthMm: 256, heightMm: 260 },
 };
 
 /** How long the whole print takes on screen. */
@@ -17,9 +19,10 @@ export const layerCount = (heightMm: number, { layerHeightMm }: PrintSpec): numb
 export const layerAt = (clockS: number, total: number): number => Math.round(total * Math.min(1, Math.max(0, clockS / LAYERS_S)));
 export const clockOfLayer = (layer: number, total: number): number => (layer / total) * LAYERS_S;
 
-/** `Layer 142 / 490 · 18 g PLA · 52 min · 0 supports`. */
-export function printReadout(layer: number, total: number, { grams, filament, printMinutes, supports }: PrintSpec): string {
-  return `Layer ${layer} / ${total} · ${grams} g ${filament.split(' ')[0]} · ${printMinutes} min · ${supports ? 'with supports' : '0 supports'}`;
+/** `Layer 142 / 490 · 18 g PLA · 52 min · 0 supports`. With more than one plate, the weight and the time are not those of this one. */
+export function printReadout(layer: number, total: number, { grams, filament, printMinutes, supports }: PrintSpec, plates = 1): string {
+  const ofAll = plates > 1 ? '' : ` · ${grams} g ${filament.split(' ')[0]} · ${printMinutes} min`;
+  return `Layer ${layer} / ${total}${ofAll} · ${supports ? 'with supports' : '0 supports'}`;
 }
 
 /** Where a mesh crosses the height `y`: pairs of points, one pair for each triangle that goes through it. */

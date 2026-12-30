@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "1.0",
+  "id": "big-cat-side-table",
+  "name": "The big cat and the side table",
+  "description": "The same cat, much heavier, in a living room. It lands on the edge of a light round table with one foot, and rocks it. Whether the table then falls is not sure: a few centimeters, or the way the mug rolls, decide.",
+  "room": {
+    "sizeM": [4.2, 2.5, 3.4],
+    "walls": { "back": "#E7DFD2", "left": "#EFE9DE" },
+    "floor": "#A9835C",
+    "trim": "#FBF8F2",
+    "openings": [{ "wall": "left", "atM": [-0.2, 0.7], "sizeM": [1.3, 1.4], "pane": "#CFE3EE" }]
+  },
+  "camera": { "fromM": [1.9, 1.35, 1.75], "lookAtM": [0.2, 0.45, -0.45] },
+  "items": [
+    { "id": "cat", "use": "cat@1", "with": { "massKg": 7.5, "coat": "#4A4E57", "belly": "#E9E6E1" }, "name": "Big cat", "atM": [1.25, 0, 0.1], "turnDeg": [0, -115, 0] },
+    {
+      "id": "side-table", "name": "Side table", "body": "free", "massKg": 5, "atM": [0.25, 0, -0.45],
+      "shapes": [
+        { "cylinder": [0.24, 0.022], "atM": [0, 0.539, 0], "color": "#8A5A3C" },
+        { "cylinder": [0.018, 0.51], "atM": [0, 0.273, 0], "color": "#2F3136" },
+        { "cylinder": [0.15, 0.018], "atM": [0, 0.009, 0], "color": "#2F3136" }
+      ]
+    },
+    {
+      "id": "mug", "name": "Mug", "body": "free", "massKg": 0.35, "atM": [0.13, 0.55, -0.5],
+      "shapes": [
+        { "cylinder": [0.04, 0.09], "atM": [0, 0.045, 0], "color": "#5F86A3" },
+        { "cylinder": [0.034, 0.002], "atM": [0, 0.0905, 0], "color": "#5A3420", "only": "seen" },
+        { "box": [0.03, 0.05, 0.012], "atM": [-0.05, 0.045, 0], "roundM": 0.005, "color": "#5F86A3" }
+      ]
+    },
+    {
+      "id": "sofa", "name": "Sofa", "body": "fixed", "atM": [-0.95, 0, -1.12],
+      "shapes": [
+        { "box": [1.7, 0.26, 0.86], "atM": [0, 0.2, 0], "roundM": 0.05, "color": "#7D9187", "roughness": 1 },
+        { "box": [1.7, 0.56, 0.24], "atM": [0, 0.52, -0.34], "roundM": 0.09, "color": "#7D9187", "roughness": 1 },
+        { "box": [0.2, 0.36, 0.86], "atM": [0.8, 0.4, 0], "roundM": 0.08, "color": "#7D9187", "roughness": 1 },
+        { "box": [0.2, 0.36, 0.86], "atM": [-0.8, 0.4, 0], "roundM": 0.08, "color": "#7D9187", "roughness": 1 },
+        { "box": [0.68, 0.13, 0.62], "atM": [0.35, 0.38, 0.1], "roundM": 0.05, "color": "#8DA197", "roughness": 1 },
+        { "box": [0.68, 0.13, 0.62], "atM": [-0.35, 0.38, 0.1], "roundM": 0.05, "color": "#8DA197", "roughness": 1 },
+        { "box": [0.38, 0.36, 0.13], "atM": [0.45, 0.6, -0.12], "turnDeg": [-18, 8, 0], "roundM": 0.06, "color": "#D9A05B", "roughness": 1 }
+      ]
+    },
+    {
+      "id": "carpet", "name": "Carpet", "body": "ghost", "atM": [0.1, 0, -0.1],
+      "shapes": [
+        { "box": [2.3, 0.008, 1.5], "atM": [0, 0.004, 0], "color": "#E9DFCC", "roughness": 1 },
+        { "box": [2.14, 0.01, 1.34], "atM": [0, 0.005, 0], "color": "#C9876B", "roughness": 1 },
+        { "box": [2.06, 0.012, 1.26], "atM": [0, 0.006, 0], "color": "#E9DFCC", "roughness": 1 }
+      ]
+    }
+  ],
+  "events": [{ "atS": 1, "launch": "cat", "toM": [0.426, 0.55, -0.356], "overM": 0.12 }],
+  "expect": [
+    { "item": "side-table", "measure": "tiltDeg", "least": 3, "label": "The table leans by 3° or more" },
+    { "item": "mug", "measure": "movedM", "least": 0.02, "label": "The mug moves by 2 cm or more" }
+  ]
+}

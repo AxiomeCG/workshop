@@ -1,11 +1,20 @@
 /** The physics of the Try it mode, on Box3D: the floor, the wall, the piece of furniture, its drawers and lids, and the test weights. */
 
-import type { Body, Box3D, Link, PrismaticJoint, Quat, RevoluteJoint, Vec } from 'box3d-wasm/standard';
-import { Quaternion, Vector3, type BufferGeometry } from 'three';
+import type { Body, Box3D, Link, PrismaticJoint, Quat, RevoluteJoint, Shape, Vec } from 'box3d-wasm/standard';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { Joint, Part, Vec3, WallMaterialId } from '../model/assemblySchema';
 import type { Assembly } from '../model/loadAssembly';
+import type { LoadedPlace } from '../model/loadPlace';
+import { inOrder, OBJECT, type Expected, type SceneEvent } from '../model/sceneFile';
 import { GRAVITY } from './beamStress';
-import { colliderFor, type Weight } from './physicsSetup';
+import type { Weight } from './physicsSetup';
+import { createStage, cutIn, type Stage } from './scenePlay';
+import { HULL_ROOM } from './soundHull';
+import { addSolid, groundOf, type Solid } from './sole';
+import { cutsFor, HAND_WORLD, TOUCH } from './handBody';
+import { createHandPlay, handRoom, type HandPlay, type ReadyHand } from './handPlay';
+import type { Felt } from './handProbe';
+import { gridOf, piecesOf, roomIn, warmPieces, type Room } from './contactPieces';
 import { analyseAnchors, anchoringOf, HANG_M, type AnchorCheck } from './wallAnchorPhysics';
 
 let loading: Promise<Box3D> | null = null;
@@ -83,45 +92,69 @@ export type WorkshopWorld = {
   wallCheck(): AnchorCheck | null;
   /** An impulse (N s) on the middle of the top edge. */
   push(impulse: Vec3): void;
+  /** What is around the piece in a described place, and what happens there. Null on the plain floor. */
+  stage: Stage | null;
+  /** The hand that uses the piece. Null when there is none. */
+  hand: HandPlay | null;
   /** Gives the memory back to Box3D. The world is of no use after it; a second call does nothing. */
   destroy(): void;
 };
 
-type Options = {
+export type Options = {
   /** Parts that are not in the world. */
   removed?: ReadonlySet<string>;
   /** Where each joint starts: meters for a slider, radians for a revolute one. */
   openings?: Record<string, number>;
   /** Hangs the piece on this wall; without it, the piece stands on the floor. The manifest must have a `wallMount`. */
   wall?: WallMaterialId;
+  /** Stands the piece in this place. It stays at the origin of the world: the place is put around it. Not with a `wall`. */
+  place?: LoadedPlace | null;
+  /** What happens there, and what is expected. */
+  script?: { events?: SceneEvent[]; expect?: Expected[] };
+  /** A hand that does what it is asked to, and feels each part as it is. Not with a `wall`. */
+  hand?: ReadyHand | null;
+  /** Whether to measure how deep the hand is in what it touches. It takes as long as the physics. */
+  measured?: boolean;
 };
 
 const vec = ([x, y, z]: Vec3): Vec => ({ x, y, z });
+const speedOf = (body: Body): number => ((v) => Math.hypot(v.x, v.y, v.z))(body.getLinearVelocity());
 const quat = ({ x, y, z, w }: Quaternion): Quat => ({ x, y, z, w });
+/** What a joint resists with when a hand moves it: a drawer in newtons, a door in newton meters. */
+const RUBS = { slider: 3, revolute: 0.08 };
+/** How fast a handle springs back when it is let go, in radians per second. */
+const SPRINGS_BACK = 4;
+/** In meters or radians. */
+const ARRIVED = 0.002;
 /** Within the travel: the spring would otherwise press a drawer or a lid through its stop. */
 const within = ({ minM, maxM }: Joint, value: number): number => Math.min(maxM, Math.max(minM, value));
 
 type Hinge = { joint: RevoluteJoint; body: Body; axis: Vector3; pivot: Vec; /** Where the hand has it now, and where it goes. */ heldAt: number; wanted: number };
 
-// Kept while the mesh is: the crowd makes fifty worlds of the same parts.
-const shapes = new WeakMap<BufferGeometry, { cuboid: { halfExtents: Vec; offset: Vec } } | { hull: ReturnType<typeof hullOf> }>();
+/** The model stays at the origin of the world: the place is put around it. */
+const originOf = ({ object: { atM, turnDeg } }: LoadedPlace) => ({ atM, turnYDeg: turnDeg?.[1] ?? 0 });
 
-function shapeOf(geometry: BufferGeometry) {
-  let shape = shapes.get(geometry);
-  if (!shape) {
-    const collider = colliderFor(geometry);
-    shape = collider.kind === 'cuboid' ? { cuboid: { halfExtents: vec(collider.halfExtents), offset: vec(collider.center) } } : { hull: hullOf(collider.vertices) };
-    shapes.set(geometry, shape);
+/** Cuts what the hand will touch of a model and of its place, without holding up the page. */
+export async function warmHand({ manifest, geometries }: Pick<Assembly, 'manifest' | 'geometries'>, hand: ReadyHand, place: LoadedPlace | null, signal: AbortSignal): Promise<void> {
+  const room = handRoom(hand, manifest.joints);
+  for (const one of place ? cutIn(place, room, originOf(place)) : []) {
+    if (signal.aborted) return;
+    await warmPieces(one.geometry, one.room, [], signal);
   }
-  return shape;
+  const grids = new Map(manifest.parts.map(({ id }) => [id, gridOf(geometries.get(id)!)]));
+  for (const { id } of manifest.parts) {
+    if (signal.aborted) return;
+    const moves = manifest.joints.some(({ partIds }) => partIds.includes(id));
+    await warmPieces(geometries.get(id)!, moves ? undefined : room, [...grids].filter(([other]) => other !== id).map(([, grid]) => grid), signal);
+  }
 }
 
 export function createWorkshopWorld(
   b3: Box3D,
   { manifest, geometries }: Pick<Assembly, 'manifest' | 'geometries'>,
-  { removed = new Set(), openings = {}, wall }: Options = {},
+  { removed = new Set(), openings = {}, wall, place, script, hand, measured = false }: Options = {},
 ): WorkshopWorld {
-  const world = new b3.World({ gravity: { x: 0, y: -GRAVITY, z: 0 } });
+  const world = new b3.World({ gravity: { x: 0, y: -GRAVITY, z: 0 }, ...(hand && { contactHertz: HAND_WORLD.contactHertz }) });
   const jointBodies = new Map<string, Body>();
   const slides = new Map<string, PrismaticJoint>();
   /** How much higher the spring of each slide aims, to carry what hangs on it. */
@@ -130,6 +163,16 @@ export function createWorkshopWorld(
   let frame: Body | undefined;
   let weights: Body[] = [];
   let alive = true;
+  let stage: Stage | null = null;
+  /** The shapes of the piece, for a place that asks what stands on what. */
+  const tags: number[] = [];
+  /** Its solids, that other things may stand on. */
+  const standable: Shape[] = [];
+  /** What the hand goes through: only there are things as they are. */
+  const room = hand ? handRoom(hand, manifest.joints) : null;
+  let handPlay: HandPlay | null = null;
+  const felt: Felt[] = [];
+  const events = place ? { enableContactEvents: true, enableHitEvents: true } : {};
   const mount = wall ? manifest.wallMount! : null;
   /** The parts are drawn on the floor. */
   const liftM = mount ? HANG_M - mount.bottomEdgeY : 0;
@@ -152,6 +195,9 @@ export function createWorkshopWorld(
     const handles: { delete: () => void }[] = [...links(), ...slides.values(), ...[...hinges.values()].map(({ joint }) => joint), ...jointBodies.values(), ...weights, world];
     if (frame) handles.push(frame);
     if (hooks) handles.push(hooks);
+    if (stage) handles.push({ delete: stage.free });
+    if (handPlay) handles.push({ delete: handPlay.free });
+    handles.push(...standable.splice(0));
     for (const handle of handles) {
       try {
         handle.delete();
@@ -170,26 +216,40 @@ export function createWorkshopWorld(
     weights = [];
   };
 
+  /** What is on the ground stands on its real sole. */
+  const ground = groundOf(manifest.parts.filter(({ id }) => !removed.has(id)).map(({ id }) => geometries.get(id)!));
+  /** Of the frame, for a place that asks how high it is. */
+  const solids: Solid[] = [];
   /** Adds the shape of a part to a body, as heavy as the part. */
   const addPart = (body: Body, part: Part) => {
-    const known = shapeOf(geometries.get(part.id)!);
-    const surface = { density: PROBE_DENSITY, friction: FRICTION };
+    const surface = { density: PROBE_DENSITY, friction: FRICTION, ...events, ...(room && { filter: TOUCH.hull }) };
     const before = body.getMass();
-    let shape = 'cuboid' in known ? body.createBox({ ...surface, ...known.cuboid }) : body.createHull({ ...surface, ...known.hull });
-    if (!shape.isValid()) {
-      // A flat or broken mesh has no hull: its bounds stand in for it.
-      shape.delete();
-      const { min, max } = geometries.get(part.id)!.boundingBox!;
-      const half = max.clone().sub(min).multiplyScalar(0.5);
-      shape = body.createBox({ ...surface, halfExtents: half, offset: min.clone().add(half) });
-    }
+    const { shape, sole, solid } = addSolid(body, geometries.get(part.id)!, surface, ground);
+    if (body === frame) solids.push(solid);
     try {
       const volumeM3 = (body.getMass() - before) / PROBE_DENSITY;
       shape.setDensity(part.massKg / volumeM3, true);
+      if (place) for (const wedge of sole) tags.push(wedge.getUserData());
     } finally {
-      shape.delete();
+      if (place) standable.push(shape);
+      else shape.delete();
+      for (const wedge of sole) wedge.delete();
     }
+    if (room) feel(body, part, room);
   };
+  /** The part as it is, for the hand alone: it weighs nothing more. */
+  const feel = (body: Body, { id, name }: Part, within: Room) => {
+    const geometry = geometries.get(id)!;
+    const { x, y, z, w } = body.getRotation();
+    const toPart = new Matrix4().compose(new Vector3().copy(body.getPosition()), new Quaternion(x, y, z, w), new Vector3(1, 1, 1)).invert();
+    // What a joint moves comes to the hand from elsewhere: all of it is cut.
+    const moves = manifest.joints.some(({ partIds }) => partIds.includes(id));
+    const pieces = piecesOf(geometry, moves ? undefined : roomIn(within, toPart), allGrids().filter((grid) => grid !== gridOf(geometry)));
+    for (const points of pieces) body.createHull({ points, maxVertices: HULL_ROOM, density: 0, friction: FRICTION, filter: TOUCH.felt }).delete();
+    felt.push({ own: true, id, name, geometry, pose: () => ({ position: body.getPosition(), rotation: body.getRotation() }) });
+  };
+  let grids: ReturnType<typeof gridOf>[] | null = null;
+  const allGrids = () => (grids ??= manifest.parts.filter(({ id }) => !removed.has(id)).map(({ id }) => gridOf(geometries.get(id)!)));
 
   const joints = manifest.joints.filter((joint) => !joint.partIds.some((id) => removed.has(id)));
   const moving = new Set(joints.flatMap((joint) => joint.partIds));
@@ -223,6 +283,50 @@ export function createWorkshopWorld(
       targetAngle: angle,
     });
     hinges.set(id, { joint, body, axis, pivot: vec(pivotM!), heldAt: angle, wanted: angle });
+    if (hand) loose.set(id, angle);
+  };
+
+  /** Joints that are left to the hand, and where they rest: no spring holds them until something else moves them. */
+  const loose = new Map<string, number>();
+  /** Where each was last asked to be, and those still on their way there. */
+  const asked = new Map<string, number>();
+  const onTheWay = new Set<string>();
+  const loosen = (id: string) => {
+    const joint = (hinges.get(id)?.joint ?? slides.get(id))!;
+    joint.enableSpring(false);
+    joint.enableMotor(true);
+    joint.setMotorSpeed(0);
+    const hinge = hinges.get(id);
+    if (hinge) hinge.joint.setMaxMotorTorque(joints.find((one) => one.id === id)!.springBackNm ?? RUBS.revolute);
+    else slides.get(id)!.setMaxMotorForce(RUBS.slider);
+  };
+  /** Once it is where it was sent, the hand may move it again. An open lid would fall: its spring goes on holding it. */
+  const letGo = () => {
+    for (const id of onTheWay) {
+      const [hinge, slide] = [hinges.get(id), slides.get(id)];
+      const level = Math.abs(new Vector3(...joints.find((one) => one.id === id)!.axis).normalize().y);
+      if (hinge ? level < 0.9 : level > 0.1) onTheWay.delete(id);
+      else if (Math.abs((hinge?.joint.getAngle() ?? slide!.getTranslation()) - asked.get(id)!) < ARRIVED) {
+        onTheWay.delete(id);
+        loose.set(id, asked.get(id)!);
+        loosen(id);
+      }
+    }
+  };
+  /** A handle goes back by itself. */
+  const springBack = () => {
+    for (const [id, rest] of loose) {
+      const hinge = hinges.get(id);
+      if (!hinge || joints.find((one) => one.id === id)!.springBackNm === undefined) continue;
+      const left = rest - hinge.joint.getAngle();
+      hinge.joint.setMotorSpeed(Math.sign(left) * Math.min(SPRINGS_BACK, Math.abs(left) * 12));
+    }
+  };
+  const holdAgain = (id: string) => {
+    if (!loose.delete(id)) return;
+    const joint = (hinges.get(id)?.joint ?? slides.get(id))!;
+    joint.enableMotor(false);
+    joint.enableSpring(true);
   };
 
   /** The hand on each lid: it goes on towards the angle it was sent to, and carries the weight, so that the spring does not sag. */
@@ -316,11 +420,13 @@ export function createWorkshopWorld(
   };
 
   try {
-    const floor = world.createBody({ type: 'static', position: { x: 0, y: -0.05, z: 0 } });
-    try {
-      floor.createBox({ halfExtents: { x: 5, y: 0.05, z: 5 }, friction: FLOOR_FRICTION }).delete();
-    } finally {
-      floor.delete();
+    if (!place) {
+      const floor = world.createBody({ type: 'static', position: { x: 0, y: -0.05, z: 0 } });
+      try {
+        floor.createBox({ halfExtents: { x: 5, y: 0.05, z: 5 }, friction: FLOOR_FRICTION, ...(hand && { filter: TOUCH.solid }) }).delete();
+      } finally {
+        floor.delete();
+      }
     }
 
     frame = world.createBody({ type: 'dynamic', position: { x: 0, y: liftM, z: 0 } });
@@ -360,8 +466,39 @@ export function createWorkshopWorld(
           targetTranslation: opening + lift,
         }),
       );
+      // One that goes up and down would fall.
+      if (hand && Math.abs(axis.y) < 0.1) loose.set(joint.id, opening);
     }
     if (mount) hang(frame, mount);
+    if (place) {
+      const massKg = [frame, ...jointBodies.values()].reduce((sum, body) => sum + body.getMass(), 0);
+      const { events: happens = [], expect = [] } = script ?? {};
+      const still = manifest.parts.filter(({ id }) => !moving.has(id) && !removed.has(id)).map(({ id }) => geometries.get(id)!);
+      stage = createStage(world, { ...place, events: inOrder(happens), expect }, {
+        origin: originOf(place),
+        given: { id: OBJECT, body: frame, massKg, solids, geometries: still, jointed: joints.length > 0 },
+        ...(room && { felt: { room, add: (one) => felt.push(one) } }),
+      });
+      for (const tag of tags) stage.owns(tag, OBJECT);
+      for (const shape of standable) stage.owns(shape.getUserData(), OBJECT, shape);
+    }
+    if (hand) {
+      for (const [id, at] of loose) {
+        asked.set(id, at);
+        loosen(id);
+      }
+      const follow = (id: string) => {
+        const joint = manifest.joints.find((one) => one.id === id)!;
+        const { x, y, z, w } = frame!.getRotation();
+        const axis = new Vector3(...joint.axis).normalize().applyQuaternion(new Quaternion(x, y, z, w));
+        return { joint, axis, pivot: new Vector3().copy(frame!.getWorldPoint(vec(joint.pivotM ?? [0, 0, 0]))), value: () => hinges.get(id)?.joint.getAngle() ?? slides.get(id)!.getTranslation() };
+      };
+      const poseOf = (id: string | null): Pose => {
+        const body = id === null ? frame! : jointBodies.get(id)!;
+        return { position: body.getPosition(), rotation: body.getRotation() };
+      };
+      handPlay = createHandPlay(world, hand, { follow, poseOf, felt, measured });
+    }
   } catch (error) {
     destroy();
     throw error;
@@ -375,10 +512,21 @@ export function createWorkshopWorld(
     step() {
       moveHinges(frameBody);
       strainAnchors();
-      world.step(STEP_S, SUB_STEPS);
+      if (onTheWay.size > 0) letGo();
+      if (loose.size > 0) springBack();
+      stage?.before();
+      handPlay?.before();
+      const cuts = handPlay?.busy() ? cutsFor(Math.max(stage?.fastestMS() ?? 0, ...[frameBody, ...jointBodies.values()].map(speedOf)), STEP_S) : 1;
+      for (let i = 0; i < cuts; i++) {
+        world.step(STEP_S / cuts, hand ? Math.ceil(HAND_WORLD.subSteps / cuts) : SUB_STEPS);
+        stage?.hear();
+        handPlay?.hear((i + 1) / cuts);
+      }
+      stage?.after();
+      handPlay?.after();
     },
     // An anchor that is about to come out does it, also when all is still.
-    isAwake: () => world.getAwakeBodyCount() > 0 || overS > 0 || givingWay() || (mount !== null && allHeld() && sinceLoadS < TEAR.landedS + STEP_S),
+    isAwake: () => world.getAwakeBodyCount() > 0 || stage?.busy() === true || handPlay?.busy() === true || overS > 0 || givingWay() || (mount !== null && allHeld() && sinceLoadS < TEAR.landedS + STEP_S),
     pose: (id) => poseOf(bodyOf(id)),
     framePose: () => poseOf(frameBody),
     jointPose: (jointId) => poseOf(jointBodies.get(jointId)!),
@@ -393,6 +541,13 @@ export function createWorkshopWorld(
       const joint = joints.find(({ id }) => id === jointId);
       if (!joint) return;
       const wanted = within(joint, value);
+      if (hand) {
+        // Nothing new: it stays in the hand.
+        if (Math.abs(wanted - (asked.get(jointId) ?? Infinity)) < 1e-9) return;
+        asked.set(jointId, wanted);
+        holdAgain(jointId);
+        onTheWay.add(jointId);
+      }
       const hinge = hinges.get(jointId);
       if (hinge) {
         // The next step wakes both bodies, and only if there is a way to go.
@@ -424,6 +579,7 @@ export function createWorkshopWorld(
               halfExtents: { x: width / 2, y: height / 2, z: depth / 2 },
               density: massKg / (width * height * depth),
               friction: FRICTION,
+              ...(hand && { filter: TOUCH.solid }),
             })
             .delete();
         }
@@ -440,6 +596,8 @@ export function createWorkshopWorld(
       const top = frameBody.getWorldPoint({ x: 0, y: manifest.boundsMm.height / 1000, z: 0 });
       frameBody.applyLinearImpulse(vec(impulse), top, true);
     },
+    stage,
+    hand: handPlay,
     destroy,
   };
 }

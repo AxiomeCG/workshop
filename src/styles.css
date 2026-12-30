@@ -542,7 +542,8 @@ svg {
   gap: 6px;
 }
 
-.choice button {
+.choice button,
+.filaments td button {
   min-height: var(--control);
   padding: 0 6px;
   border: 1px solid var(--line);
@@ -550,11 +551,13 @@ svg {
   background: var(--panel);
 }
 
-.choice button:hover {
+.choice button:hover,
+.filaments td button:hover {
   border-color: var(--ink);
 }
 
-.choice button[aria-pressed='true'] {
+.choice button[aria-pressed='true'],
+.filaments td button[aria-pressed='true'] {
   border-color: var(--accent);
   background: var(--accent-soft);
   font-weight: 600;
@@ -667,6 +670,11 @@ input[type='range']:disabled {
   width: 16px;
   height: 16px;
   margin-top: 2px;
+}
+
+.note.caution {
+  color: var(--caution);
+  font-weight: 600;
 }
 
 /* Cut list */
@@ -906,6 +914,69 @@ input[type='range']:disabled {
   height: 6px;
 }
 
+/* What comes out of a lamp: a row of walls for each filament. */
+
+.filaments table {
+  width: calc(100% + 8px);
+  margin: -4px;
+  table-layout: fixed;
+  border-spacing: 4px;
+}
+
+.filaments thead th,
+.filaments small,
+.filaments td {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.filaments thead th {
+  color: var(--mute);
+}
+
+.filaments thead .own {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.filaments tbody th {
+  padding-top: 8px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.filament-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+
+.filaments small {
+  color: var(--mute);
+}
+
+.filaments a {
+  color: inherit;
+  text-underline-offset: 2px;
+}
+
+.filaments td {
+  padding: 0;
+}
+
+.filaments td button {
+  width: 100%;
+  padding: 0;
+}
+
+.filaments .filament-notes {
+  color: var(--mute);
+  font-family: inherit;
+}
+
 /* What the anchors of a hung piece carry */
 
 .hud-wall {
@@ -1090,6 +1161,11 @@ input[type='range']:disabled {
   color: var(--safe);
 }
 
+.verdict.unsure {
+  background: color-mix(in srgb, var(--caution) 16%, transparent);
+  color: var(--caution);
+}
+
 .verdict.fail {
   background: var(--accent-fill);
   color: var(--on-accent);
@@ -1146,6 +1222,50 @@ input[type='range']:disabled {
   font-family: var(--mono);
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+/* A described scene: what was measured under what was expected, and where each result comes from */
+
+.checks th > small {
+  display: block;
+  font-size: 12px;
+}
+
+.sources {
+  display: grid;
+  gap: 14px;
+}
+
+.sources dd + dd {
+  margin-top: 6px;
+}
+
+/* A sentence to read, where a warning of a few words is in capitals */
+.place-note {
+  color: var(--caution);
+}
+
+.source-tag {
+  margin-bottom: 4px;
+  color: var(--mute);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.source-tag.physics {
+  color: var(--safe);
+}
+
+.scene-problem {
+  padding: 24px;
+  white-space: pre-line;
+}
+
+.panel .notice {
+  white-space: pre-line;
 }
 
 /* The crowd: ten runs in each row, a green dot when the piece stands, a red one when it falls. */
@@ -2115,6 +2235,11 @@ input[type='range']:disabled {
     padding: 0 8px 0 12px;
   }
 
+  /* A scene without a model has one mode. */
+  .app[data-view='scene'] .topbar:not(:has(.tabs)) {
+    grid-template: 'brand name theme' 54px / auto minmax(0, 1fr) auto;
+  }
+
   .brand {
     grid-area: brand;
   }
@@ -2173,6 +2298,7 @@ input[type='range']:disabled {
   }
 
   /* The view of Try it carries the dock and the pins; a board is taller than a step of the guide. */
+  .app[data-view='scene'] .panel,
   .app[data-view='try'] .panel {
     max-height: 36dvh;
   }
@@ -2269,8 +2395,9 @@ input[type='range']:disabled {
     border-left: 1px solid var(--accent);
   }
 
-  /* The sizes are in the panel. */
+  /* The sizes are in the panel, and so are the names that would hide what they name. */
   .stage-tag.quiet span,
+  .stage-tag.small,
   .stage-measure {
     display: none;
   }

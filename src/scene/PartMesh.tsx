@@ -3,7 +3,7 @@ import { FrontSide, type BufferGeometry, type Plane } from 'three';
 import type { Material } from '../model/assemblySchema';
 import { edgesOf } from './modelGeometry';
 import { usePalette } from './palette';
-import { createPartMaterial, opacityOf, setSectioned } from './partMaterial';
+import { createPartMaterial, opacityOf, setSectioned, type LampColors } from './partMaterial';
 
 type Props = {
   partId: string;
@@ -11,13 +11,15 @@ type Props = {
   material: Material;
   look?: 'solid' | 'highlight' | 'ghost';
   plane?: Plane | null;
+  /** For a part that the lamps shine through: its mesh with a `glow`, and how bright each lamp is. */
+  shines?: { geometry: BufferGeometry; lamps: LampColors };
   children?: ReactNode;
 };
 
 /** One part, at its assembled place. */
-export function PartMesh({ partId, geometry, material, look = 'solid', plane = null, children }: Props) {
+export function PartMesh({ partId, geometry, material, look = 'solid', plane = null, shines, children }: Props) {
   const { accent, edge, ghost } = usePalette();
-  const surface = useMemo(() => createPartMaterial(material, geometry), [material, geometry]);
+  const surface = useMemo(() => createPartMaterial(material, geometry, shines?.lamps), [material, geometry, shines?.lamps]);
   useEffect(() => () => surface.dispose(), [surface]);
   const planes = useMemo(() => (plane ? [plane] : null), [plane]);
 
@@ -39,15 +41,18 @@ export function PartMesh({ partId, geometry, material, look = 'solid', plane = n
   return (
     <>
       <mesh
-        geometry={geometry}
+        geometry={shines?.geometry ?? geometry}
         material={surface}
         castShadow={look !== 'ghost'}
         receiveShadow={look !== 'ghost'}
-        userData={{ partId }}
+        userData={{ partId, clear: shines !== undefined }}
       />
-      <lineSegments geometry={edgesOf(geometry)} raycast={() => null}>
-        <lineBasicMaterial color={line} transparent opacity={lineOpacity} clippingPlanes={planes} depthWrite={false} />
-      </lineSegments>
+      {/* On what shines, they would look like cracks. */}
+      {!shines && (
+        <lineSegments geometry={edgesOf(geometry)} raycast={() => null}>
+          <lineBasicMaterial color={line} transparent opacity={lineOpacity} clippingPlanes={planes} depthWrite={false} />
+        </lineSegments>
+      )}
       {children}
     </>
   );

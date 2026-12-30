@@ -1,23 +1,25 @@
-/** Print bed and Print layers: the plate of the printer at full size, and the part that grows on it under the nozzle. */
+/** Print bed and Print layers: a plate of the printer at full size, and the parts that grow on it under the nozzle. */
 
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import { BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, Plane, SRGBColorSpace, Vector3, type Group, type MeshStandardMaterial } from 'three';
-import { printedParts, type Material, type Part, type PrinterId } from '../model/assemblySchema';
+import type { Material, Part, PrinterId } from '../model/assemblySchema';
 import type { Assembly } from '../model/loadAssembly';
-import { layerAt, layerCount, PRINTERS, sliceAt } from '../model/printing';
+import type { Plate } from '../model/printPlates';
+import { layerAt, PRINTERS, sliceAt } from '../model/printing';
 import { easeInOutCubic } from '../model/stepAnimation';
+import { releaseGeometry } from './modelGeometry';
 import { usePalette } from './palette';
 import { createPartMaterial, opacityOf } from './partMaterial';
 import { PartMesh } from './PartMesh';
+import { Tag } from './ToolAtWork';
 
 const MM = 0.001;
 const noHit = () => null;
 const BED_M = 0.01;
 const SHEET_M = 0.0016;
 export const PLATE_TOP_M = BED_M + SHEET_M;
-const PARTS_GAP_M = 0.012;
-/** The part comes down on the plate. */
+/** The parts come down on the plate. */
 const LAND = { fromM: 0.07, inS: 0.9 };
 /** How often the panel hears of the layers: it does not have to draw each of the 490. */
 const TELL_EVERY_S = 0.1;
@@ -25,7 +27,8 @@ const TURNS_RADIANS_PER_S = 5.5;
 
 type Props = {
   assembly: Assembly;
-  /** False: the part is only laid on the plate. */
+  plate: Plate;
+  /** False: the parts are only laid on the plate. */
   printing: boolean;
   clock: RefObject<number>;
   printer: PrinterId;
@@ -34,25 +37,27 @@ type Props = {
 
 type OnPlate = { part: Part; geometry: BufferGeometry; /** From its assembled place to its own on the plate. */ shift: Vector3 };
 
-/** Side by side in the middle of the plate, each on its underside. */
-function layOut({ manifest, geometries }: Assembly): OnPlate[] {
-  const parts = printedParts(manifest).map((part) => {
-    const geometry = geometries.get(part.id)!;
-    geometry.computeBoundingBox();
-    return { part, geometry, box: geometry.boundingBox! };
-  });
-  const width = parts.reduce((sum, { box }) => sum + box.max.x - box.min.x, PARTS_GAP_M * (parts.length - 1));
-  let x = -width / 2;
-  return parts.map(({ part, geometry, box }) => {
-    const shift = new Vector3(x - box.min.x, PLATE_TOP_M - box.min.y, -(box.min.z + box.max.z) / 2);
-    x += box.max.x - box.min.x + PARTS_GAP_M;
-    return { part, geometry, shift };
-  });
+/** The parts as they lie. One that is turned gets a mesh of its own: the layers are cut out of it as it stands. */
+function useLaid({ geometries }: Assembly, plate: Plate): OnPlate[] {
+  const laid = useMemo(
+    () =>
+      plate.parts.map(({ part, turn, xMm, zMm }) => {
+        const own = geometries.get(part.id)!;
+        // However little it is turned: by 0.005°, a large part is over the edge.
+        const geometry = turn.x === 0 && turn.y === 0 && turn.z === 0 ? own : own.clone().applyQuaternion(turn);
+        geometry.computeBoundingBox();
+        const { min, max } = geometry.boundingBox!;
+        return { part, geometry, shift: new Vector3(xMm * MM - (min.x + max.x) / 2, PLATE_TOP_M - min.y, zMm * MM - (min.z + max.z) / 2) };
+      }),
+    [geometries, plate],
+  );
+  useEffect(() => () => laid.forEach(({ part, geometry }) => geometry !== geometries.get(part.id) && releaseGeometry(geometry)), [laid, geometries]);
+  return laid;
 }
 
-export function PrintScene({ assembly, printing, clock, printer, onLayer }: Props) {
+export function PrintScene({ assembly, plate, printing, clock, printer, onLayer }: Props) {
   const { manifest } = assembly;
-  const parts = useMemo(() => layOut(assembly), [assembly]);
+  const parts = useLaid(assembly, plate);
   const landing = useRef<Group>(null);
   useFrame(() => {
     if (landing.current) landing.current.position.y = printing ? 0 : LAND.fromM * (1 - easeInOutCubic(clock.current / LAND.inS));
@@ -61,16 +66,34 @@ export function PrintScene({ assembly, printing, clock, printer, onLayer }: Prop
     <group name="printer">
       <PrintPlate printer={printer} />
       {printing ? (
-        <Layers assembly={assembly} parts={parts} clock={clock} printer={printer} onLayer={onLayer} />
+        <Layers assembly={assembly} parts={parts} total={plate.layers} clock={clock} printer={printer} onLayer={onLayer} />
       ) : (
         <group ref={landing}>
           {parts.map(({ part, geometry, shift }) => (
             <group key={part.id} position={shift}>
               <PartMesh partId={part.id} geometry={geometry} material={manifest.materials[part.materialId]!} />
+              {parts.length <= MOST_NAMES && <PartName name={part.name} geometry={geometry} />}
             </group>
           ))}
         </group>
       )}
+    </group>
+  );
+}
+
+/** With more parts than that, the names hide the parts: they are in the panel. */
+const MOST_NAMES = 8;
+
+/** On a phone, a part under this size is smaller than its own name. */
+const SMALL_M = 0.06;
+
+/** Over the middle of a large part, and beside a small one, which it would hide. */
+function PartName({ name, geometry }: { name: string; geometry: BufferGeometry }) {
+  const { min, max } = geometry.boundingBox!;
+  const small = Math.max(max.x - min.x, max.z - min.z) < SMALL_M;
+  return (
+    <group position={[small ? max.x : (min.x + max.x) / 2, small ? min.y : max.y, (min.z + max.z) / 2]}>
+      <Tag title={name} quiet small={small} />
     </group>
   );
 }
@@ -168,15 +191,14 @@ function PrintPlate({ printer }: { printer: PrinterId }) {
   );
 }
 
-/** Room for the outline of one layer. */
-const MOST_POINTS = 8192;
+/** Room for the outlines of one layer. */
+const MOST_POINTS = 32768;
 
-function Layers({ assembly, parts, clock, printer, onLayer }: Omit<Props, 'printing'> & { parts: OnPlate[] }) {
+function Layers({ assembly, parts, total, clock, printer, onLayer }: Omit<Props, 'printing' | 'plate'> & { parts: OnPlate[]; /** Of the tallest part. */ total: number }) {
   const { accent } = usePalette();
   const { manifest } = assembly;
   const spec = manifest.printSpec!;
   const tallM = Math.max(...parts.map(({ geometry }) => geometry.boundingBox!.max.y - geometry.boundingBox!.min.y));
-  const total = layerCount(tallM * 1000, spec);
   /** Keeps what is under it. In the frame of the world, where the plate does not move. */
   const plane = useMemo(() => new Plane(new Vector3(0, -1, 0), 0), []);
   const outline = useMemo(() => {
@@ -187,7 +209,7 @@ function Layers({ assembly, parts, clock, printer, onLayer }: Omit<Props, 'print
   useEffect(() => () => outline.dispose(), [outline]);
   const head = useRef<Group>(null);
   const rail = useRef<Group>(null);
-  const shown = useRef({ layer: -1, toldS: -1, told: -1, points: 0 });
+  const shown = useRef({ layer: -1, toldS: -1, told: -1, points: 0, /** Where the outline of each part that is not finished begins and ends. */ spans: [] as [number, number][] });
 
   useFrame(() => {
     const layer = layerAt(clock.current, total);
@@ -199,18 +221,21 @@ function Layers({ assembly, parts, clock, printer, onLayer }: Omit<Props, 'print
       state.layer = layer;
       const position = outline.getAttribute('position') as BufferAttribute;
       state.points = 0;
+      state.spans = [];
       for (const { geometry, shift } of parts) {
+        const from = state.points;
         // In the middle of the layer that was just laid.
         const points = sliceAt(geometry, geometry.boundingBox!.min.y + Math.max(0.2, layer - 0.5) * spec.layerHeightMm * MM);
         for (let i = 0; i < points.length && state.points < MOST_POINTS; i += 3) {
           position.setXYZ(state.points++, points[i]! + shift.x, PLATE_TOP_M + heightM + 0.0001, points[i + 2]! + shift.z);
         }
+        if (state.points > from) state.spans.push([from, state.points]);
       }
       position.needsUpdate = true;
       outline.setDrawRange(0, layer >= total ? 0 : state.points);
     }
     if (head.current && rail.current) {
-      const at = nozzleAt(outline.getAttribute('position') as BufferAttribute, state.points, clock.current * TURNS_RADIANS_PER_S);
+      const at = nozzleAt(outline.getAttribute('position') as BufferAttribute, state.spans, clock.current * TURNS_RADIANS_PER_S);
       // Once done, the head goes up and leaves the part.
       const away = layer >= total ? 0.03 : 0;
       head.current.position.set(at.x, PLATE_TOP_M + heightM + 0.0002 + away, at.z);
@@ -246,20 +271,22 @@ function Layers({ assembly, parts, clock, printer, onLayer }: Omit<Props, 'print
   );
 }
 
-/** The point of the outline in this direction from its middle: once around the outside, then once around the bore. */
-function nozzleAt(points: BufferAttribute, count: number, turned: number): { x: number; z: number } {
+/** The point of an outline in this direction from its middle: once around the outside, then once around the bore, and on to the next part. */
+function nozzleAt(points: BufferAttribute, spans: [number, number][], turned: number): { x: number; z: number } {
+  const [from, to] = spans[Math.floor(turned / (Math.PI * 4)) % Math.max(1, spans.length)] ?? [0, 0];
+  const count = to - from;
   let [x, z] = [0, 0];
-  for (let i = 0; i < count; i++) {
+  for (let i = from; i < to; i++) {
     x += points.getX(i) / count;
     z += points.getZ(i) / count;
   }
   const middle = { x, z };
   let mean = 0;
-  for (let i = 0; i < count; i++) mean += Math.hypot(points.getX(i) - x, points.getZ(i) - z) / count;
+  for (let i = from; i < to; i++) mean += Math.hypot(points.getX(i) - x, points.getZ(i) - z) / count;
   const outside = Math.floor(turned / (Math.PI * 2)) % 2 === 0;
   let best = Infinity;
   let found = middle;
-  for (let i = 0; i < count; i++) {
+  for (let i = from; i < to; i++) {
     const [dx, dz] = [points.getX(i) - x, points.getZ(i) - z];
     const gap = 1 - Math.cos(Math.atan2(dz, dx) - turned) + (Math.hypot(dx, dz) >= mean === outside ? 0 : 0.05);
     if (gap < best) {

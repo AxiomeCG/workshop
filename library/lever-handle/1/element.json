@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "id": "lever-handle",
+  "version": 1,
+  "name": "Lever handle",
+  "description": "A whole hand around a bar, as on the lever of a door. `atM` is in the middle of the bar, `approach` across it, `thumb` along it. Then `follow` turns it.",
+  "rights": "Workshop, MIT.",
+  "grip": {
+    "atHandMm": [
+      1,
+      -20,
+      104
+    ],
+    "leads": "palm",
+    "ready": {
+      "thumb": [
+        10,
+        -10,
+        0,
+        0
+      ],
+      "index": [
+        5,
+        60,
+        30
+      ],
+      "middle": [
+        5,
+        60,
+        30
+      ],
+      "ring": [
+        5,
+        60,
+        30
+      ],
+      "pinky": [
+        5,
+        60,
+        30
+      ]
+    },
+    "close": [
+      {
+        "afterS": 0,
+        "deg": {
+          "index": [
+            88,
+            95,
+            45
+          ],
+          "middle": [
+            88,
+            95,
+            45
+          ],
+          "ring": [
+            88,
+            95,
+            45
+          ],
+          "pinky": [
+            88,
+            95,
+            45
+          ]
+        }
+      },
+      {
+        "afterS": 0.25,
+        "deg": {
+          "thumb": [
+            -8,
+            18,
+            24,
+            28
+          ]
+        }
+      }
+    ],
+    "fromMm": 90,
+    "mostN": 2.5,
+    "armN": 6
+  }
+}

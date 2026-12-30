@@ -1,0 +1,260 @@
+{
+  "schemaVersion": "1.0",
+  "id": "door-handle",
+  "name": "Door handle",
+  "subtitle": "A test piece: a lever that a hand turns",
+  "manufacturing": "woodwork",
+  "units": {
+    "mesh": "meters-yup",
+    "dimensions": "mm"
+  },
+  "boundsMm": {
+    "width": 500,
+    "depth": 400,
+    "height": 740
+  },
+  "materials": {
+    "beech": {
+      "name": "Beech",
+      "color": "#D9BE98",
+      "roughness": 0.6,
+      "metalness": 0,
+      "densityKgM3": 700,
+      "youngsModulusMPa": 12000,
+      "yieldStrengthMPa": 50
+    },
+    "brass": {
+      "name": "Brushed brass",
+      "color": "#B79A5B",
+      "roughness": 0.35,
+      "metalness": 0.8,
+      "densityKgM3": 2700,
+      "youngsModulusMPa": 70000,
+      "yieldStrengthMPa": 200
+    }
+  },
+  "parts": [
+    {
+      "id": "foot",
+      "name": "Foot",
+      "group": "carcass",
+      "materialId": "beech",
+      "file": "parts/foot.glb",
+      "dimensionsMm": {
+        "x": 500,
+        "y": 40,
+        "z": 400
+      },
+      "volumeCm3": 8000.0,
+      "massKg": 5.6,
+      "assembledCenterM": [
+        0,
+        0.02,
+        0
+      ],
+      "explodeOffsetM": [
+        0,
+        -0.05,
+        0
+      ],
+      "insertOffsetM": [
+        0,
+        0,
+        0.1
+      ]
+    },
+    {
+      "id": "leaf",
+      "name": "Door leaf",
+      "group": "carcass",
+      "materialId": "beech",
+      "file": "parts/leaf.glb",
+      "dimensionsMm": {
+        "x": 440,
+        "y": 700,
+        "z": 40
+      },
+      "volumeCm3": 12320.0,
+      "massKg": 8.624,
+      "assembledCenterM": [
+        0,
+        0.39,
+        0
+      ],
+      "explodeOffsetM": [
+        0,
+        0.05,
+        0
+      ],
+      "insertOffsetM": [
+        0,
+        0,
+        0.1
+      ]
+    },
+    {
+      "id": "rose",
+      "name": "Rose",
+      "group": "hardware",
+      "materialId": "brass",
+      "file": "parts/rose.glb",
+      "dimensionsMm": {
+        "x": 52,
+        "y": 52,
+        "z": 8
+      },
+      "volumeCm3": 16.99,
+      "massKg": 0.0459,
+      "assembledCenterM": [
+        0.17,
+        0.45,
+        0.024
+      ],
+      "explodeOffsetM": [
+        0,
+        0.05,
+        0
+      ],
+      "insertOffsetM": [
+        0,
+        0,
+        0.1
+      ]
+    },
+    {
+      "id": "lever",
+      "name": "Lever",
+      "group": "hardware",
+      "materialId": "brass",
+      "file": "parts/lever.glb",
+      "dimensionsMm": {
+        "x": 159.55,
+        "y": 20,
+        "z": 70
+      },
+      "volumeCm3": 54.98,
+      "massKg": 0.1484,
+      "assembledCenterM": [
+        0.1002,
+        0.45,
+        0.055
+      ],
+      "explodeOffsetM": [
+        0,
+        0.05,
+        0
+      ],
+      "insertOffsetM": [
+        0,
+        0,
+        0.1
+      ]
+    }
+  ],
+  "joints": [
+    {
+      "id": "lever",
+      "name": "Lever",
+      "type": "revolute",
+      "classcadConstraint": "v1.assembly.revolute",
+      "partIds": [
+        "lever"
+      ],
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivotM": [
+        0.17,
+        0.45,
+        0.02
+      ],
+      "minDeg": 0,
+      "maxDeg": 45,
+      "defaultDeg": 0,
+      "springBackNm": 0.4
+    }
+  ],
+  "loadZones": [],
+  "steps": [
+    {
+      "step": 1,
+      "title": "Stand the leaf on its foot",
+      "description": "The leaf goes in the middle of the foot.",
+      "partIds": [
+        "foot",
+        "leaf"
+      ]
+    },
+    {
+      "step": 2,
+      "title": "Fit the lever",
+      "description": "The rose, then the lever.",
+      "partIds": [
+        "rose",
+        "lever"
+      ]
+    }
+  ],
+  "bom": [],
+  "tryIt": {
+    "environment": "grid",
+    "neutral": "This is only a test piece for the hand of Workshop, and no real door in a room.",
+    "scenarios": [
+      {
+        "id": "turn",
+        "name": "Turn the handle",
+        "description": "A hand takes the lever, turns it, brings it back and lets go.",
+        "actions": [],
+        "hand": {
+          "acts": [
+            {
+              "atS": 0.3,
+              "grip": "lever-handle@1",
+              "atM": [
+                0.085,
+                0.45,
+                0.08
+              ],
+              "approach": [
+                0,
+                -1,
+                0
+              ],
+              "thumb": [
+                -1,
+                0,
+                0
+              ]
+            },
+            {
+              "atS": 2.6,
+              "follow": "lever",
+              "toDeg": 35,
+              "forS": 1
+            },
+            {
+              "atS": 4,
+              "follow": "lever",
+              "toDeg": 2,
+              "forS": 1
+            },
+            {
+              "atS": 5.2,
+              "release": true
+            }
+          ]
+        },
+        "assertions": [
+          {
+            "metric": "remainsStanding",
+            "op": "==",
+            "value": true,
+            "label": "The door stands"
+          }
+        ]
+      }
+    ]
+  }
+}

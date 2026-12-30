@@ -1,6 +1,6 @@
 /** A mesh as a binary STL for a slicer: millimeters, Z up, standing in the middle of the plate. */
 
-import { Vector3, type BufferGeometry } from 'three';
+import { Quaternion, Vector3, type BufferGeometry } from 'three';
 import type { Part } from './assemblySchema';
 import { downloadFile } from './download';
 
@@ -13,13 +13,14 @@ const HEADER = 'Workshop binary STL, millimeters, Z up';
 type Triangle = [Vector3, Vector3, Vector3];
 
 /** The triangles of a geometry in meters with Y up. Those without a surface are left out. */
-function trianglesOf(geometry: BufferGeometry): { corners: Triangle; normal: Vector3 }[] {
+function trianglesOf(geometry: BufferGeometry, turn: Quaternion): { corners: Triangle; normal: Vector3 }[] {
   const position = geometry.getAttribute('position');
   const index = geometry.getIndex();
   const count = index ? index.count : position.count;
   const corner = (i: number) => {
     const at = index ? index.getX(i) : i;
-    return new Vector3(position.getX(at), -position.getZ(at), position.getY(at)).multiplyScalar(1000);
+    const { x, y, z } = new Vector3().fromBufferAttribute(position, at).applyQuaternion(turn);
+    return new Vector3(x, -z, y).multiplyScalar(1000);
   };
   const triangles: { corners: Triangle; normal: Vector3 }[] = [];
   for (let i = 0; i < count; i += 3) {
@@ -30,8 +31,9 @@ function trianglesOf(geometry: BufferGeometry): { corners: Triangle; normal: Vec
   return triangles;
 }
 
-export function geometryToStl(geometry: BufferGeometry): ArrayBuffer {
-  const triangles = trianglesOf(geometry);
+/** `turn` is how the part lies on the plate; without it, it stands as it is assembled. */
+export function geometryToStl(geometry: BufferGeometry, turn = new Quaternion()): ArrayBuffer {
+  const triangles = trianglesOf(geometry, turn);
   if (triangles.length === 0) throw new Error('There is no triangle to print.');
   const min = new Vector3(Infinity, Infinity, Infinity);
   const max = new Vector3(-Infinity, -Infinity, -Infinity);
@@ -61,6 +63,6 @@ export function geometryToStl(geometry: BufferGeometry): ArrayBuffer {
   return stl;
 }
 
-export function downloadStl(modelId: string, part: Part, geometry: BufferGeometry): void {
-  downloadFile(`${modelId}-${part.id}.stl`, new Blob([geometryToStl(geometry)], { type: 'model/stl' }));
+export function downloadStl(modelId: string, part: Part, geometry: BufferGeometry, turn?: Quaternion): void {
+  downloadFile(`${modelId}-${part.id}.stl`, new Blob([geometryToStl(geometry, turn)], { type: 'model/stl' }));
 }

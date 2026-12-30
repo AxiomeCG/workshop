@@ -1,0 +1,413 @@
+{
+  "schemaVersion": "1.0",
+  "id": "cat",
+  "version": 1,
+  "name": "Cat",
+  "description": "A house cat on its four legs, looking along +Z. Its origin is on the floor, between its paws. `launch` makes it jump.",
+  "rights": "Workshop, MIT.",
+  "params": {
+    "massKg": {
+      "default": 4.2,
+      "min": 2,
+      "max": 10,
+      "unit": "kg",
+      "description": "A house cat weighs 3 to 6 kg, a very large one 8."
+    },
+    "coat": {
+      "default": "#D08A4E",
+      "description": "The color of its fur."
+    },
+    "belly": {
+      "default": "#F3E3CF",
+      "description": "The color of its muzzle, its paws and the tip of its tail."
+    }
+  },
+  "item": {
+    "body": "free",
+    "massKg": "$massKg",
+    "friction": 0.7,
+    "upright": true,
+    "note": "A stiff body that jumps. Its legs do not bend, it does not aim or hold on.",
+    "shapes": [
+      {
+        "box": [
+          0.11,
+          0.15,
+          0.3
+        ],
+        "atM": [
+          0,
+          0.075,
+          0
+        ],
+        "only": "touch"
+      },
+      {
+        "capsule": [
+          0.07,
+          0.4
+        ],
+        "atM": [
+          0,
+          0.2,
+          0
+        ],
+        "turnDeg": [
+          90,
+          0,
+          0
+        ],
+        "color": "$coat",
+        "roughness": 0.95
+      },
+      {
+        "capsule": [
+          0.058,
+          0.17
+        ],
+        "atM": [
+          0,
+          0.235,
+          0.145
+        ],
+        "turnDeg": [
+          35,
+          0,
+          0
+        ],
+        "color": "$coat",
+        "roughness": 0.95,
+        "only": "seen"
+      },
+      {
+        "ball": 0.058,
+        "atM": [
+          0,
+          0.305,
+          0.215
+        ],
+        "color": "$coat",
+        "roughness": 0.95
+      },
+      {
+        "ball": 0.028,
+        "atM": [
+          0,
+          0.288,
+          0.262
+        ],
+        "color": "$belly",
+        "roughness": 0.95,
+        "only": "seen"
+      },
+      {
+        "ball": 0.007,
+        "atM": [
+          0,
+          0.297,
+          0.288
+        ],
+        "color": "#B4615A",
+        "only": "seen"
+      },
+      {
+        "ball": 0.011,
+        "atM": [
+          0.025,
+          0.316,
+          0.261
+        ],
+        "color": "#23301F",
+        "roughness": 0.1,
+        "only": "seen"
+      },
+      {
+        "ball": 0.011,
+        "atM": [
+          -0.025,
+          0.316,
+          0.261
+        ],
+        "color": "#23301F",
+        "roughness": 0.1,
+        "only": "seen"
+      },
+      {
+        "cone": [
+          0.024,
+          0.002,
+          0.05
+        ],
+        "atM": [
+          0.034,
+          0.366,
+          0.208
+        ],
+        "turnDeg": [
+          0,
+          0,
+          -16
+        ],
+        "color": "$coat",
+        "only": "seen"
+      },
+      {
+        "cone": [
+          0.024,
+          0.002,
+          0.05
+        ],
+        "atM": [
+          -0.034,
+          0.366,
+          0.208
+        ],
+        "turnDeg": [
+          0,
+          0,
+          16
+        ],
+        "color": "$coat",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.021,
+          0.18
+        ],
+        "atM": [
+          0.036,
+          0.09,
+          0.125
+        ],
+        "color": "$coat",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.021,
+          0.18
+        ],
+        "atM": [
+          -0.036,
+          0.09,
+          0.125
+        ],
+        "color": "$coat",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.025,
+          0.19
+        ],
+        "atM": [
+          0.04,
+          0.095,
+          -0.125
+        ],
+        "color": "$coat",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.025,
+          0.19
+        ],
+        "atM": [
+          -0.04,
+          0.095,
+          -0.125
+        ],
+        "color": "$coat",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.0215,
+          0.056
+        ],
+        "atM": [
+          0.036,
+          0.022,
+          0.137
+        ],
+        "turnDeg": [
+          90,
+          0,
+          0
+        ],
+        "color": "$belly",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.0215,
+          0.056
+        ],
+        "atM": [
+          -0.036,
+          0.022,
+          0.137
+        ],
+        "turnDeg": [
+          90,
+          0,
+          0
+        ],
+        "color": "$belly",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.0215,
+          0.056
+        ],
+        "atM": [
+          0.04,
+          0.022,
+          -0.113
+        ],
+        "turnDeg": [
+          90,
+          0,
+          0
+        ],
+        "color": "$belly",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.0215,
+          0.056
+        ],
+        "atM": [
+          -0.04,
+          0.022,
+          -0.113
+        ],
+        "turnDeg": [
+          90,
+          0,
+          0
+        ],
+        "color": "$belly",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.015,
+          0.13
+        ],
+        "atM": [
+          0,
+          0.246,
+          -0.228
+        ],
+        "turnDeg": [
+          -55,
+          0,
+          0
+        ],
+        "color": "$coat",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.015,
+          0.13
+        ],
+        "atM": [
+          0,
+          0.326,
+          -0.288
+        ],
+        "turnDeg": [
+          -15,
+          0,
+          0
+        ],
+        "color": "$coat",
+        "only": "seen"
+      },
+      {
+        "capsule": [
+          0.015,
+          0.1
+        ],
+        "atM": [
+          0,
+          0.413,
+          -0.289
+        ],
+        "turnDeg": [
+          20,
+          0,
+          0
+        ],
+        "color": "$belly",
+        "only": "seen"
+      }
+    ]
+  },
+  "example": {
+    "items": [
+      {
+        "id": "step",
+        "body": "fixed",
+        "atM": [
+          0,
+          0,
+          0.6
+        ],
+        "shapes": [
+          {
+            "box": [
+              0.6,
+              0.4,
+              0.5
+            ],
+            "atM": [
+              0,
+              0.2,
+              0
+            ],
+            "color": "#B9BEC6"
+          }
+        ]
+      },
+      {
+        "id": "cat",
+        "use": "cat",
+        "atM": [
+          0,
+          0,
+          -0.4
+        ]
+      }
+    ],
+    "events": [
+      {
+        "atS": 0.5,
+        "launch": "cat",
+        "toM": [
+          0,
+          0.4,
+          0.55
+        ],
+        "overM": 0.12
+      }
+    ],
+    "expect": [
+      {
+        "item": "cat",
+        "check": "ends-on",
+        "on": "step"
+      },
+      {
+        "item": "cat",
+        "check": "stays-upright"
+      }
+    ]
+  }
+}

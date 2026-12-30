@@ -2,12 +2,17 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BoxGeometry } from 'three';
 import { App } from '../App';
 import { DEMOS } from '../demos';
+import { crystalHolder } from '../demos/crystalHolder';
 import { fallbackNightstand } from '../demos/fallbackNightstand';
-import { parseManifest } from '../model/assemblySchema';
+import { parseManifest, type Material, type Part } from '../model/assemblySchema';
 import { scheduleStage } from '../model/buildTimeline';
+import type { HandScript } from '../model/handScript';
 import * as assemblies from '../model/loadAssembly';
+import { proceduralAssembly } from '../model/loadAssembly';
+import { loadPlaces } from '../model/loadPlace';
 import * as room from '../model/usdzExport';
 import { LASER_S } from '../model/laserCutting';
 import { LAYERS_S } from '../model/printing';
@@ -29,6 +34,17 @@ vi.mock('../scene/Workbench', () => ({
     return <div data-testid="scene" data-theme={props.theme} />;
   },
 }));
+
+const sceneStage = vi.hoisted(() => ({ props: null as unknown as { scene: { name: string; items: unknown[] }; playing: { run: number; on: boolean }; onEnd: (report: unknown) => void } }));
+vi.mock('../scene/SceneStage', () => ({
+  default: (props: typeof sceneStage.props) => {
+    sceneStage.props = props;
+    return <div data-testid="scene-stage" />;
+  },
+}));
+
+/** The same, where `scene` is a file. */
+const scene3d = scene;
 
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 const openTab = (name: string) => fireEvent.click(within(screen.getByRole('navigation')).getByText(name));
@@ -192,6 +208,107 @@ describe('What is printed', () => {
     expect((files[0]!.size - 84) % 50).toBe(0);
   });
 
+  /** In place of the case, a lamp of five parts in two materials: its mast is too long for any plate. */
+  const openLamp = async (change: (part: Part) => void = () => {}) => {
+    const holder = proceduralAssembly(crystalHolder);
+    const [part] = holder.manifest.parts;
+    const [first] = Object.keys(holder.manifest.materials);
+    const sizes = { cup: [150, 43, 125], base: [112, 8, 112], hood: [111, 95, 111], pin: [10, 30, 10], mast: [20, 300, 290] } as const;
+    const lamp: assemblies.Assembly = {
+      ...holder,
+      manifest: {
+        ...holder.manifest, id: 'lamp', name: 'Lamp', joints: [], tryIt: undefined, printSpec: { ...holder.manifest.printSpec!, printer: 'bambu-p3c', grams: 201, supports: true },
+        materials: { ...holder.manifest.materials, clear: { ...holder.manifest.materials[first!]!, name: 'Clear PLA' } },
+        parts: Object.keys(sizes).map((id) => {
+          const made = { ...part!, id, name: id, materialId: id === 'hood' ? 'clear' : part!.materialId };
+          change(made);
+          return made;
+        }),
+        steps: [{ step: 1, title: 'Close the lamp', description: '', partIds: Object.keys(sizes) }],
+      },
+      geometries: new Map(Object.entries(sizes).map(([id, [x, y, z]]) => [id, new BoxGeometry(x / 1000, y / 1000, z / 1000)])),
+    };
+    vi.spyOn(DEMOS[3]!, 'load').mockResolvedValueOnce(lamp);
+    await renderApp();
+    await openProject('crystal-holder', 'Plate 1 of 2');
+  };
+  const heading = () => screen.getByRole('heading', { level: 2, name: /plate \d of \d|on the plate|layer by layer/i }).textContent;
+  const onPlate = () => stage().timeline[stage().index]!.plate!.parts.map(({ part }) => part.id).sort();
+
+  it('goes from plate to plate, and names what is on each', async () => {
+    await openLamp();
+    expect(bar().getAllByRole('button', { name: /^0\d/ }).map(({ textContent }) => textContent)).toEqual(['01 Print bed', '02 Print layers', '03 Assemble']);
+    expect(onPlate()).toEqual(['base', 'cup', 'pin']);
+    expect(within(screen.getByRole('region', { name: 'On this plate' })).getAllByRole('term').map(({ textContent }) => textContent).sort()).toEqual(['base', 'cup', 'pin']);
+    expect(within(screen.getByRole('region', { name: 'Stage' })).getByText(/^“mast” is too tall|^“mast” is too large/).textContent).toMatch(/mm as it lies, and the Bambu P3C/);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '2' }));
+    expect(heading()).toBe('Plate 2 of 2');
+    expect(onPlate()).toEqual(['hood']);
+    // Also when it is alone there: the title only has the number of the plate.
+    expect(within(screen.getByRole('region', { name: 'On this plate' })).getAllByRole('term').map(({ textContent }) => textContent)).toEqual(['hood']);
+    click('Next stage');
+    expect(heading()).toBe('Print plate 1 of 2');
+    // The weight and the time of the file are those of the whole print.
+    expect(screen.getByRole('region', { name: 'Print' }).textContent).toContain('201 g in all');
+  });
+
+  it('plays the layers of each plate, up to its own tallest part', async () => {
+    await openLamp();
+    fireEvent.click(bar().getByRole('button', { name: /Print layers/ }));
+    act(() => stage().print!.onLayer(200));
+    expect(screen.getByTestId('active-tool').textContent).toBe('Layer 200 / 215 · with supports');
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '2' }));
+    expect(heading()).toBe('Print plate 2 of 2');
+    expect(screen.getByRole<HTMLInputElement>('slider', { name: 'Layer' }).max).toBe('475');
+    act(() => stage().print!.onLayer(475));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '1' }));
+    // Never a layer that this plate does not have, also before the 3D view tells the new one.
+    expect(screen.getByTestId('active-tool').textContent).toBe('Layer 215 / 215 · with supports');
+  });
+
+  it('stays on the same plate with another printer, or on its last one', async () => {
+    await openLamp();
+    fireEvent.click(bar().getByRole('button', { name: /Print layers/ }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '2' }));
+    click('Prusa MK4');
+    // The cup and the base do not share a plate of 210 mm: three plates.
+    expect(heading()).toBe('Print plate 2 of 3');
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '3' }));
+    click('Bambu P3C');
+    expect(heading()).toBe('Print plate 2 of 2');
+    expect(onPlate()).toEqual(['hood']);
+  });
+
+  it('gives the files of the plate on screen as they lie on it, and all of them at the end', async () => {
+    const names: string[] = [];
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:stl', revokeObjectURL() {} }));
+    const press = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+    await openLamp();
+    click('Download 3 STL files');
+    expect(names.sort()).toEqual(['lamp-base.stl', 'lamp-cup.stl', 'lamp-pin.stl']);
+    fireEvent.click(bar().getByRole('button', { name: /Assemble/ }));
+    click('Download 5 STL files');
+    press.mockRestore();
+    expect(names).toHaveLength(8);
+  });
+
+  it('follows the plates of the file, and says what has no room there on a smaller printer', async () => {
+    const asked = ['base', 'cup', 'hood'];
+    await openLamp((part) => asked.includes(part.id) && Object.assign(part, { print: { plate: 1 } }));
+    expect(onPlate()).toEqual(asked);
+    const said = () => within(screen.getByRole('region', { name: 'Stage' })).queryAllByText(/has no room left/).map(({ textContent }) => textContent);
+    expect(said()).toEqual([]);
+    click('Prusa MK4');
+    expect(heading()).toBe('Plate 1 of 3');
+    const left = asked.filter((id) => !onPlate().includes(id));
+    expect(left.length).toBeGreaterThan(0);
+    expect(said().sort()).toEqual(left.map((id) => `Plate 1 has no room left for “${id}”: it is on plate 2.`));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '2' }));
+    expect(onPlate()).toEqual(left);
+  });
+
   it('is tried with the hand on the tube', async () => {
     await open();
     openTab('Try it');
@@ -286,7 +403,9 @@ describe('The crowd', () => {
     const dots = await screen.findByRole('img', { name: /of 50 runs stand/ }, { timeout: 10000 });
     expect(dots.children).toHaveLength(50);
     const fallen = dots.querySelectorAll('.fell').length;
-    expect(screen.getByTestId('crowd').textContent).toMatch(new RegExp(`^${50 - fallen} / 50 standing · ${(50 - fallen) * 2} % · worst tilt \\d+\\.\\d°$`));
+    expect(screen.getByTestId('crowd').textContent).toMatch(new RegExp(`^${50 - fallen} / 50 standing · ${(50 - fallen) * 2} % · worst tilt of those that stand \\d+\\.\\d°$`));
+    expect(screen.getByText(/^Fallen: 30° or more, or off its support, as in Run checks\./)).toBeTruthy();
+    expect(screen.getByText(/^Each run changes the load, by up to 25 %; its place, by up to 4 cm each way; the shove, from none to 1\.25 times that of the scenario;/)).toBeTruthy();
     // It was the crowd of that scenario only.
     click('Daily use');
     expect(screen.queryByTestId('crowd')).toBeNull();
@@ -653,6 +772,142 @@ describe('Reset view', () => {
   });
 });
 
+describe('The light test', () => {
+  /** The nightstand with lamps, and one or two of its feet in a plastic that lets light through. */
+  const open = async (lights: object | undefined, optics?: Material['optics'], second?: Material['optics']) => {
+    const { manifest } = fallbackNightstand;
+    const [wood] = Object.values(manifest.materials);
+    const parts = manifest.parts.map((part) => (part.id === 'leg-fl' ? { ...part, materialId: 'yellow' } : part.id === 'leg-fr' && second ? { ...part, materialId: 'white' } : part));
+    const materials = { ...manifest.materials, yellow: { ...wood!, name: 'Yellow PLA', ...(optics && { optics }) }, white: { ...wood!, name: 'White PLA', ...(second && { optics: second }) } };
+    const made = proceduralAssembly({ ...fallbackNightstand, manifest: parseManifest({ ...manifest, parts, materials, ...(lights && { lights }) }) });
+    vi.spyOn(DEMOS[0]!, 'load').mockResolvedValueOnce(made);
+    await renderApp();
+    openTab('Try it');
+  };
+  const LAMPS = [
+    { id: 'led', name: 'LED', positionM: [0, 0.06, 0], kelvin: 2700, lumens: 40, notes: 'The lumens are a guess.' },
+    { id: 'back', name: 'Back light', positionM: [0, 0.3, -0.3], kelvin: 6500, lumens: 200 },
+  ];
+  const lamps = () => shownView('try').lamps!;
+  const section = () => within(screen.getByRole('heading', { name: 'Lights' }).closest('section')!);
+  const pressed = () => ['Lit room', 'Dark room'].map((name) => section().getByRole('button', { name }).getAttribute('aria-pressed'));
+
+  it('is only there for a model with lamps', async () => {
+    await open(undefined, 'pla-natural');
+    expect(screen.queryByRole('heading', { name: 'Lights' })).toBeNull();
+    expect(lamps()).toBeUndefined();
+  });
+
+  it('turns off the room, then each lamp, and dims them', async () => {
+    await open(LAMPS);
+    expect(pressed()).toEqual(['true', 'false']);
+    expect(lamps()).toMatchObject({ dark: false, off: new Set(), percent: 100, walls: false });
+    click('Dark room');
+    expect(pressed()).toEqual(['false', 'true']);
+    expect(lamps().dark).toBe(true);
+    fireEvent.change(section().getByRole('slider', { name: 'Intensity' }), { target: { value: '40' } });
+    expect(lamps().percent).toBe(40);
+    const [led, back] = ['LED · 40 lm, 2700 K', 'Back light · 200 lm, 6500 K'].map((name) => section().getByRole('checkbox', { name }));
+    fireEvent.click(led!);
+    expect([...lamps().off]).toEqual(['led']);
+    expect(section().getByRole('slider', { name: 'Intensity' })).toHaveProperty('disabled', false);
+    fireEvent.click(back!);
+    expect(section().getByRole('slider', { name: 'Intensity' })).toHaveProperty('disabled', true);
+    fireEvent.click(led!);
+    expect([...lamps().off]).toEqual(['back']);
+  });
+
+  it('says that it is an estimate, with the notes of the lamps, and has no walls to show when all is opaque', async () => {
+    await open(LAMPS);
+    expect(section().getByText(/An estimate, to compare designs/)).toBeTruthy();
+    expect(section().getByText('The lumens are a guess.')).toBeTruthy();
+    await vi.waitFor(() => expect(lamps().light).not.toBeNull(), 10000);
+    expect(section().queryByRole('checkbox', { name: 'Light through the walls' })).toBeNull();
+    expect(section().queryByRole('table')).toBeNull();
+    expect(section().queryByText('Reading the walls…')).toBeNull();
+  });
+
+  it('shows the walls in colors in a lit room, with their thin and thick places, until the room is chosen again', async () => {
+    await open(LAMPS, 'pla-natural');
+    click('Dark room');
+    fireEvent.click(section().getByRole('checkbox', { name: 'Light through the walls' }));
+    expect(lamps()).toMatchObject({ dark: false, percent: 0, walls: true });
+    expect(pressed()).toEqual(['true', 'false']);
+    expect(section().getByText('Reading the walls…')).toBeTruthy();
+    await section().findByRole('table', {}, { timeout: 10000 });
+    expect(section().queryByText('Reading the walls…')).toBeNull();
+    expect(section().getByRole('img').getAttribute('aria-label')).toMatch(/^From no light through a wall to \d+ % of it$/);
+    expect(section().getByText(/^How much of the light behind each place goes through\./).textContent).toMatch(/are [\d.]+ mm( to [\d.]+ mm)? thick\.$/);
+    click('Dark room');
+    expect(lamps()).toMatchObject({ dark: true, percent: 100, walls: false });
+  });
+
+  it('compares the filaments: each one says where its numbers come from, and has none when it was not measured', async () => {
+    await open(LAMPS, 'not measured');
+    const table = within(await section().findByRole('table', { name: 'Light that comes out of the whole model, by wall' }, { timeout: 10000 }));
+    const rows = table.getAllByRole('rowheader').map((row) => row.textContent);
+    expect(rows).toEqual(['Yellow PLAnot measured', 'PLA, naturalextrapolated, 635 nm', 'PLA, whiteextrapolated, 635 nm', 'Bambu PLA Translucentnot measured', 'Bambu PLA Basicnot measured', 'Bambu PLA Mattenot measured']);
+    for (const link of table.getAllByRole('link')) expect(link.getAttribute('href')).toBe('https://www.nature.com/articles/s41598-025-94390-7');
+    // Five walls for each of the two that have numbers.
+    const cells = table.getAllByRole('button').map((cell) => cell.getAttribute('aria-label')!);
+    expect(cells.map((name) => name.replace(/, [^,]+$/, ''))).toEqual([...Array(5).fill('PLA, natural'), ...Array(5).fill('PLA, white')]);
+    expect(section().getByText('“Yellow PLA” was not measured: this is what PLA, natural would do.')).toBeTruthy();
+    expect(section().getByText(/^Estimate from: /).textContent).toBe('Estimate from: Direct 3-D printing of complex optical phantoms, Scientific Reports 15 (2025).');
+    // How far to trust each one, before any click: and what is about a wall, and what about the model.
+    expect(table.getByText(/^Maybe far too low: .+a flat wall of 2\.4 mm lets 5 % through\. .+Print a sample of yours\.$/)).toBeTruthy();
+    expect(table.getByText(/a flat wall of 1 mm lets 79 % through/)).toBeTruthy();
+    expect(section().getByText(/^The table is for the whole model, not for one flat wall/)).toBeTruthy();
+  });
+
+  it('compares each filament of a model in two of them, and names their paper once', async () => {
+    const error = vi.spyOn(console, 'error');
+    await open(LAMPS, 'pla-natural', 'pla-white');
+    const table = within(await section().findByRole('table', {}, { timeout: 10000 }));
+    expect(table.getAllByRole('rowheader').map((row) => row.textContent).slice(0, 3)).toEqual(['Yellow PLA and White PLAextrapolated, 635 nm', 'PLA, naturalextrapolated, 635 nm', 'PLA, whiteextrapolated, 635 nm']);
+    expect(table.getAllByRole('button')).toHaveLength(15);
+    expect(table.getAllByText(/^Maybe far too low/)).toHaveLength(1);
+    expect(section().getAllByText(/^Estimate from: /)).toHaveLength(1);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('shows another filament and another wall in 3D at a click, and says what comes out', async () => {
+    await open(LAMPS, 'not measured');
+    const table = within(await section().findByRole('table', {}, { timeout: 10000 }));
+    const on = () => table.getAllByRole('button', { pressed: true }).map((cell) => cell.getAttribute('aria-label'));
+    const [natural] = on();
+    expect(natural).toMatch(/^PLA, natural, /);
+    const before = lamps().light!;
+    fireEvent.click(table.getByRole('button', { name: /^PLA, white, 0\.8 mm/ }));
+    expect(on()).toEqual([expect.stringMatching(/^PLA, white, 0\.8 mm: /)]);
+    const after = lamps().light!;
+    // What the view is set for stays, so that the white one looks dimmer.
+    expect(after.most).toBe(before.most);
+    expect(after.reading).toBe(before.reading);
+    expect(after.now).not.toBe(before.now);
+    const [, share] = on()[0]!.split(': ');
+    expect(section().getAllByRole('status').map(({ textContent }) => textContent)).toContainEqual(expect.stringContaining(`${share} of the light comes out through the walls, and `));
+    expect(section().getByText(/The shape stays as modeled\./)).toBeTruthy();
+    // A warning by the number, and no promise.
+    expect(section().getAllByRole('status').map(({ textContent }) => textContent)).toContainEqual(expect.stringMatching(/% of what comes out was not turned by the wall: the lamp (may show through as a bright spot|should hardly show through)/));
+  });
+
+  it('shows the plastic of the model when it has numbers, with their source and no link when there is none', async () => {
+    await open(LAMPS, { absorptionPerMm: 0.02, scatteringPerMm: 1, wavelengthNm: 555, status: 'measured', source: 'A lux meter, on our own sample' });
+    const table = within(await section().findByRole('table', {}, { timeout: 10000 }));
+    expect(table.getAllByRole('rowheader')[0]!.textContent).toBe('Yellow PLAmeasured, 555 nm');
+    expect(table.getByRole('button', { pressed: true }).getAttribute('aria-label')).toMatch(/^Yellow PLA, /);
+    expect(section().getByText(/^Estimate from: /).textContent).toBe('Estimate from: A lux meter, on our own sample.');
+    expect(section().queryByText(/was not measured/)).toBeNull();
+  });
+
+  it('names a lamp that is shut in', async () => {
+    const [led, back] = LAMPS;
+    await open([{ ...led, positionM: fallbackNightstand.manifest.parts.find(({ id }) => id === 'top-panel')!.assembledCenterM }, back]);
+    expect(section().queryByRole('alert')).toBeNull();
+    expect((await section().findByRole('alert', {}, { timeout: 10000 })).textContent).toBe('No light gets out of “LED”: something opaque is all around it.');
+  });
+});
+
 describe('The Try it dock', () => {
   const openTry = async () => {
     await renderApp();
@@ -806,6 +1061,30 @@ describe('The scenarios of the manifest', () => {
     expect(view().push).toMatchObject({ direction: 'side', multiplier: 4 });
   });
 
+  it('gets a hand ready before its scenario plays, and gives that up when something else is chosen', async () => {
+    const built = assemblies.builtInAssembly();
+    const { tryIt } = built.manifest;
+    const { grip } = JSON.parse(readFileSync('library/flat-palm/1/element.json', 'utf8'));
+    const hand: HandScript = { acts: [{ atS: 0.3, grip: 'flat-palm@1', atM: [0, 0.415, 0.18], approach: [0, 0, -1], thumb: [-1, 0, 0] }, { atS: 2, release: true }] };
+    const push = { ...tryIt!.scenarios[0]!, id: 'push', name: 'By hand', actor: undefined, actions: [], hand };
+    const parts = vi.spyOn(assemblies, 'loadDefaultAssembly').mockResolvedValue({ ...built, grips: new Map([['flat-palm@1', grip]]), manifest: { ...built.manifest, tryIt: { ...tryIt!, scenarios: [...tryIt!.scenarios, push] } } });
+    await openTry();
+    click('By hand');
+    expect(screen.getByText('Getting the hand ready…').getAttribute('role')).toBe('status');
+    // Another one takes its place at once.
+    click('Side bump');
+    expect(screen.queryByText('Getting the hand ready…')).toBeNull();
+    expect(view()).toMatchObject({ script: { id: tryIt!.scenarios[1]!.id }, hand: null });
+    click('By hand');
+    await vi.waitFor(() => expect(view()).toMatchObject({ script: { id: 'push' }, hand: { script: hand } }), { timeout: 10_000 });
+    expect(screen.queryByText('Getting the hand ready…')).toBeNull();
+    // One hand is no crowd, and it is no scenery that can be left out.
+    expect(screen.queryByRole('button', { name: /Crowd test/ })).toBeNull();
+    expect(screen.getByText('No crowd test here: fifty people cannot yet play a scenario that has a hand.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Actor' })).toBeNull();
+    parts.mockRestore();
+  });
+
   it('hides the actor and brings it back', async () => {
     await openTry();
     click('Actor');
@@ -848,6 +1127,14 @@ describe('Try it', () => {
     const hud = screen.getByRole('status', { name: 'Load result' });
     expect(hud.textContent).toMatch(/Deflection 0\.21 mm · 1\.5 MPa · 26\.\d× SAFE/);
     expect(screen.getByText(/^STANDING · Tilt 0\.0°$/)).toBeTruthy();
+    // One that leans in a hand is held, and does not fall.
+    act(() => {
+      shownView('try').onTilt(19.1);
+      shownView('try').onHeld!(true);
+    });
+    expect(screen.getByText('HELD · Tilt 19.1°').parentElement!.className).toBe('hud-tilt held');
+    act(() => shownView('try').onHeld!(false));
+    expect(screen.getByText('TIPPING · Tilt 19.1°')).toBeTruthy();
     expect(within(hud).getByText('Red = peak, not failure')).toBeTruthy();
     expect(hud.textContent).toMatch(/Point load at midspan, simple supports/);
     expect(hud.textContent).not.toMatch(/worst case/i);
@@ -1205,6 +1492,28 @@ describe('A build in the address', () => {
     load.mockRestore();
   });
 
+  it('follows the model when it is published again, on the same tab', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let name = 'One';
+    const load = vi.spyOn(assemblies, 'loadAssembly').mockImplementation(async () => {
+      const { manifest, ...rest } = assemblies.builtInAssembly();
+      return { ...rest, manifest: { ...manifest, name }, source: 'bundle' };
+    });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (url === '/builds/demo-01/assembly.json' ? new Response(JSON.stringify({ name })) : new Response('Not found', { status: 404 }))));
+    window.history.replaceState(null, '', '/?build=demo-01');
+    await renderApp();
+    click('Try it');
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(load).toHaveBeenCalledTimes(1);
+    name = 'Two';
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('.demo-name')!.textContent).toBe('Two');
+    expect(screen.getByRole('button', { name: 'Try it' }).getAttribute('aria-current')).toBe('page');
+    load.mockRestore();
+    vi.useRealTimers();
+  });
+
   it('says so when it is not there', async () => {
     window.history.replaceState(null, '', '/?build=demo-01');
     await renderApp();
@@ -1217,5 +1526,197 @@ describe('A build in the address', () => {
     await renderApp();
     expect(asked().filter((url) => url.includes('builds'))).toEqual([]);
     expect(screen.getByText(/a name that is not valid/)).toBeTruthy();
+  });
+});
+
+describe('A model that is tried in no place', () => {
+  const REASON = 'A spare gear: no place changes how it is judged.';
+  const open = async (more: object) => {
+    const built = assemblies.builtInAssembly();
+    const scenarios = [{ id: 'rest', name: 'Left alone', description: '', actions: [], assertions: [{ metric: 'maxTiltDeg' as const, op: '<=' as const, value: 1, label: 'Tilt' }] }];
+    const load = vi.spyOn(assemblies, 'loadAssembly').mockImplementation(async () => ({ ...built, manifest: { ...built.manifest, tryIt: { environment: 'grid', scenarios, ...more } }, source: 'bundle' }));
+    window.history.replaceState(null, '', '/?build=demo-01');
+    await renderApp();
+    load.mockRestore();
+    openTab('Try it');
+  };
+
+  it('says why on screen', async () => {
+    await open({ neutral: REASON });
+    expect(screen.getByText('No particular place')).toBeTruthy();
+    expect(screen.getByText(REASON)).toBeTruthy();
+  });
+
+  it('opens as before when it was published without a reason', async () => {
+    await open({});
+    expect(shownView('try')).toBeTruthy();
+    expect(screen.queryByText('No particular place')).toBeNull();
+  });
+});
+
+describe('A model in a described place', () => {
+  const table = { id: 'table', name: 'Bedside table', body: 'fixed' as const, shapes: [{ box: [0.8, 0.5, 0.8] as [number, number, number], atM: [0, 0.25, 0] as [number, number, number] }] };
+  const place = { name: 'A quiet bedroom', why: 'Assumed: next to a bed.', items: [table], object: { on: 'table', atM: [0, 0.5, 0] as [number, number, number] } };
+  const rest = { id: 'rest', name: 'Left alone', description: 'Nobody is there.', actions: [], assertions: [], events: [{ atS: 0, push: 'object', impulseNs: [0, 0, 0.1] as [number, number, number] }], expect: [{ item: 'object', check: 'stays-on' as const, on: 'table' }] };
+  const open = async () => {
+    const built = assemblies.builtInAssembly();
+    const manifest = { ...built.manifest, tryIt: { environment: 'here', places: { here: place }, scenarios: [rest, { ...rest, id: 'bare', name: 'On the floor', environment: 'grid', events: [], expect: [] }] } };
+    const places = await loadPlaces(manifest, async () => new ArrayBuffer(0));
+    const load = vi.spyOn(assemblies, 'loadAssembly').mockImplementation(async () => ({ ...built, manifest, places, source: 'bundle' }));
+    window.history.replaceState(null, '', '/?build=demo-01');
+    await renderApp();
+    load.mockRestore();
+    openTab('Try it');
+  };
+
+  it('is shown there from the start, with what was assumed and what is real', async () => {
+    await open();
+    expect(shownView('try').place!.name).toBe('A quiet bedroom');
+    expect(screen.getByText('Assumed: next to a bed.')).toBeTruthy();
+    expect(document.querySelector('.what-is-real')!.textContent).toMatch(/Physics.*Bedside table.*For show.*The light/);
+    // Nothing happens before a scenario is played.
+    expect(shownView('try').script).toBeUndefined();
+    click('Left alone');
+    expect(shownView('try').script!.events).toHaveLength(1);
+    click('Restart');
+    expect(shownView('try').script).toBeUndefined();
+  });
+
+  it('opens in the place of its first scenario, also when the model has none', async () => {
+    const built = assemblies.builtInAssembly();
+    const manifest = { ...built.manifest, tryIt: { environment: 'grid', scenarios: [{ ...rest, environment: place }] } };
+    const places = await loadPlaces(manifest, async () => new ArrayBuffer(0));
+    const load = vi.spyOn(assemblies, 'loadAssembly').mockImplementation(async () => ({ ...built, manifest, places, source: 'bundle' }));
+    window.history.replaceState(null, '', '/?build=demo-01');
+    await renderApp();
+    load.mockRestore();
+    openTab('Try it');
+    expect(shownView('try')).toMatchObject({ room: true, place: { name: 'A quiet bedroom' } });
+    expect(screen.getByText('A quiet bedroom')).toBeTruthy();
+  });
+
+  it('goes to the place of each scenario, and to the plain floor without the room', async () => {
+    await open();
+    const { resetKey } = shownView('try');
+    click('Room');
+    expect(shownView('try')).toMatchObject({ place: null, room: false });
+    expect(shownView('try').resetKey).toBeGreaterThan(resetKey);
+    expect(screen.queryByText('A quiet bedroom')).toBeNull();
+    click('Left alone');
+    expect(shownView('try').place!.name).toBe('A quiet bedroom');
+    click('On the floor');
+    expect(shownView('try')).toMatchObject({ place: null, room: false });
+  });
+});
+
+describe('A build with a scene', () => {
+  const box = { id: 'box', name: 'Box', body: 'free', massKg: 1, shapes: [{ ball: 0.1 }] };
+  const scene = { schemaVersion: '1.0', id: 'room', name: 'A quiet room', items: [box], expect: [{ item: 'box', check: 'stays-upright' }] };
+  let files: Record<string, string>;
+  beforeEach(() => {
+    files = { '/builds/room/scene.json': JSON.stringify(scene) };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (files[url] ? new Response(files[url]) : new Response('Not found', { status: 404 }))));
+    window.history.replaceState(null, '', '/?build=room');
+  });
+  const nameShown = () => document.querySelector('.demo-name')!.textContent;
+
+  it('needs no model: it plays, and tells what came true and what is only for show', async () => {
+    render(<App />);
+    await screen.findByTestId('scene-stage');
+    expect(nameShown()).toBe('A quiet room');
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(sceneStage.props.playing.on).toBe(false);
+    click('Play');
+    expect(sceneStage.props.playing).toMatchObject({ run: 0, on: true });
+    act(() =>
+      sceneStage.props.onEnd({
+        ok: false, durationS: 2, atRest: true, items: [], hits: [], launches: [], sources: { physics: ['Box falls.'], formula: [], decorative: ['The light.'] },
+        expected: [{ label: 'Box stays upright', status: 'FAIL', measured: '80° at most', wanted: 'under 45°', failedAtS: 1.25, source: 'physics' }],
+      }),
+    );
+    expect(screen.getByRole('table', { name: 'Results' }).textContent).toBe('Box stays upright80° at most, from 1.3 sWanted: under 45°FAIL');
+    expect([...document.querySelectorAll('.source-tag')].map(({ textContent }) => textContent)).toEqual(['Physics', 'For show']);
+    click('Play again');
+    expect(sceneStage.props.playing).toMatchObject({ run: 1, on: true });
+    expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('is next to its model, one tab from the other', async () => {
+    const load = vi.spyOn(assemblies, 'loadAssembly').mockImplementation(async () => ({ ...proceduralAssembly(fallbackNightstand), source: 'bundle' }));
+    render(<App />);
+    await screen.findByTestId('scene-stage');
+    openTab('Try it');
+    expect(shownView('try')).toBeTruthy();
+    expect(within(screen.getByRole('navigation')).getAllByRole('button').map(({ textContent }) => textContent)).toEqual(['Scene', 'Build it', 'Try it', 'Inspect']);
+    openTab('Scene');
+    await screen.findByTestId('scene-stage');
+    load.mockRestore();
+  });
+
+  it('follows the file when it is published again, and keeps the last good one', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<App />);
+    await screen.findByTestId('scene-stage');
+    files['/builds/room/scene.json'] = JSON.stringify({ ...scene, name: 'Two boxes', items: [box, { ...box, id: 'other' }] });
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(nameShown()).toBe('Two boxes');
+    expect(sceneStage.props.scene.items).toHaveLength(2);
+    files['/builds/room/scene.json'] = JSON.stringify({ ...scene, items: [] });
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(nameShown()).toBe('Two boxes');
+    expect(screen.getByRole('alert').textContent).toMatch(/could not be opened\.\nitems: must have at least one item/);
+  });
+
+  it('follows its other files too: the scene and the model next to it are read again when only a part has changed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const load = vi.spyOn(assemblies, 'loadAssembly').mockImplementation(async () => ({ ...proceduralAssembly(fallbackNightstand), source: 'bundle' }));
+    files['/builds/room/.revision.json'] = '{"revision":"a"}';
+    render(<App />);
+    await screen.findByTestId('scene-stage');
+    const before = sceneStage.props.scene;
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(sceneStage.props.scene).toBe(before);
+    expect(load).toHaveBeenCalledTimes(1);
+    files['/builds/room/.revision.json'] = '{"revision":"b"}';
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(sceneStage.props.scene).not.toBe(before);
+    expect(load).toHaveBeenCalledTimes(2);
+    // On the tab of the model as well.
+    openTab('Try it');
+    const shown = scene3d.props.assembly;
+    files['/builds/room/.revision.json'] = '{"revision":"c"}';
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(scene3d.props.assembly).not.toBe(shown);
+    expect(screen.getByRole('button', { name: 'Try it' }).getAttribute('aria-current')).toBe('page');
+    load.mockRestore();
+  });
+
+  it('lets go of a model that was taken away, and keeps one that could not be read', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let there = true;
+    const load = vi.spyOn(assemblies, 'loadAssembly').mockImplementation(async () => ({ ...proceduralAssembly(fallbackNightstand), source: there ? 'bundle' : 'built-in' }));
+    files['/builds/room/assembly.json'] = '{}';
+    files['/builds/room/.revision.json'] = '{"revision":"a"}';
+    render(<App />);
+    await screen.findByTestId('scene-stage');
+    openTab('Try it');
+    there = false;
+    // It is still there, and broken.
+    files['/builds/room/.revision.json'] = '{"revision":"b"}';
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByRole('button', { name: 'Try it' }).getAttribute('aria-current')).toBe('page');
+    delete files['/builds/room/assembly.json'];
+    files['/builds/room/.revision.json'] = '{"revision":"c"}';
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.queryByRole('navigation')).toBeNull();
+    expect(screen.getByTestId('scene-stage')).toBeTruthy();
+    expect(nameShown()).toBe('A quiet room');
+    load.mockRestore();
+  });
+
+  it('says what is wrong with it, and where', async () => {
+    files['/builds/room/scene.json'] = JSON.stringify({ ...scene, daylight: 4 });
+    render(<App />);
+    expect((await screen.findByRole('alert')).textContent).toBe('This scene could not be opened.\ndaylight: must be a number from 0 to 1, and is 4.');
   });
 });

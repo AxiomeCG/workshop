@@ -153,7 +153,7 @@ export function computeNudgeImpulse(
   return direction === 'side' ? [impulse, 0, 0] : [0, 0, impulse];
 }
 
-/** A pulse of a shake is softer than a push, and stronger with a load: the piece rocks by 4 to 11°, and never falls. */
+/** A pulse of a shake is softer than a push, and stronger with a load: the piece rocks by 3 to 10°, and never falls. */
 const SHAKE_SHARE = 0.8;
 const SHAKE_LOAD_SHARE = 0.7;
 const SHAKE_BACK_S = 0.28;

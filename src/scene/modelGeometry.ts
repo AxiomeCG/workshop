@@ -12,6 +12,12 @@ export function edgesOf(geometry: BufferGeometry): EdgesGeometry {
   return edges;
 }
 
+/** Frees a mesh, and the lines drawn over it. */
+export function releaseGeometry(geometry: BufferGeometry): void {
+  edgesCache.get(geometry)?.dispose();
+  geometry.dispose();
+}
+
 /**
  * Frees the geometries of a model when another one replaces it, or when the view goes away. It belongs inside the
  * canvas, next to the parts: there its cleanup runs once they are gone, and none of them is drawn again after it.
@@ -19,10 +25,7 @@ export function edgesOf(geometry: BufferGeometry): EdgesGeometry {
 export function ReleaseGeometries({ geometries }: { geometries: Map<string, BufferGeometry> }) {
   useEffect(
     () => () => {
-      for (const geometry of geometries.values()) {
-        edgesCache.get(geometry)?.dispose();
-        geometry.dispose();
-      }
+      for (const geometry of geometries.values()) releaseGeometry(geometry);
     },
     [geometries],
   );

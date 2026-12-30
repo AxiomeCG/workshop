@@ -5,8 +5,10 @@ import { use, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObj
 import { Box3, MeshStandardMaterial, Raycaster, Vector2, Vector3, type BufferGeometry, type Group } from 'three';
 import { carrierOf, jointNoun, type ActorClip, type HardwareItem, type Joint, type LoadZone, type Part, type TryActor, type TryIt, type Vec3, type WallMaterialId } from '../model/assemblySchema';
 import type { Assembly } from '../model/loadAssembly';
+import type { LoadedPlace } from '../model/loadPlace';
+import { OBJECT, type SceneCamera } from '../model/sceneFile';
 import { isWallAnchor } from '../model/wallMount';
-import { createWorkshopWorld, loadBox3D, STEP_S, type Pose, type WorkshopWorld } from '../physics/box3dWorld';
+import { createWorkshopWorld, loadBox3D, STEP_S, type Options, type Pose, type WorkshopWorld } from '../physics/box3dWorld';
 import {
   computeNudgeImpulse,
   shakePulses,
@@ -15,17 +17,22 @@ import {
   type Pulse,
   type PushDirection,
 } from '../physics/physicsSetup';
+import type { ReadyHand } from '../physics/handPlay';
 import { HANG_M } from '../physics/wallAnchorPhysics';
 import { ActorRig, OnLid } from './ActorRig';
 import { goHome, type CameraPose } from './cameraHome';
+import { REDUCED_MOTION } from './BuildScene';
 import { ContactShadow } from './ContactShadow';
 import { DRAG_PX, startJointDrag, type JointDrag } from './DirectJointDrag';
 import { Engraved } from './Engraved';
+import { HandRig } from './HandRig';
 import { HardwareItems } from './HardwareItems';
+import { Lamp, LampShadows, useShining, WallColors, WallsLight, type LampView, type Shining } from './Lamps';
 import { heatGeometry } from './heatGeometry';
 import { usePalette } from './palette';
 import { PartMesh } from './PartMesh';
 import { Pin, PinLayout, usePinBoard } from './Pins';
+import { dayIn, DUSK, PlaceAround } from './PlaceAround';
 import { Room, WorkTop } from './Room';
 import { modelBounds } from './section';
 import { Tag } from './ToolAtWork';
@@ -53,6 +60,14 @@ export type TrySceneProps = {
   room: boolean;
   /** Which scenery: a bedroom, unless the manifest asks for the top of a workbench. */
   environment?: TryIt['environment'];
+  /** The described place it stands in, instead of a scenery. */
+  place?: LoadedPlace | null;
+  /** What happens there, from the next `resetKey` on. */
+  script?: Options['script'];
+  /** The hand of the scenario on stage. It comes with its `script`, and does what it has to do in the physics. */
+  hand?: ReadyHand | null;
+  /** Another camera of the place, as its events ask for it. */
+  onShot?: (shot: { camera: SceneCamera; forS: number } | null) => void;
   /** Who uses the piece, and what it does now. */
   actor?: TryActor | null;
   clip?: ActorClip;
@@ -67,26 +82,38 @@ export type TrySceneProps = {
   onToggleLoad: () => void;
   onPushFromSide: () => void;
   onTilt: (degrees: number) => void;
+  /** The hand of the scenario has the piece in its fingers, or not any more. */
+  onHeld?: (held: boolean) => void;
   /** Hangs the piece on this wall; without it, the piece stands on the floor. */
   wall?: WallMaterialId;
   /** The first of its anchors has come out: it falls. */
   onPullOut?: () => void;
+  /** For a model with lamps: how they are set, and the light of the room. */
+  lamps?: LampView;
 };
 
 /** Longest time a frame catches up with, so that a stall does not freeze the page any longer. */
 const MAX_FRAME_S = 0.25;
+/** After the last act of a hand, for one who wants no movement. */
+const REST_S = 1;
 
 export default function TryScene(props: TrySceneProps) {
   const b3 = use(loadBox3D());
   const bounds = modelBounds(props.assembly.geometries);
+  const { place, lamps } = props;
+  const dark = lamps?.dark === true;
+  // At nightfall, the view gets used to the dark as it does with the lights off.
+  const dusk = place && !lamps?.walls && dayIn(place, dark) < DUSK;
+  const shining = useShining(props.assembly, lamps && (dusk ? { ...lamps, dark: true } : lamps));
   // The wall of the room is the one the piece hangs on.
   if (props.wall) bounds.min.z = props.assembly.manifest.wallMount!.wallZ + ROOM_WALL_M;
   // Taking the drawer in or out changes the bodies, so it starts the world again too. Other anchors are new ones.
   const { anchorsM, anchorSize } = props.assembly.manifest.wallMount ?? {};
   return (
     <>
-      <World key={`${props.resetKey}-${props.removed.size}-${props.wall}-${anchorsM?.length}-${anchorSize}`} b3={b3} {...props} />
-      {props.room && (props.environment === 'workbench' ? <WorkTop bounds={bounds} /> : <Room bounds={bounds} />)}
+      <World key={`${props.resetKey}-${props.removed.size}-${props.wall}-${anchorsM?.length}-${anchorSize}-${place ? 'in' : 'out'}`} b3={b3} shining={shining} {...props} />
+      {shining && <LampShadows shining={shining} />}
+      {props.room && !place && (props.environment === 'workbench' ? <WorkTop bounds={bounds} /> : <Room bounds={bounds} />)}
     </>
   );
 }
@@ -250,8 +277,8 @@ function useJointDrag({ frame, values, onDragJoint, onSnapJoint, onDragging }: {
 /** What stays in place hides what is behind it from the pointer too. */
 const stopHere = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
-function World(props: TrySceneProps & { b3: Box3D }) {
-  const { b3, assembly, loadKg, zone, removed, openings, push, actor, onToggleJoint, onTilt, wall, onPullOut } = props;
+function World(props: TrySceneProps & { b3: Box3D; shining: Shining | null }) {
+  const { b3, assembly, loadKg, zone, removed, openings, push, actor, onToggleJoint, onTilt, wall, onPullOut, shining, place, onShot } = props;
   const { manifest } = assembly;
   const invalidate = useThree((state) => state.invalidate);
   const joints = useMemo(() => manifest.joints.filter((joint) => !joint.partIds.some((id) => removed.has(id))), [manifest, removed]);
@@ -281,14 +308,24 @@ function World(props: TrySceneProps & { b3: Box3D }) {
 
   // The world is made with the openings of that moment; the effect below follows the next ones.
   const startOpenings = useRef(openings);
+  /** Of the moment it was made too: what ends the play does not start it again. */
+  const startScript = useRef(props.script);
+  const [hand] = useState(() => (props.script && !wall ? (props.hand ?? null) : null));
+  const handGroups = useRef(new Map<string, Group>());
+  const placeGroups = useRef(new Map<string, Group>());
+  const shot = useRef<{ camera: SceneCamera; forS: number } | null>(null);
   useLayoutEffect(() => {
-    const made = createWorkshopWorld(b3, assembly, { removed, openings: startOpenings.current, wall });
+    const made = createWorkshopWorld(b3, assembly, { removed, openings: startOpenings.current, wall, place, script: startScript.current, hand });
     world.current = made;
+    // The end of the movement, without it.
+    if (hand && window.matchMedia(REDUCED_MOTION).matches) for (let step = 0; made.hand!.busy() && step * STEP_S < made.hand!.lastS + REST_S; step++) made.step();
+    if (place && made.stage) for (const { id } of place.items) moveTo(placeGroups.current.get(id), made.stage.pose(id));
+    onShot?.((shot.current = null));
     return () => {
       world.current = null;
       made.destroy();
     };
-  }, [b3, assembly, removed, wall]);
+  }, [b3, assembly, removed, wall, place, hand, onShot]);
 
   /** Which anchors are out, for what they leave in the wall. */
   const [torn, setTorn] = useState(ALL_HELD);
@@ -335,6 +372,7 @@ function World(props: TrySceneProps & { b3: Box3D }) {
   const unspentS = useRef(0);
   const resting = useRef(true);
   const shownTilt = useRef(-1);
+  const shownHeld = useRef<boolean | null>(null);
   useFrame((_, deltaS) => {
     const physics = world.current;
     if (!physics) return;
@@ -354,7 +392,14 @@ function World(props: TrySceneProps & { b3: Box3D }) {
       moveTo(bodyGroups.current.get(id), physics.jointPose(id));
       jointValues.current[id] = physics.jointValue(id);
     }
+    if (physics.hand) for (const [bone, group] of handGroups.current) moveTo(group, physics.hand.pose(bone));
     physics.weightPoses().forEach((pose, i) => moveTo(weightGroups.current[i], pose));
+
+    if (place && physics.stage) {
+      for (const { id } of place.items) if (id !== OBJECT) moveTo(placeGroups.current.get(id), physics.stage.pose(id));
+      const next = physics.stage.shot();
+      if (next !== shot.current) onShot?.((shot.current = next));
+    }
 
     const out = physics.anchorsHeld().map((held) => !held);
     const outNow = out.filter(Boolean).length;
@@ -366,6 +411,8 @@ function World(props: TrySceneProps & { b3: Box3D }) {
 
     const tilt = Math.round(physics.tiltDeg() * 10) / 10;
     if (tilt !== shownTilt.current) onTilt((shownTilt.current = tilt));
+    const isHeld = physics.hand?.holds() ?? false;
+    if (isHeld !== shownHeld.current) props.onHeld?.((shownHeld.current = isHeld));
     if (!resting.current) invalidate();
     // Before the pins, which are placed on what has just moved.
   }, -1);
@@ -386,20 +433,32 @@ function World(props: TrySceneProps & { b3: Box3D }) {
     if (group) bodyGroups.current.set(id, group);
     else bodyGroups.current.delete(id);
   };
-  const partMesh = (part: Part) => (
-    <PartMesh
-      key={part.id}
-      partId={part.id}
-      geometry={assembly.geometries.get(part.id)!}
-      material={manifest.materials[part.materialId]!}
-    >
-      <Engraved manifest={manifest} part={part} />
-    </PartMesh>
-  );
+  const partMesh = (part: Part) => {
+    const glowing = shining?.meshes?.get(part.id);
+    if (glowing && props.lamps!.walls) return <WallColors key={part.id} partId={part.id} geometry={glowing} />;
+    return (
+      <PartMesh
+        key={part.id}
+        partId={part.id}
+        geometry={assembly.geometries.get(part.id)!}
+        material={manifest.materials[part.materialId]!}
+        shines={glowing && { geometry: glowing, lamps: shining!.colors }}
+      >
+        <Engraved manifest={manifest} part={part} />
+      </PartMesh>
+    );
+  };
+  /** Each lamp goes along with the part it is in. */
+  const lampsOn = (joint: Joint | null) =>
+    shining?.lights.map(({ id, partId }, i) =>
+      (joints.find(({ partIds }) => partId !== undefined && partIds.includes(partId)) ?? null) === joint ? <Lamp key={id} index={i} shining={shining} /> : null,
+    );
   const hardwareOn = (carrier: string | null) => <HardwareItems items={hardware.get(carrier) ?? NO_HARDWARE} joints={joints} values={jointValues} />;
 
   return (
     <>
+      {hand && <HandRig side={hand.script.side ?? 'right'} scale={hand.script.scale ?? 1} groups={handGroups} />}
+      {place && <PlaceAround place={place} dark={props.lamps?.dark === true} lamps={shining !== null} groups={placeGroups} />}
       {wall && <TryWall wall={wall} wallZ={manifest.wallMount!.wallZ} anchors={wallAnchors} torn={torn} sizesY={bounds.max.y + HANG_M - manifest.wallMount!.bottomEdgeY + SIZES_OVER_M} />}
       <group ref={frameGroup} onPointerDown={stopHere} onPointerOver={stopHere} onClick={stopHere}>
         {frameParts.map((part) =>
@@ -410,6 +469,8 @@ function World(props: TrySceneProps & { b3: Box3D }) {
           ),
         )}
         {hardwareOn(null)}
+        {lampsOn(null)}
+        {shining && <WallsLight shining={shining} />}
         {zone && weights.length > 0 && !seated && (
           <WeightShadows panel={assembly.geometries.get(zone.partId)!} surfaceM={zone.surfaceCenterM[1]} />
         )}
@@ -453,6 +514,7 @@ function World(props: TrySceneProps & { b3: Box3D }) {
         >
           {manifest.parts.filter((part) => joint.partIds.includes(part.id)).map(partMesh)}
           {hardwareOn(joint.id)}
+          {lampsOn(joint)}
           {pins && (
             <Pin
               board={board}

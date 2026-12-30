@@ -24,7 +24,7 @@ function Block({ name, size, at, color }: BoxProps) {
  * left and tips the piece to the right.
  */
 export function Room({ bounds }: { bounds: Box3 }) {
-  const { room } = usePalette();
+  const { room, light } = usePalette();
   const wallZ = bounds.min.z - WALL.behind;
   const left = bounds.min.x;
   return (
@@ -55,7 +55,7 @@ export function Room({ bounds }: { bounds: Box3 }) {
         </mesh>
         <mesh position={[0, 0, 0.11]} castShadow raycast={noHit}>
           <sphereGeometry args={[0.055, 48, 32]} />
-          <meshStandardMaterial color={room.glass} emissive={room.glass} emissiveIntensity={0.35} roughness={0.5} />
+          <meshStandardMaterial color={room.glass} emissive={room.glass} emissiveIntensity={0.35 * light} roughness={0.5} />
         </mesh>
       </group>
       <group name="books" position={[left - 0.19, 0, wallZ + 0.42]} rotation={[0, 0.22, 0]}>

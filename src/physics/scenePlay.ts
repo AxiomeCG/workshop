@@ -1,0 +1,655 @@
+/**
+ * A described scene, played in Box3D: its events, its measures and what it was expected to do. The 3D view and the tools of
+ * the agent step the same play, so that they agree. It says of each result whether the physics gave it, or a formula, or
+ * whether it is only for show.
+ */
+
+import type { Body, Box3D, Shape, Vec, World } from 'box3d-wasm/standard';
+import { BoxGeometry, Matrix4, Quaternion, Vector3, type BufferGeometry } from 'three';
+import { placeOf, meshOf, turnOf, type LoadedItem, type LoadedScene, type Piece } from '../model/loadScene';
+import type { Vec3 } from '../model/assemblySchema';
+import { wallsOf } from '../model/roomShell';
+import { LIMITS, type Expected, type SceneCamera, type SceneEvent } from '../model/sceneFile';
+import { easeInOutCubic } from '../model/stepAnimation';
+import { GRAVITY } from './beamStress';
+import { hullOf, STEP_S, type Pose } from './box3dWorld';
+import { piecesOf, roomBox, roomIn, type Room } from './contactPieces';
+import { TOUCH } from './handBody';
+import type { Felt } from './handProbe';
+import { isOver, type Placed } from './overHole';
+import { HULL_ROOM } from './soundHull';
+import { addRoundSole, addSolid, groundOf, type Ground, type Solid } from './sole';
+
+const SUB_STEPS = 8;
+const FRICTION = 0.6;
+const FLOOR_FRICTION = 0.7;
+/** The air and the soft ground: without it, a ball rolls for ever. */
+const SPIN_DAMPING = 0.3;
+const PROBE_DENSITY = 1000;
+const WALL_M = 0.1;
+/** The floor goes on outside of the room. */
+const FLOOR_HALF_M = 25;
+/** The sides of what is round, for its contact: Box3D takes at most 32 corners in a hull. */
+const HULL_SIDES = 16;
+/** Of the radius of a rounded edge: where the flat side that lies against its middle meets the sides of the box. */
+const BEVEL = 2 - Math.SQRT2;
+/** The smallest cut that is made, in meters and as a share of half the longest side: a square edge is that near to the rounded one. */
+const LEAST_CUT = { m: 5e-4, share: 2e-4 };
+/** The corners of a box. Its rounded edges are cut off by a flat side that lies against them: what is seen is all inside, and the edges go out of a true rounding by up to 8.3 % of its radius, the corners by 16 %. What is drawn has few sides: next to it, 9 and 17 %. */
+export function boxCorners(box: Vec3, roundM = 0): Vector3[] {
+  const half = box.map((side) => side / 2) as Vec3;
+  const signs = [-1, 1].flatMap((i) => [-1, 1].flatMap((j) => [-1, 1].map((k): Vec3 => [i, j, k])));
+  const at = (inM: Vec3) => signs.map(([i, j, k]) => new Vector3(i * (half[0] - inM[0]), j * (half[1] - inM[1]), k * (half[2] - inM[2])));
+  const cutM = BEVEL * Math.min(roundM, ...half);
+  // Smaller sides have no direction for Box3D, which may then never come back (see soundHull.ts).
+  if (cutM < Math.max(LEAST_CUT.m, LEAST_CUT.share * Math.max(...half))) return at([0, 0, 0]);
+  return [at([0, cutM, cutM]), at([cutM, 0, cutM]), at([cutM, cutM, 0])].flat();
+}
+
+/** Tilted this far, a thing has tipped over. */
+export const TIPPED_DEG = 45;
+/** After the last event: the least one waits, and the most until all is at rest. */
+const SETTLE_S = { least: 1, most: 8 };
+/** `stays-on` begins once things have settled in their places, and lets a thing hop for a moment. */
+const PLACED_S = 0.5;
+const HOP_S = 0.25;
+/** How far under a thing its support may be. */
+const REACH_M = 0.03;
+/** Nearer than this, it is on it; slower than this, it is still. */
+const TOUCH_M = 0.005;
+const MOVING_MS = 0.02;
+
+export type Source = 'physics' | 'formula' | 'decorative';
+/** `UNSURE`: it would pass, but on a hole that the physics closes. */
+export type Verdict = 'PASS' | 'FAIL' | 'UNSURE';
+export type ExpectResult = { label: string; status: Verdict; measured: string; wanted: string; failedAtS?: number; source: 'physics' };
+export type ItemResult = {
+  id: string;
+  name: string;
+  massKg: number;
+  /** The most during the play. */
+  maxTiltDeg: number;
+  maxMovedM: number;
+  /** At the end. */
+  endTiltDeg: number;
+  endsAtM: [number, number, number];
+  /** The id of what is right under its middle; `floor`, or null for nothing. */
+  endsOn: string | null;
+  source: 'physics';
+};
+export type Hit = { atS: number; item: string; against: string; speedMS: number; source: 'physics' };
+export type Launch = { atS: number; item: string; speedMS: number; source: 'formula' };
+export type SceneReport = {
+  ok: boolean;
+  /** How long it lasted, and whether all was at rest by then. */
+  durationS: number;
+  atRest: boolean;
+  expected: ExpectResult[];
+  items: ItemResult[];
+  /** The hardest of each pair. */
+  hits: Hit[];
+  launches: Launch[];
+  /** What is what in this scene, to tell whoever looks at it. */
+  sources: Record<Source, string[]>;
+};
+
+/** The things of a scene in a physics world, which may have others. */
+export type Stage = {
+  /** Before each step of the world: starts what is due, and carries what is held. */
+  before(): void;
+  /** After it, or each part of it: keeps what hit what. */
+  hear(): void;
+  /** After all of it: measures. */
+  after(): void;
+  /** Of what may move. */
+  fastestMS(): number;
+  /** The tag of a shape that belongs to an item made elsewhere. With the shape itself, others can stand on it: it stays with whoever made it. */
+  owns(tag: number, id: string, shape?: Shape): void;
+  /** How high the top of an item is over a point of the floor; null when it is not there. */
+  topOf(id: string, x: number, z: number): number | null;
+  /** When the last event is over. */
+  lastS: number;
+  nowS(): number;
+  /** Everything has happened, and is at rest or has had its time. */
+  done(): boolean;
+  /** Something moves, or is about to. */
+  busy(): boolean;
+  pose(id: string): Pose;
+  /** The last camera that was asked for, and how long it takes to go there. */
+  shot(): { camera: SceneCamera; forS: number } | null;
+  report(): SceneReport;
+  /** Why the place where a thing stands now is not sure, in a sentence: there is only a hole or a hollow there. Null when nothing is wrong. */
+  doubt(id: string): string | null;
+  /** Gives back its handles. The world goes first. */
+  free(): void;
+};
+export type ScenePlay = Pick<Stage, 'nowS' | 'done' | 'busy' | 'pose' | 'shot' | 'report'> & {
+  /** Moves it by `STEP_S`. */
+  step(): void;
+  destroy(): void;
+};
+
+const FLOOR = 'floor';
+const vec = ([x, y, z]: readonly number[]): Vec => ({ x: x!, y: y!, z: z! });
+const triple = ({ x, y, z }: Vec): [number, number, number] => [x, y, z];
+const rounded = (value: number, digits = 2): number => Number(value.toFixed(digits)) + 0;
+
+/** The speed that takes a thing over a height and down to another place, without air. */
+export function launchSpeed(from: Vec, to: Vec, overM: number): Vec {
+  const top = Math.max(from.y, to.y) + overM;
+  const up = Math.sqrt(2 * GRAVITY * (top - from.y));
+  const flightS = up / GRAVITY + Math.sqrt((2 * (top - to.y)) / GRAVITY);
+  return { x: (to.x - from.x) / flightS, y: up, z: (to.z - from.z) / flightS };
+}
+
+type Staged = Pick<LoadedScene, 'room' | 'items' | 'events' | 'expect' | 'durationS' | 'lights'>;
+type StageOptions = {
+  /** Where the origin of the world is in the scene, and how it is turned about Y, in degrees. The events and the results stay those of the scene. */
+  origin?: { atM: readonly number[]; turnYDeg: number };
+  /** An item whose body the world has already. */
+  given?: { id: string; body: Body; massKg: number; solids: Solid[]; /** The meshes of that body. */ geometries: BufferGeometry[]; /** Whether other bodies hang on it. */ jointed: boolean };
+  /** For a hand: where it goes, in the world. What is there is felt as it is, and told. */
+  felt?: { room: Room; add: (one: Felt) => void };
+};
+
+/** What is right as it is in Box3D is touched by the hand too. The others are a hull with fewer corners, or one that closes their holes. */
+const isAsSeen = (shape: Piece['shape']) => shape !== undefined && Boolean(shape.ball || shape.capsule || shape.box);
+type Origin = StageOptions['origin'];
+/** Where the hand goes, as seen from an item in its place. */
+function roomOf({ atM, turnDeg }: LoadedItem, room: Room, origin: Origin): Room {
+  const one = new Vector3(1, 1, 1);
+  const item = new Matrix4().compose(new Vector3(...atM), turnOf(turnDeg), one);
+  const world = new Matrix4().compose(new Vector3(...((origin?.atM ?? [0, 0, 0]) as [number, number, number])), turnOf([0, origin?.turnYDeg ?? 0, 0]), one);
+  return roomIn(room, item.invert().multiply(world));
+}
+/** What never moves and is all out of the way of the hand: its hull is enough, should the hand be thrown there. */
+function isOutOfReach({ body }: LoadedItem, geometry: BufferGeometry, room: Room): boolean {
+  if (body !== 'fixed') return false;
+  geometry.computeBoundingBox();
+  return !roomBox(room).intersectsBox(geometry.boundingBox!);
+}
+/** What of a place is cut for a hand, to do it ahead of time. */
+export const cutIn = ({ items }: Pick<Staged, 'items'>, room: Room, origin: Origin): { geometry: BufferGeometry; room: Room }[] =>
+  items.filter(({ body }) => body !== 'ghost').flatMap((item) => {
+    const own = roomOf(item, room, origin);
+    return item.pieces.filter(({ touched, shape, geometry }) => touched && !isAsSeen(shape) && !isOutOfReach(item, geometry, own)).map(({ geometry }) => ({ geometry, room: own }));
+  });
+
+type Mover = { item: LoadedItem; body: Body; solids: Solid[]; massKg: number; upLocal: Vector3; held: boolean; start: Vec; maxTiltDeg: number; maxMovedM: number };
+type Move = { id: string; fromS: number; forS: number; from: Pose; to: Pose };
+
+export function createStage(world: World, scene: Staged, { origin, given, felt }: StageOptions = {}): Stage {
+  const turn = turnOf([0, origin?.turnYDeg ?? 0, 0]);
+  const back = turn.clone().invert();
+  const middle = new Vector3(...((origin?.atM ?? [0, 0, 0]) as [number, number, number]));
+  /** From the scene to the world, and back. Without an origin, they are the same, to the last digit. */
+  const wayIn = ({ x, y, z }: Vec): Vec => (origin ? new Vector3(x, y, z).applyQuaternion(back) : { x, y, z });
+  const pointIn = (at: Vec): Vec => (origin ? wayIn({ x: at.x - middle.x, y: at.y - middle.y, z: at.z - middle.z }) : at);
+  const pointOut = (at: Vec): Vec => (origin ? new Vector3(at.x, at.y, at.z).applyQuaternion(turn).add(middle) : at);
+  const turned = ({ x, y, z, w }: Pose['rotation'], by: Quaternion): Pose['rotation'] => {
+    const result = by.clone().multiply(new Quaternion(x, y, z, w));
+    return { x: result.x, y: result.y, z: result.z, w: result.w };
+  };
+  const poseIn = (pose: Pose): Pose => (origin ? { position: pointIn(pose.position), rotation: turned(pose.rotation, back) } : pose);
+  const poseOut = (pose: Pose): Pose => (origin ? { position: pointOut(pose.position), rotation: turned(pose.rotation, turn) } : pose);
+  const bodies: Body[] = [];
+  /** The item of each shape, by the tag Box3D gave it. */
+  const owners = new Map<number, string>();
+  const movers = new Map<string, Mover>();
+  /** What one can stand on. Each is asked by itself where it is: a ray through them all would stop at what stands there. */
+  const solids: { id: string; shape: Shape }[] = [];
+  /** Those of them that were made here. */
+  const shapes: Shape[] = [];
+  const keep = (shape: Shape, id: string) => {
+    owners.set(shape.getUserData(), id);
+    solids.push({ id, shape });
+    shapes.push(shape);
+  };
+  /** Where a ray straight down from a point of the world first meets some of them. */
+  const downTo = (from: Vec, reachM: number, isOne: (id: string) => boolean): { id: string; y: number } | null => {
+    let found: { id: string; y: number } | null = null;
+    for (const { id, shape } of solids) {
+      if (!isOne(id)) continue;
+      const hit = shape.rayCast(from, { x: 0, y: -reachM, z: 0 });
+      // What it starts in is not under it.
+      if (hit.hit && hit.fraction > 0 && hit.point.y > (found?.y ?? -Infinity)) found = { id, y: hit.point.y };
+    }
+    return found;
+  };
+  const ghosts = new Map<string, Pose>();
+  const fixed = new Map<string, Pose>();
+  const free = () => [...shapes.splice(0), ...bodies.splice(0)].forEach((handle) => handle.delete());
+
+  const make = (options: Parameters<typeof world.createBody>[0]): Body => {
+    const body = world.createBody(options);
+    bodies.push(body);
+    return body;
+  };
+  const ofBody = (body: Body) => () => ({ position: body.getPosition(), rotation: body.getRotation() });
+  const filterOf = (asSeen: boolean) => (felt ? { filter: asSeen ? TOUCH.solid : TOUCH.hull } : {});
+  /** Gives the hand a piece to feel, wherever it is: what is far from it now may fall on it, or be carried there. */
+  const feel = (body: Body, item: LoadedItem, { geometry, shape }: Piece, friction: number) => {
+    const { id, name } = item;
+    if (!isAsSeen(shape) && !isOutOfReach(item, geometry, roomOf(item, felt!.room, origin))) for (const points of piecesOf(geometry, roomOf(item, felt!.room, origin))) body.createHull({ points, maxVertices: HULL_ROOM, density: 0, friction, filter: TOUCH.felt }).delete();
+    felt!.add({ id, name, geometry, pose: ofBody(body) });
+  };
+  const addShape = (body: Body, piece: Pick<Piece, 'shape' | 'geometry'>, surface: { friction: number; restitution: number }, solids: Solid[], ground?: Ground, reachable = true): { shape: Shape; sole?: Shape[] } => {
+    const { shape, geometry } = piece;
+    const options = { ...surface, density: PROBE_DENSITY, enableContactEvents: true, enableHitEvents: true, ...filterOf(isAsSeen(shape) || !reachable) };
+    if (shape?.ball) {
+      const center = vec(shape.atM ?? [0, 0, 0]);
+      solids.push({ points: [center], radiusM: shape.ball });
+      return { shape: body.createSphere({ ...options, radius: shape.ball, center }) };
+    }
+    if (shape?.capsule) {
+      const [radius, height] = shape.capsule;
+      const half = Math.max(height / 2 - radius, 1e-5);
+      const place = placeOf(shape);
+      const [center1, center2] = [new Vector3(0, -half, 0).applyMatrix4(place), new Vector3(0, half, 0).applyMatrix4(place)];
+      solids.push({ points: [center1, center2], radiusM: radius });
+      return { shape: body.createCapsule({ ...options, radius, center1, center2 }) };
+    }
+    if (shape) {
+      const place = placeOf(shape);
+      const hull = shape.box
+        ? { points: boxCorners(shape.box, shape.roundM).map((corner) => corner.applyMatrix4(place)).map(({ x, y, z }) => ({ x, y, z })), maxVertices: HULL_ROOM }
+        : hullOf(Float32Array.from(meshOf(shape, HULL_SIDES).applyMatrix4(place).getAttribute('position').array));
+      solids.push({ points: hull.points, radiusM: 0 });
+      const made = body.createHull({ ...options, ...hull });
+      return { shape: made, sole: ground && made.isValid() ? addRoundSole(body, geometry, options, ground) : [] };
+    }
+    const made = addSolid(body, geometry, options, ground);
+    solids.push(made.solid);
+    return made;
+  };
+  /** Gives a body the shapes of an item, and the mass it says. */
+  const fill = (body: Body, item: LoadedItem, up: Vector3): Solid[] => {
+    const corners: Solid[] = [];
+    const surface = { friction: item.friction ?? FRICTION, restitution: item.bounce ?? 0 };
+    const solid = item.pieces.filter(({ touched }) => touched);
+    // Only what moves stands on something.
+    const ground = item.body === 'fixed' || solid.length === 0 ? undefined : groundOf(solid.map(({ geometry }) => geometry), up);
+    const made = solid.map((piece) => {
+      const before = body.getMass();
+      const { shape, sole = [] } = addShape(body, piece, surface, corners, ground, !felt || !isOutOfReach(item, piece.geometry, roomOf(item, felt.room, origin)));
+      keep(shape, item.id);
+      if (!shape.isValid()) throw new Error(`Box3D could not make a shape of “${item.name}”.`);
+      for (const wedge of sole) {
+        owners.set(wedge.getUserData(), item.id);
+        wedge.delete();
+      }
+      return { shape, kg: body.getMass() - before, massKg: piece.massKg };
+    });
+    if (felt) for (const piece of solid) feel(body, item, piece, surface.friction);
+    const total = body.getMass();
+    for (const { shape, kg, massKg } of made) if (total > 0) shape.setDensity(PROBE_DENSITY * (massKg !== undefined ? massKg / kg : item.massKg! / total), true);
+    return corners;
+  };
+
+  try {
+    const floor = make({ type: 'static', ...poseIn({ position: { x: 0, y: -0.05, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }) });
+    keep(floor.createBox({ halfExtents: { x: FLOOR_HALF_M, y: 0.05, z: FLOOR_HALF_M }, friction: scene.room?.friction ?? FLOOR_FRICTION, enableContactEvents: true, enableHitEvents: true, ...filterOf(true) }), FLOOR);
+    felt?.add({ id: FLOOR, name: 'the floor', geometry: new BoxGeometry(2 * FLOOR_HALF_M, 0.1, 2 * FLOOR_HALF_M), pose: ofBody(floor) });
+    if (scene.room) {
+      for (const { atM, turnY, pieces, openings } of wallsOf(scene.room)) {
+        const wall = make({ type: 'static', ...poseIn({ position: vec(atM), rotation: turnOf([0, (turnY * 180) / Math.PI, 0]) }) });
+        for (const { x, y, w, h } of [...pieces, ...openings.filter(({ pane }) => pane)]) {
+          keep(wall.createBox({ halfExtents: { x: w / 2, y: h / 2, z: WALL_M / 2 }, offset: { x, y, z: -WALL_M / 2 }, friction: FRICTION, enableContactEvents: true, enableHitEvents: true, ...filterOf(true) }), 'wall');
+          felt?.add({ id: 'wall', name: 'a wall', geometry: new BoxGeometry(w, h, WALL_M).translate(x, y, -WALL_M / 2), pose: ofBody(wall) });
+        }
+      }
+    }
+    for (const item of scene.items) {
+      const { x, y, z, w } = turnOf(item.turnDeg);
+      const pose: Pose = { position: vec(item.atM), rotation: { x, y, z, w } };
+      if (item.body === 'ghost') {
+        ghosts.set(item.id, pose);
+        continue;
+      }
+      if (item.id === given?.id) {
+        movers.set(item.id, { item, body: given.body, solids: given.solids, massKg: given.massKg, upLocal: new Vector3(0, 1, 0), held: false, start: given.body.getPosition(), maxTiltDeg: 0, maxMovedM: 0 });
+        continue;
+      }
+      const moves = item.body !== 'fixed';
+      const body = make({ type: moves ? 'dynamic' : 'static', ...poseIn(pose), angularDamping: SPIN_DAMPING, ...(item.upright && { motionLocks: { angularX: true, angularZ: true } }) });
+      const upLocal = new Vector3(0, 1, 0).applyQuaternion(turnOf(item.turnDeg).invert());
+      const solids = fill(body, item, upLocal);
+      if (!moves) {
+        fixed.set(item.id, pose);
+        continue;
+      }
+      const massKg = body.getMass();
+      if (item.body === 'held') body.setType('kinematic');
+      movers.set(item.id, { item, body, solids, massKg, upLocal, held: item.body === 'held', start: poseIn(pose).position, maxTiltDeg: 0, maxMovedM: 0 });
+    }
+  } catch (error) {
+    free();
+    throw error;
+  }
+
+  const waiting: SceneEvent[] = [...scene.events];
+  const lastS = Math.max(0, ...scene.events.map((event) => event.atS + ('forS' in event ? (event.forS ?? 0) : 0)));
+  let moves: Move[] = [];
+  let shot: ReturnType<ScenePlay['shot']> = null;
+  let steps = 0;
+  const nowS = () => steps * STEP_S;
+  const hits = new Map<string, Hit>();
+  const launches: Launch[] = [];
+
+  const pose = (id: string): Pose => {
+    const mover = movers.get(id);
+    return mover ? poseOut({ position: mover.body.getPosition(), rotation: mover.body.getRotation() }) : (ghosts.get(id) ?? fixed.get(id)!);
+  };
+
+  const start = (event: SceneEvent) => {
+    if ('camera' in event) shot = { camera: event.camera, forS: event.forS ?? 0 };
+    else if ('move' in event) {
+      const from = pose(event.move);
+      const to = event.turnDeg && turnOf(event.turnDeg);
+      moves = [...moves.filter(({ id }) => id !== event.move), { id: event.move, fromS: nowS(), forS: event.forS, from, to: { position: vec(event.toM), rotation: to ? { x: to.x, y: to.y, z: to.z, w: to.w } : from.rotation } }];
+    } else if ('drop' in event) {
+      const mover = movers.get(event.drop)!;
+      if (!mover.held) return;
+      mover.held = false;
+      mover.body.setLinearVelocity({ x: 0, y: 0, z: 0 });
+      mover.body.setAngularVelocity({ x: 0, y: 0, z: 0 });
+      mover.body.setType('dynamic');
+      mover.body.setAwake(true);
+    } else if ('push' in event) {
+      const { body } = movers.get(event.push)!;
+      body.applyLinearImpulse(wayIn(vec(event.impulseNs)), event.atM ? body.getWorldPoint(vec(event.atM)) : body.getWorldCenterOfMass(), true);
+    } else {
+      const { body, massKg, item } = movers.get(event.launch)!;
+      const speed = launchSpeed(body.getPosition(), pointIn(vec(event.toM)), event.overM);
+      const now = body.getLinearVelocity();
+      const impulse = { x: (speed.x - now.x) * massKg, y: (speed.y - now.y) * massKg, z: (speed.z - now.z) * massKg };
+      body.applyLinearImpulse(impulse, body.getWorldCenterOfMass(), true);
+      launches.push({ atS: rounded(nowS()), item: item.id, speedMS: rounded(Math.hypot(speed.x, speed.y, speed.z)), source: 'formula' });
+    }
+  };
+
+  /** Carries what is held, and takes the ghosts along. */
+  const carry = () => {
+    const next = nowS() + STEP_S;
+    for (const { id, fromS, forS, from, to } of moves) {
+      const share = easeInOutCubic(Math.min(1, (next - fromS) / forS));
+      const position = new Vector3().copy(from.position).lerp(new Vector3().copy(to.position), share);
+      const [a, b] = [from.rotation, to.rotation].map(({ x, y, z, w }) => new Quaternion(x, y, z, w)) as [Quaternion, Quaternion];
+      const { x, y, z, w } = a.slerp(b, share);
+      const at: Pose = { position: { x: position.x, y: position.y, z: position.z }, rotation: { x, y, z, w } };
+      if (ghosts.has(id)) ghosts.set(id, at);
+      else movers.get(id)!.body.setTargetTransform(poseIn(at), STEP_S, true);
+    }
+  };
+  /** A move that has arrived leaves no speed behind. */
+  const arrive = () => {
+    const there = moves.filter(({ fromS, forS }) => nowS() >= fromS + forS - 1e-9);
+    if (there.length === 0) return;
+    for (const { id } of there) {
+      const body = movers.get(id)?.body;
+      body?.setLinearVelocity({ x: 0, y: 0, z: 0 });
+      body?.setAngularVelocity({ x: 0, y: 0, z: 0 });
+    }
+    moves = moves.filter((move) => !there.includes(move));
+  };
+
+  const tiltOf = ({ body, upLocal }: Mover): number => {
+    const { x, y, z, w } = body.getRotation();
+    const up = upLocal.clone().applyQuaternion(new Quaternion(x, y, z, w)).y;
+    return (Math.acos(Math.min(1, Math.max(-1, up))) * 180) / Math.PI;
+  };
+
+  /** How high its lowest point is. The bounds that Box3D gives are up to 3 cm larger than the thing. */
+  const lowestOf = ({ body, solids }: Mover): number => {
+    const { x, y, z, w } = body.getRotation();
+    const [a, b, c] = [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)];
+    let lowest = Infinity;
+    for (const { points, radiusM } of solids) for (const point of points) lowest = Math.min(lowest, a * point.x + b * point.y + c * point.z - radiusM);
+    return body.getPosition().y + lowest;
+  };
+
+  /** What is right under the middle of a thing, how high both are, and how far under its lowest point. */
+  const below = (id: string, reachM: number): { id: string; gapM: number; topM: number; lowM: number } | null => {
+    const mover = movers.get(id)!;
+    const from = mover.body.getWorldCenterOfMass();
+    const lowest = lowestOf(mover);
+    const found = downTo(from, from.y - lowest + reachM, (one) => one !== id);
+    return found && { id: found.id, gapM: Math.max(0, lowest - found.y), topM: found.y, lowM: lowest };
+  };
+
+  /** The real meshes of an item in the world; null when they are not all known. */
+  const meshesOf = (id: string): Placed[] | null => {
+    const item = scene.items.find((one) => one.id === id);
+    if (!item) return null;
+    if (id === given?.id) return given.geometries.map((geometry) => ({ geometry, pose: poseIn(pose(id)) }));
+    return item.pieces.filter(({ touched }) => touched).map(({ geometry }) => ({ geometry, pose: poseIn(pose(id)) }));
+  };
+  const doubt = (id: string): string | null => {
+    const found = below(id, REACH_M);
+    // Only what lies on it: something that leans touches it elsewhere.
+    if (!found || Math.abs(found.topM - found.lowM) > TOUCH_M || (found.id === given?.id && given.jointed)) return null;
+    const [over, under] = [meshesOf(id), meshesOf(found.id)];
+    if (!over || !under || isOver({ meshes: over, lowM: found.lowM }, { meshes: under, topM: found.topM }, REACH_M)) return null;
+    const [name, support] = [nameOf(id), nameOf(found.id)];
+    return `“${name}” does not touch “${support}”: there is only a hole or a hollow between them, which the physics closes. So it is not sure that ${name} stands there`;
+  };
+
+  const under = (id: string): string | null => below(id, REACH_M)?.id ?? null;
+
+  // In whole steps: the time of the clock is never exact. Not above: this file and the one of `STEP_S` need each other.
+  const [placedSteps, hopSteps] = [PLACED_S, HOP_S].map((s) => Math.round(s / STEP_S)) as [number, number];
+  /** For what stays somewhere: for how many steps it has not been there, the most that was, the highest it was above it, and when it was too long. */
+  const away = new Map<Expected, { steps: number; most: number; highestM: number; failedAtS?: number }>();
+  const tippedAt = new Map<string, number>();
+
+  const measure = () => {
+    for (const [id, mover] of movers) {
+      const tilt = tiltOf(mover);
+      const { x, y, z } = mover.body.getPosition();
+      mover.maxTiltDeg = Math.max(mover.maxTiltDeg, tilt);
+      mover.maxMovedM = Math.max(mover.maxMovedM, Math.hypot(x - mover.start.x, y - mover.start.y, z - mover.start.z));
+      if (tilt >= TIPPED_DEG && !tippedAt.has(id)) tippedAt.set(id, nowS());
+    }
+    for (const one of scene.expect) {
+      if (!('check' in one) || one.check !== 'stays-on' || steps < placedSteps) continue;
+      const seen = away.get(one) ?? { steps: 0, most: 0, highestM: 0 };
+      away.set(one, seen);
+      const found = below(one.item, 2 * LIMITS.farM);
+      if (found && found.id === one.on) seen.highestM = Math.max(seen.highestM, found.gapM);
+      seen.steps = under(one.item) === one.on ? 0 : seen.steps + 1;
+      seen.most = Math.max(seen.most, seen.steps);
+      if (seen.steps > hopSteps) seen.failedAtS ??= (steps - hopSteps) * STEP_S;
+    }
+  };
+  const hear = () => {
+    for (const { shapeUserDataA, shapeUserDataB, approachSpeed } of world.getContactEvents().hit) {
+      const [a, b] = [owners.get(shapeUserDataA), owners.get(shapeUserDataB)];
+      if (!a || !b || a === b) continue;
+      const [item, against] = movers.has(a) ? [a, b] : [b, a];
+      const pair = [a, b].sort().join(' ');
+      if (approachSpeed > (hits.get(pair)?.speedMS ?? 0)) hits.set(pair, { atS: rounded(nowS() + STEP_S), item, against, speedMS: rounded(approachSpeed), source: 'physics' });
+    }
+  };
+
+  const atRest = () => moves.length === 0 && world.getAwakeBodyCount() === 0;
+  const done = () => {
+    if (scene.durationS !== undefined) return nowS() >= scene.durationS;
+    return nowS() >= lastS + SETTLE_S.least && (atRest() || nowS() >= lastS + SETTLE_S.most);
+  };
+
+  const nameOf = (id: string | null | undefined) => scene.items.find((item) => item.id === id)?.name ?? (id === FLOOR ? 'the floor' : id === 'wall' ? 'a wall' : 'nothing');
+  /** A number with one more digit as long as it would look like the limit without being it. */
+  const told = (value: number, digits: number, ...limits: (number | undefined)[]): number => {
+    let shown = rounded(value, digits);
+    for (let more = digits + 1; more < 7 && limits.includes(shown) && shown !== value; more++) shown = rounded(value, more);
+    return shown;
+  };
+  const cm = (m: number) => `${rounded(m * 100, 1)} cm`;
+  /** Where a thing is when the play stops, and whether it is still on its way. */
+  const endOf = (id: string): string => {
+    const found = below(id, REACH_M);
+    const { x, y, z } = movers.get(id)!.body.getLinearVelocity();
+    const where = found === null ? 'with nothing right under its middle' : found.gapM > TOUCH_M ? `${cm(found.gapM)} above ${nameOf(found.id)}` : `on ${nameOf(found.id)}`;
+    return `ends ${where}${Math.hypot(x, y, z) > MOVING_MS ? ', still moving' : ''}`;
+  };
+  const judge = (one: Expected): ExpectResult => {
+    const { item } = one;
+    const name = nameOf(item);
+    const mover = movers.get(item)!;
+    const result = (label: string, passed: boolean, measured: string, wanted: string, failedAtS?: number, unsure?: string | null): ExpectResult => ({
+      label: one.label ?? label, status: !passed ? 'FAIL' : unsure ? 'UNSURE' : 'PASS', measured: passed && unsure ? `${measured.replace(/\.$/, '')}. ${unsure}` : measured, wanted, ...(!passed && failedAtS !== undefined && { failedAtS: rounded(failedAtS) }), source: 'physics',
+    });
+    if ('measure' in one) {
+      const [value, unit] = one.measure === 'tiltDeg' ? [mover.maxTiltDeg, '°'] : [mover.maxMovedM, ' m'];
+      const { most = Infinity, least = 0 } = one;
+      const wanted = [least > 0 && `≥ ${least}${unit}`, most < Infinity && `≤ ${most}${unit}`].filter(Boolean).join(', ');
+      return result(one.measure === 'tiltDeg' ? `${name}: tilt` : `${name}: distance moved`, value >= least && value <= most, `${told(value, 2, one.most, one.least)}${unit} at most`, wanted);
+    }
+    const tilt = `${told(mover.maxTiltDeg, 1, TIPPED_DEG)}° at most`;
+    const at = tippedAt.get(item);
+    const on = nameOf(one.on);
+    const last = under(item);
+    switch (one.check) {
+      case 'stays-upright':
+        return result(`${name} stays upright`, at === undefined, tilt, `under ${TIPPED_DEG}°`, at);
+      case 'tips-over':
+        return result(`${name} tips over`, at !== undefined, tilt, `${TIPPED_DEG}° or more`);
+      case 'stays-on': {
+        const { failedAtS, most, highestM } = away.get(one) ?? { most: 0, highestM: 0 };
+        const passed = failedAtS === undefined && last === one.on;
+        const longest = `Longest gap over ${cm(REACH_M)}: ${rounded(most * STEP_S)} s (limit: ${HOP_S} s)`;
+        const measured = !away.has(one)
+          ? `${endOf(item)}: too short a play to say more`
+          : !passed
+            ? `${most > 0 ? `${longest}, ` : ''}${endOf(item)}`
+            : most > 0
+              ? `${longest}.${highestM > REACH_M ? ` Peak: ${cm(highestM)}.` : ''}`
+              : `From ${PLACED_S} s, the gap stayed within ${cm(REACH_M)}.`;
+        return result(`${name} stays on ${on}`, passed, measured, `a gap over ${cm(REACH_M)} for ${HOP_S} s at most, from ${PLACED_S} s on`, failedAtS, doubt(item));
+      }
+      case 'ends-on':
+        return result(`${name} ends on ${on}`, last === one.on, endOf(item), 'when the play stops', undefined, doubt(item));
+    }
+  };
+
+  return {
+    before() {
+      while (waiting[0] && waiting[0].atS <= nowS() + STEP_S / 2) start(waiting.shift()!);
+      carry();
+    },
+    hear,
+    fastestMS: () => [...movers.values()].reduce((most, { body }) => ((v) => Math.max(most, Math.hypot(v.x, v.y, v.z)))(body.getLinearVelocity()), 0),
+    after() {
+      steps++;
+      arrive();
+      measure();
+    },
+    topOf(id, x, z) {
+      const from = pointIn({ x, y: 2 * LIMITS.farM, z });
+      const found = downTo(from, 2 * LIMITS.farM + 0.1, (one) => one === id);
+      return found && pointOut({ ...from, y: found.y }).y;
+    },
+    owns(tag, id, shape) {
+      owners.set(tag, id);
+      if (shape) solids.push({ id, shape });
+    },
+    lastS,
+    nowS,
+    done,
+    busy: () => !atRest() || waiting.length > 0,
+    pose,
+    shot: () => shot,
+    doubt,
+    report() {
+      const expected = scene.expect.map(judge);
+      return {
+        ok: expected.every(({ status }) => status === 'PASS'),
+        durationS: rounded(nowS()),
+        atRest: atRest(),
+        expected,
+        items: [...movers].map(([id, mover]) => ({
+          id, name: mover.item.name, massKg: rounded(mover.massKg, 4), maxTiltDeg: rounded(mover.maxTiltDeg, 1), maxMovedM: rounded(mover.maxMovedM, 3),
+          endTiltDeg: rounded(tiltOf(mover), 1), endsAtM: triple(pose(id).position).map((value) => rounded(value, 3)) as [number, number, number], endsOn: under(id), source: 'physics' as const,
+        })),
+        hits: [...hits.values()].sort((a, b) => a.atS - b.atS),
+        launches,
+        sources: sourcesOf(scene, (id) => movers.get(id)!.massKg),
+      };
+    },
+    free,
+  };
+}
+
+/** What of a scene is physics, what is a formula and what is only for show, in words. */
+export function sourcesOf(scene: Omit<Staged, 'expect' | 'durationS'>, massOf: (id: string) => number): Record<Source, string[]> {
+  const kg = (mass: number) => `${rounded(mass, mass < 1 ? 3 : 1)} kg`;
+  const still = scene.items.filter(({ body }) => body === 'fixed').map(({ name }) => name);
+  const shown = scene.items.filter(({ body }) => body === 'ghost').map(({ name }) => name);
+  const partly = scene.items.filter(({ body, pieces }) => body !== 'ghost' && pieces.some(({ touched }) => !touched));
+  const moving = scene.items.filter(({ body }) => body === 'free' || body === 'held');
+  const launched = [...new Set(scene.events.flatMap((event) => ('launch' in event ? [event.launch] : [])))].map((id) => scene.items.find((item) => item.id === id)!.name);
+  const carried = moving.filter(({ body }) => body === 'held').map(({ name }) => name);
+  return {
+    physics: [
+      ...(moving.length > 0 ? [`How these fall, slide, tip and hit: ${moving.map(({ id, name }) => `${name} (${kg(massOf(id))})`).join(', ')}. They are solid: nothing bends or breaks.`] : []),
+      `What stops them and never moves: the floor${scene.room?.walls ? ', the walls' : ''}${still.length > 0 ? `, ${still.join(', ')}` : ''}.`,
+    ],
+    formula: launched.length > 0 ? [`The speed at which ${launched.join(', ')} takes off, worked out to come down at the place asked for. The flight and the landing are physics.`] : [],
+    decorative: [
+      ...(shown.length > 0 ? [`Only seen, nothing touches them: ${shown.join(', ')}.`] : []),
+      ...(partly.length > 0 ? [`Details that are only seen: those of ${partly.map(({ name }) => name).join(', ')}.`] : []),
+      ...scene.items.filter(({ upright }) => upright).map(({ name }) => `The balance of ${name}: it is kept upright, whatever happens.`),
+      ...(carried.length > 0 ? [`The hand that carries ${carried.join(', ')}: it is not there, and has no limit of force.`] : []),
+      `The light${scene.lights.length > 0 ? ' and the lamps: nothing here says how bright they really are' : ''}, the colors and the camera.`,
+      ...scene.items.flatMap(({ name, note }) => (note ? [`${name}: ${note}`] : [])),
+    ],
+  };
+}
+
+/** A scene in a world of its own. */
+export function createScenePlay(b3: Box3D, scene: Staged): ScenePlay {
+  const world = new b3.World({ gravity: { x: 0, y: -GRAVITY, z: 0 } });
+  let stage: Stage | null = null;
+  let alive = true;
+  const destroy = () => {
+    if (!alive) return;
+    alive = false;
+    try {
+      world.destroy();
+    } finally {
+      stage?.free();
+      world.delete();
+    }
+  };
+  try {
+    stage = createStage(world, scene);
+  } catch (error) {
+    destroy();
+    throw error;
+  }
+  const { before, hear, after, nowS, done, busy, pose, shot, report } = stage;
+  return {
+    step() {
+      before();
+      world.step(STEP_S, SUB_STEPS);
+      hear();
+      after();
+    },
+    nowS, done, busy, pose, shot, report, destroy,
+  };
+}
+
+/** Plays a scene to its end without drawing it. Throws when it takes longer than `mostMs`: the file is not trusted. */
+export function runScene(b3: Box3D, scene: Staged, mostMs = 30_000): SceneReport {
+  const play = createScenePlay(b3, scene);
+  const until = Date.now() + mostMs;
+  try {
+    while (!play.done()) {
+      play.step();
+      if (Date.now() > until) throw new Error(`The scene is too heavy: after ${mostMs / 1000} s of work, only ${rounded(play.nowS(), 1)} s of it were played. Use fewer or simpler things.`);
+    }
+    return play.report();
+  } finally {
+    play.destroy();
+  }
+}

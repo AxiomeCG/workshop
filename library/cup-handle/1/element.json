@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "id": "cup-handle",
+  "version": 1,
+  "name": "Cup handle",
+  "description": "The index goes through the handle of a cup, and the thumb closes on it from the other side. `atM` is in the middle of its hole, `approach` the way of the fingers, from above and aside, `thumb` to the cup.",
+  "rights": "Workshop, MIT.",
+  "grip": {
+    "atHandMm": [
+      36,
+      -25,
+      155
+    ],
+    "leads": "fingers",
+    "ready": {
+      "thumb": [
+        20,
+        0,
+        0,
+        0
+      ],
+      "index": [
+        0,
+        8,
+        5
+      ],
+      "middle": [
+        0,
+        5,
+        5
+      ],
+      "ring": [
+        0,
+        10,
+        10
+      ],
+      "pinky": [
+        0,
+        15,
+        15
+      ]
+    },
+    "close": [
+      {
+        "afterS": 0,
+        "deg": {
+          "index": [
+            30,
+            102,
+            66
+          ]
+        }
+      },
+      {
+        "afterS": 0.35,
+        "deg": {
+          "thumb": [
+            -15,
+            24,
+            0,
+            0
+          ],
+          "middle": [
+            22,
+            50,
+            30
+          ],
+          "ring": [
+            30,
+            60,
+            40
+          ],
+          "pinky": [
+            35,
+            70,
+            45
+          ]
+        }
+      }
+    ],
+    "fromMm": 100,
+    "mostN": 3,
+    "armN": 5
+  }
+}

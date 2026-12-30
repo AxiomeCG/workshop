@@ -30,6 +30,18 @@ export function staysInFolder(path: string): boolean {
   return !/^([a-z][a-z\d+.-]*:|\/)/i.test(plain) && !plain.split(/[/?#]/).includes('..');
 }
 
+/** The folder of the elements of the library, in a build and for whoever reads one: only a version that is named leads there. */
+export const LIBRARY = 'library/';
+export const inLibrary = (path: string): boolean => path.replaceAll('\\', '/').split('/').find((name) => name !== '' && name !== '.')?.toLowerCase() === 'library';
+export const NOT_IN_LIBRARY = 'must not be in `library`: that folder is for the things of the library, which are named with their version, as "cat@1".';
+
+/** What is wrong with the file of a part of a model, by its path from the folder that is published. Null when it is right. */
+export function problemWithPart(path: string): string | null {
+  if (!/\.glb$/i.test(path) || path.includes('\0')) return 'must be a .glb file.';
+  if (!staysInFolder(path)) return `must stay in the folder of the manifest ("${path}" does not).`;
+  return inLibrary(path) ? NOT_IN_LIBRARY : null;
+}
+
 /** A mesh may name other files, for its points or its pictures: only those of its own folder, or what it carries itself. */
 function createMeshLoader(folder: string | null): GLTFLoader {
   const onlyFromBundle = (url: string) => {

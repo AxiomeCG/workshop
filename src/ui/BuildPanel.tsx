@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Download, Lightbulb, Pause, Play, Wrench } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { isLaserCut, isPrinted, totalMassKg, type Manifest, type TimelineStage } from '../model/assemblySchema';
+import { isLaserCut, isPrinted, printedParts, totalMassKg, type Manifest, type TimelineStage } from '../model/assemblySchema';
 import { bomRows, downloadCsv, totalCostEur, type BomRow } from '../model/bomCsv';
 import { groupLabel, PHASE_LABEL, type Schedule } from '../model/buildTimeline';
 import type { CutPlan } from '../model/cutPlan';
@@ -137,7 +137,7 @@ function Guide(props: Props) {
             {step.tip}
           </p>
         )}
-        {print && <DownloadStl onDownload={print.onDownload} />}
+        {print && <DownloadStl files={printedParts(manifest).length} onDownload={() => print.onDownload()} />}
         {laser && <DownloadLaserSvg onDownload={laser.onDownload} />}
       </section>
       <SetUps {...props} />

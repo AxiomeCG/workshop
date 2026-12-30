@@ -1,12 +1,19 @@
 import type { BufferGeometry } from 'three';
 import { fallbackNightstand } from '../demos/fallbackNightstand';
 import { parseManifest, type Manifest } from './assemblySchema';
+import type { Grip } from './handScript';
+import { loadGrips, loadPlaces, type LoadedPlace } from './loadPlace';
+import type { ReadFile } from './loadScene';
 import { loadGlb, parseGlb, staysInFolder } from './meshLoader';
 
 export type Assembly = {
   manifest: Manifest;
   /** One geometry per part id, in meters, baked at its assembled place (Y up, floor at 0). */
   geometries: Map<string, BufferGeometry>;
+  /** The described places it is tried in, by the key of `environmentOf`. */
+  places?: Map<string, LoadedPlace>;
+  /** Of the library, for the hands of its scenarios. */
+  grips?: Map<string, Grip>;
   source: 'bundle' | 'built-in' | 'local' | 'classcad';
   /** Something the user should know about what is on screen. */
   notice?: string;
@@ -15,6 +22,8 @@ export type Assembly = {
 type Loaders = {
   fetcher?: (url: string) => Promise<Response>;
   loadMesh?: (url: string) => Promise<BufferGeometry>;
+  /** For what a place names, by its path from the folder of the model. */
+  read?: ReadFile;
 };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -52,7 +61,7 @@ const PREVIEW = `Using built-in ${fallbackNightstand.manifest.name} preview.`;
 /** Loads a bundle (`assembly.json` and its GLBs); shows the built-in nightstand when it is not complete. */
 export async function loadAssembly(
   url: string,
-  { fetcher = fetch, loadMesh = loadGlb }: Loaders = {},
+  { fetcher = fetch, loadMesh = loadGlb, read }: Loaders = {},
 ): Promise<Assembly> {
   try {
     const response = await fetcher(url);
@@ -64,8 +73,16 @@ export async function loadAssembly(
       if (!staysInFolder(file)) throw new Error(`assembly.json: parts[${i}].file must stay in the folder of the bundle ("${file}" does not).`);
     });
     const folder = url.slice(0, url.lastIndexOf('/') + 1);
+    const fromFolder: ReadFile = async (path) => {
+      const file = await fetcher(folder + path);
+      if (!file.ok) throw new Error(`The server answered ${file.status}.`);
+      return file.arrayBuffer();
+    };
+    // First: they say when it is all too much.
+    const places = await loadPlaces(manifest, read ?? fromFolder);
+    const grips = await loadGrips(manifest, read ?? fromFolder);
     const geometries = await loadMeshes(manifest, (file) => loadMesh(folder + file));
-    return { manifest, geometries, source: 'bundle' };
+    return { manifest, geometries, source: 'bundle', ...(places.size > 0 && { places }), ...(grips.size > 0 && { grips }) };
   } catch (error) {
     return builtInAssembly(`${PREVIEW} ${message(error)}`);
   }
@@ -98,10 +115,14 @@ export async function openLocalBundle(files: File[]): Promise<Assembly> {
   }
   const manifest = parseManifest(parsed);
   const byName = new Map(files.map((file) => [file.name.toLowerCase(), file]));
-  const geometries = await loadMeshes(manifest, async (path) => {
-    const file = byName.get(path.split('/').pop()!.toLowerCase());
+  const read: ReadFile = async (path) => {
+    // The files of the library all have the same names.
+    const file = path.startsWith('library/') ? undefined : byName.get(path.split('/').pop()!.toLowerCase());
     if (!file) throw new Error(`${path} was not selected.`);
-    return parseGlb(await file.arrayBuffer());
-  });
-  return { manifest, geometries, source: 'local' };
+    return file.arrayBuffer();
+  };
+  const places = await loadPlaces(manifest, read);
+  const grips = await loadGrips(manifest, read);
+  const geometries = await loadMeshes(manifest, async (path) => parseGlb(await read(path)));
+  return { manifest, geometries, source: 'local', ...(places.size > 0 && { places }), ...(grips.size > 0 && { grips }) };
 }

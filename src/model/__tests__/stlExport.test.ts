@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Vector3 } from 'three';
+import { BoxGeometry, BufferGeometry, Float32BufferAttribute, Quaternion, Vector3 } from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { describe, expect, it } from 'vitest';
 import { crystalHolder } from '../../demos/crystalHolder';
@@ -58,6 +58,13 @@ describe('a binary STL', () => {
     const stl = geometryToStl(flat);
     expect(stl.byteLength).toBe(HEADER + TRIANGLE);
     expect(read(stl).count).toBe(1);
+  });
+
+  it('is turned as the part lies on the plate, and still stands on it', () => {
+    const onItsBack = read(geometryToStl(box(), new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), Math.PI / 2)));
+    expect(onItsBack.min.toArray().map((value) => Number(value.toFixed(3)))).toEqual([-5, -15, 0]);
+    expect(onItsBack.max.toArray().map((value) => Number(value.toFixed(3)))).toEqual([5, 15, 20]);
+    expect(onItsBack.volumeMm3).toBeCloseTo(10 * 20 * 30, 1);
   });
 
   it('says so when there is nothing to print', () => {

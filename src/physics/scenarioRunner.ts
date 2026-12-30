@@ -3,9 +3,18 @@
 import type { Box3D } from 'box3d-wasm/standard';
 import { jointTarget, type Metric, type TryAssertion, type TryScenario, type WallMaterialId } from '../model/assemblySchema';
 import type { Assembly } from '../model/loadAssembly';
-import { createWorkshopWorld, loadBox3D, STEP_S, type WorkshopWorld } from './box3dWorld';
+import { handFor, placeFor } from '../model/loadPlace';
+import { OBJECT } from '../model/sceneFile';
+import { createWorkshopWorld, loadBox3D, STEP_S, type WorkshopWorld, warmHand } from './box3dWorld';
+import { throughOf, type HandReport } from './handPlay';
 import { beamFor, computeNudgeImpulse, movingPartsAbove, weightLayout, type Weight } from './physicsSetup';
+import type { ExpectResult, Verdict } from './scenePlay';
 import { tiltStatus } from './tilt';
+
+/** The parts of a model that a scenario needs. */
+export type Tried = Pick<Assembly, 'manifest' | 'geometries' | 'places' | 'grips'>;
+/** Lower than this, the piece has left what it stood on: also when it lands on its feet, it did not stay standing. */
+export const FELL_M = 0.03;
 
 export type Status = 'PASS' | 'FAIL';
 export type Measures = {
@@ -22,9 +31,14 @@ export type AssertionResult = TryAssertion & { measured: number | boolean; statu
 export type ScenarioResult = {
   id: string;
   name: string;
-  status: Status;
+  /** `UNSURE`: nothing failed, but it stood on a hole that the physics closes. */
+  status: Verdict;
   measures: Measures;
   assertions: AssertionResult[];
+  /** Of its `expect`, in its place. */
+  expected: ExpectResult[];
+  /** Of a scenario with a hand. */
+  hand?: HandReport;
   /** How long the scenario lasts in the physics world. */
   durationS: number;
   /** When the first test failed, and why. */
@@ -67,14 +81,13 @@ function causeOf({ metric, op, value, measured, failedAtS }: AssertionResult): s
 
 export function runScenario(
   b3: Box3D,
-  assembly: Pick<Assembly, 'manifest' | 'geometries'>,
+  assembly: Tried,
   scenario: TryScenario,
   /** Called after every step. */
   onStep?: (world: WorkshopWorld, atS: number) => void,
 ): ScenarioResult {
   const { manifest } = assembly;
   const actions = [...scenario.actions].sort((a, b) => a.atS - b.atS);
-  const lastS = actions.at(-1)?.atS ?? 0;
   const zoneOf = (id?: string) => manifest.loadZones.find((zone) => id === undefined || zone.id === id)!;
   /** As in the 3D view: a drawer above the shelf is taken out when that shelf is loaded, and is there until then. */
   let removed = new Set<string>();
@@ -101,12 +114,20 @@ export function runScenario(
     }
   };
 
-  let world = createWorkshopWorld(b3, assembly, { removed });
+  const place = placeFor(assembly, scenario);
+  const inPlace = { place, script: scenario, hand: handFor(assembly, scenario), measured: true };
+  let world = createWorkshopWorld(b3, assembly, { removed, ...inPlace });
+  const lastActionS = actions.at(-1)?.atS ?? 0;
+  /** A hand may be longer than what is written: an act waits for the one before it. */
+  const lastS = () => Math.max(lastActionS, world.stage?.lastS ?? 0, world.hand?.lastS ?? 0);
+  let expected: ExpectResult[] = [];
+  let hand: HandReport | undefined;
+  let doubt: string | null = null;
   let nowS = 0;
   /** A drawer that is taken out, or another wall, makes another world. */
   const start = () => {
     world.destroy();
-    world = createWorkshopWorld(b3, assembly, { removed, openings, wall });
+    world = createWorkshopWorld(b3, assembly, { removed, openings, wall, ...(wall ? {} : inPlace) });
   };
   try {
     for (let step = 1; ; step++) {
@@ -164,12 +185,15 @@ export function runScenario(
       note((to) => {
         to.maxTiltDeg = Math.max(to.maxTiltDeg, tilt);
         to.wallAnchorSafety = Math.min(to.wallAnchorSafety, anchors);
-        if (tiltStatus(tilt) === 'TIPPED' || world.anchorsHeld().includes(false)) to.remainsStanding = false;
+        if (tiltStatus(tilt) === 'TIPPED' || world.anchorsHeld().includes(false) || (place && world.framePose().position.y < -FELL_M)) to.remainsStanding = false;
       });
       judge(nowS, false);
       onStep?.(world, nowS);
-      if (nowS >= lastS + SETTLE_S.least && (!world.isAwake() || nowS >= lastS + SETTLE_S.most)) break;
+      if (nowS >= lastS() + SETTLE_S.least && (!world.isAwake() || nowS >= lastS() + SETTLE_S.most)) break;
     }
+    expected = world.stage?.report().expected ?? [];
+    hand = world.hand?.report();
+    doubt = world.stage?.doubt(OBJECT) ?? null;
   } finally {
     world.destroy();
   }
@@ -180,24 +204,36 @@ export function runScenario(
     return failure ? { ...assertion, ...failure, status: 'FAIL' } : { ...assertion, measured: measuresFor(assertion)[assertion.metric], status: 'PASS' };
   });
   const [first] = assertions.filter(({ status }) => status === 'FAIL').sort((a, b) => a.failedAtS! - b.failedAtS!);
+  const missed = expected.find(({ status }) => status === 'FAIL');
+  const badly = hand ? [...hand.problems.map(({ atS, text }) => ({ atS, text: `FAIL at t = ${atS.toFixed(2)} s: ${text}` })), ...throughOf(hand).map((text, i) => ({ atS: hand.depths[i]!.atS, text }))] : [];
+  const failed = first !== undefined || missed !== undefined || badly.length > 0;
+  const unsure = doubt ?? expected.find(({ status }) => status === 'UNSURE')?.measured;
+  const wrong = [...(first ? [causeOf(first)] : []), ...badly.map(({ text }) => text), ...(missed ? [`${missed.label}: ${missed.measured}, wanted ${missed.wanted}`] : [])].join('. ');
+  const cause = failed ? wrong : unsure ? `UNSURE: ${unsure}` : '';
   return {
     id: scenario.id,
     name: scenario.name,
-    status: first ? 'FAIL' : 'PASS',
+    status: failed ? 'FAIL' : unsure ? 'UNSURE' : 'PASS',
     measures,
     assertions,
+    expected,
+    ...(hand && { hand }),
     durationS: nowS,
-    ...(first && { failedAtS: first.failedAtS, cause: causeOf(first) }),
+    ...(failed && { failedAtS: first?.failedAtS ?? missed?.failedAtS ?? badly[0]?.atS ?? nowS }),
+    ...(cause !== '' && { cause }),
   };
 }
 
 /** Runs every scenario of a model, one after the other, and lets the page breathe in between. */
-export async function runDesignChecks(assembly: Pick<Assembly, 'manifest' | 'geometries'>): Promise<ScenarioResult[]> {
+export async function runDesignChecks(assembly: Tried): Promise<ScenarioResult[]> {
   const scenarios = assembly.manifest.tryIt?.scenarios ?? [];
   if (scenarios.length === 0) return [];
   const b3 = await loadBox3D();
   const results: ScenarioResult[] = [];
   for (const scenario of scenarios) {
+    // It is cut a little at a time: the page stays alive.
+    const hand = handFor(assembly, scenario);
+    if (hand) await warmHand(assembly, hand, placeFor(assembly, scenario), new AbortController().signal);
     results.push(runScenario(b3, assembly, scenario));
     await new Promise((resolve) => setTimeout(resolve));
   }
