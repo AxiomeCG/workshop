@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MAX_BYTES } from '../../../scripts/confined';
-import type { Manifest } from '../../model/assemblySchema';
+import type { Manifest, Material } from '../../model/assemblySchema';
 import { checkModel, meshPathIn } from '../checkModel';
 
 const NIGHTSTAND = 'public/demos/nightstand/assembly.json';
@@ -104,6 +104,62 @@ describe('check:model', () => {
       expect(() => meshPathIn(folder, file), file).toThrow(/outside of the folder/);
     }
   });
+
+  const printSpec = { printer: 'bambu-p3c', filament: 'PLA', grams: 900, printMinutes: 900, layerHeightMm: 0.2, supports: false } as const;
+
+  it('counts the plates of what is printed, and leaves out what is bought', async () => {
+    const { code, text } = await changed((manifest) => {
+      Object.assign(manifest, { manufacturing: 'fdm-print', printSpec });
+      for (const part of manifest.parts) if (Math.max(...Object.values(part.dimensionsMm)) > 240) part.group = 'hardware';
+    });
+    expect(code).toBe(0);
+    expect(text).toMatch(/^Print: \d+ parts? on \d+ plates? of the Bambu P3C\.$/m);
+    expect(text).not.toContain('FAIL');
+  });
+
+  it('leaves with 1 for a printed part that no plate can hold, with its size and the limit, also when every scenario passes', async () => {
+    const tooLarge = (tryIt = true) =>
+      changed((manifest) => {
+        Object.assign(manifest, { manufacturing: 'fdm-print', printSpec });
+        if (!tryIt) delete manifest.tryIt;
+      });
+    const { code, text } = await tooLarge();
+    expect(code).toBe(1);
+    expect(text).toMatch(/^FAIL {2}“.+” is too large for a plate: [\d.]+ × [\d.]+ mm as it lies, and the Bambu P3C has 256 × 256 mm\.$/m);
+    expect(text).toContain('3 / 3 scenarios PASS');
+    expect((await tooLarge(false)).code).toBe(1);
+  });
+
+  const inTheTop = (light: object, optics?: Material['optics']) =>
+    changed((manifest) => {
+      const top = manifest.parts.find(({ id }) => id === 'top-panel')!;
+      manifest.lights = [{ id: 'led', name: 'LED', kelvin: 2700, lumens: 40, positionM: top.assembledCenterM, ...light }];
+      delete manifest.tryIt;
+      if (optics) manifest.materials[top.materialId]!.optics = optics;
+    });
+
+  it('names a lamp that is shut in, and says nothing of lamps when there is none', async () => {
+    const shut = await inTheTop({});
+    expect(shut.code).toBe(0);
+    expect(shut.text).toMatch(/^Lights: 1 lamp\.$/m);
+    expect(shut.text).toMatch(/^NOTE {2}No light gets out of “LED”/m);
+    expect((await inTheTop({ partId: 'top-panel' })).text).not.toMatch(/NOTE.*(light|lamp)/i);
+    expect(shut.text).not.toContain('Light out of');
+    expect((await check(NIGHTSTAND)).text).not.toContain('Lights');
+  });
+
+  it('says what the lamps shine through and what comes out, in each filament', async () => {
+    // Next to each other, with the source of each number, and no number for what was not measured.
+    const { text } = await inTheTop({ positionM: [0, 0.3, 0] }, 'not measured');
+    expect(text).toMatch(/^Lights: 1 lamp, with light through walls of [\d.]+( to [\d.]+)? mm\.$/m);
+    expect(text).toMatch(/^ {2}Light out of the whole model \(an estimate\) +0\.8 mm +1\.2 mm +1\.8 mm +2\.4 mm +[\d.]+ mm$/m);
+    expect(text).toMatch(/^ {2}PLA, natural +([\d.]+ % +){5}extrapolated, 635 nm: .+Scientific Reports 15 \(2025\)$/m);
+    expect(text).toMatch(/^ {2}.+ \(the model\) +not measured$/m);
+    expect(text).toMatch(/^ {2}Bambu PLA Basic +not measured$/m);
+    expect(text).toContain('Results less than 2 points apart overlap: neither design is clearly brighter.');
+    // How far to trust them, and that it is about a flat wall.
+    expect(text).toMatch(/^ {2}PLA, white: Maybe far too low: .+a flat wall of 2\.4 mm lets 5 % through\. .+Print a sample of yours\.$/m);
+  }, 20_000);
 
   it('says that a model without scenarios was not tested', async () => {
     const { code, text } = await changed((manifest) => delete manifest.tryIt);

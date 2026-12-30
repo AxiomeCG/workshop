@@ -1,7 +1,7 @@
 /** Where to look from at each stage of the build. */
 
 import { Box3, Ray, Vector3 } from 'three';
-import { printedParts, type Manifest, type TimelineStage } from '../model/assemblySchema';
+import type { Manifest, TimelineStage } from '../model/assemblySchema';
 import { isWallStage, operationGroups } from '../model/buildTimeline';
 import type { CutPlan } from '../model/cutPlan';
 import { benchBounds, layoutBench } from './benchLayout';
@@ -30,8 +30,8 @@ const AT_THE_BENCH = new Vector3(0.5, 0.62, 1).normalize();
 /** High enough to read the lines on the sheet, and low enough to see the beam under the head. */
 const AT_THE_BED = new Vector3(0.36, 0.72, 0.9).normalize();
 const AT_THE_PLATE = new Vector3(0.62, 0.6, 1).normalize();
-/** Around the part: the whole plate at first, then the print. */
-const PLATE_ROOM_M = { 'print-bed': 0.125, 'print-layers': 0.05 };
+/** From the middle of the plate: all of it at first, then what is printed, with some room around it. */
+const PLATE_ROOM_M = { whole: 0.125, print: 0.05, around: 0.033 };
 
 /** Whether a board that is there by this step stands between a slot and the eye, as the front of a drawer does. */
 function isHidden({ parts, steps }: Manifest, step: number, { at, normal }: { at: Vector3; normal: Vector3 }, direction: Vector3): boolean {
@@ -72,11 +72,14 @@ export function shotOf(manifest: Manifest, plan: CutPlan, stage: TimelineStage, 
     return { bounds: closeUpOf(holes), direction: AT_THE_HOLE, framing: 1.02, pose };
   }
   if (stage.phase === 'print-bed' || stage.phase === 'print-layers') {
-    const room = PLATE_ROOM_M[stage.phase];
-    const tall = Math.max(...printedParts(manifest).map(({ dimensionsMm }) => dimensionsMm.y)) / 1000;
+    const parts = stage.plate?.parts ?? [];
+    const layers = stage.phase === 'print-layers';
+    const reach = (ends: number[]) => (layers ? Math.max(PLATE_ROOM_M.print, Math.max(0, ...ends) / 1000 + PLATE_ROOM_M.around) : PLATE_ROOM_M.whole);
+    const [x, z] = [reach(parts.map(({ xMm, sizeMm }) => Math.abs(xMm) + sizeMm[0] / 2)), reach(parts.map(({ zMm, sizeMm }) => Math.abs(zMm) + sizeMm[2] / 2))];
+    const tall = Math.max(0, ...parts.map(({ sizeMm }) => sizeMm[1])) / 1000;
     // Room for the head over the last layer.
-    const over = stage.phase === 'print-layers' ? 0.03 : 0;
-    return { bounds: new Box3(new Vector3(-room, 0, -room), new Vector3(room, PLATE_TOP_M + tall + over, room)), direction: AT_THE_PLATE, framing: 1.04, pose };
+    const over = layers ? 0.03 : 0;
+    return { bounds: new Box3(new Vector3(-x, 0, -z), new Vector3(x, PLATE_TOP_M + tall + over, z)), direction: AT_THE_PLATE, framing: 1.04, pose };
   }
   if (stage.phase === 'laser-bed' || stage.phase === 'laser-cut') {
     const [halfW, halfD] = manifest.laserSpec!.bedMm.map((side) => side / 2000 + 0.02) as [number, number];

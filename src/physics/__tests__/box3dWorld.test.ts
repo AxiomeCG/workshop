@@ -266,8 +266,9 @@ describe('the ClassCAD nightstand in Box3D', () => {
       }
     }
     expect(() => createWorkshopWorld({ World: BrokenWorld, HEAPU8: b3.HEAPU8 } as unknown as Box3D, assembly, {})).toThrow('no memory left');
-    expect(deleted).toHaveLength(1);
-    expect(deleted[0]).toHaveBeenCalledTimes(1);
+    // The leg, and the wedges of its sole.
+    expect(deleted.length).toBeGreaterThan(0);
+    for (const free of deleted) expect(free).toHaveBeenCalledTimes(1);
     expect(worldFreed).toBe(1);
   });
 

@@ -6,6 +6,7 @@ import { laserBox } from '../../demos/laserBox';
 import { nightstandHardware } from '../../demos/nightstandHardware';
 import { CLASSCAD_NIGHTSTAND } from '../../demos/nightstandTimeline';
 import { parseManifest, totalMassKg, type Manifest } from '../assemblySchema';
+import { FILAMENTS, NOT_MEASURED } from '../filaments';
 import { loadAssembly } from '../loadAssembly';
 
 const copy = () => structuredClone(fallbackNightstand.manifest) as any;
@@ -55,6 +56,21 @@ describe('parseManifest', () => {
     const twice = copy();
     twice.parts[1].id = twice.parts[0].id;
     expect(() => parseManifest(twice)).toThrow(/leg-fl/);
+  });
+});
+
+describe('lights', () => {
+  const lamp = { id: 'led', name: 'LED', positionM: [0, 0.3, 0], kelvin: 2700, lumens: 40 };
+
+  it('are optional, as the light that comes through a material', () => {
+    const { lights, materials } = parseManifest(copy());
+    expect(lights).toBeUndefined();
+    expect(Object.values(materials).every(({ optics }) => optics === undefined)).toBe(true);
+  });
+
+  it('have an id of their own, and are in a part that exists', () => {
+    expect(() => parseManifest({ ...copy(), lights: [lamp, lamp] })).toThrow(/lights\[1\]\.id.*"led"/);
+    expect(() => parseManifest({ ...copy(), lights: [{ ...lamp, partId: 'ghost' }] })).toThrow(/lights\[0\]\.partId.*"ghost"/);
   });
 });
 
@@ -129,7 +145,7 @@ describe('tryIt', () => {
   });
 
   describe('the JSON Schema says the same as the app', () => {
-    const { $defs } = JSON.parse(readFileSync('spec/assembly-schema.json', 'utf8'));
+    const { $defs, properties } = JSON.parse(readFileSync('spec/assembly-schema.json', 'utf8'));
     /** The part of JSON Schema that the scenarios use. A keyword it does not know is an error, not a silent yes. */
     const valid = (schema: any, value: any): boolean =>
       Object.entries<any>(schema).every(([keyword, rule]) => {
@@ -142,6 +158,7 @@ describe('tryIt', () => {
           case 'enum': return rule.includes(value);
           case 'required': return !isObject || rule.every((name: string) => name in value);
           case 'properties': return !isObject || Object.entries(rule).every(([name, one]) => !(name in value) || valid(one, value[name]));
+          case 'additionalProperties': return typeof rule !== 'object' || !isObject || Object.entries(value).every(([name, one]) => name in (schema.properties ?? {}) || valid(rule, one));
           case 'items': return !Array.isArray(value) || value.every((one) => valid(rule, one));
           case 'contains': return !Array.isArray(value) || value.some((one) => valid(rule, one));
           case 'minItems': return !Array.isArray(value) || value.length >= rule;
@@ -149,12 +166,70 @@ describe('tryIt', () => {
           case 'minimum': return typeof value !== 'number' || value >= rule;
           case 'maximum': return typeof value !== 'number' || value <= rule;
           case 'exclusiveMinimum': return typeof value !== 'number' || value > rule;
+          case 'exclusiveMaximum': return typeof value !== 'number' || value < rule;
+          case 'minLength': return typeof value !== 'string' || value.length >= rule;
+          case 'pattern': return typeof value !== 'string' || new RegExp(rule).test(value);
           case 'oneOf': return rule.filter((one: any) => valid(one, value)).length === 1;
           case 'allOf': return rule.every((one: any) => valid(one, value));
           case 'if': { const next = valid(rule, value) ? schema.then : schema.else; return next === undefined || valid(next, value); }
           default: throw new Error(`This test does not know the keyword ${keyword}.`);
         }
       });
+
+    const lamp = { id: 'led', name: 'LED', positionM: [0, 0.3, 0], kelvin: 2700, lumens: 40 };
+    const { lumens: _, ...unlit } = lamp;
+    it.each<[string, boolean, unknown[]]>([
+      ['a lamp', true, [lamp]],
+      ['four lamps, one in a part and with notes', true, [{ ...lamp, partId: 'top-panel', notes: 'A guess.' }, ...['a', 'b', 'c'].map((id) => ({ ...lamp, id }))]],
+      ['no lamp', false, []],
+      ['five lamps', false, ['a', 'b', 'c', 'd', 'e'].map((id) => ({ ...lamp, id }))],
+      ['a lamp without its light', false, [unlit]],
+      ['a lamp that gives nothing', false, [{ ...lamp, lumens: 0 }]],
+      ['a lamp that is hardly red hot', false, [{ ...lamp, kelvin: 900 }]],
+      ['a lamp hotter than the sky', false, [{ ...lamp, kelvin: 40000 }]],
+      ['a lamp on a flat plan', false, [{ ...lamp, positionM: [0, 0.3] }]],
+      ['a lamp that looks up', true, [{ ...lamp, aim: [0, 1, 0] }]],
+      ['a lamp that looks at one number', false, [{ ...lamp, aim: 1 }]],
+    ])('for %s', (_, right, lights) => {
+      expect(valid(properties.lights, lights)).toBe(right);
+      if (right) expect(parseManifest({ ...copy(), lights }).lights).toEqual(lights);
+      else expect(() => parseManifest({ ...copy(), lights })).toThrow(/lights/);
+    });
+
+    const optics = { absorptionPerMm: 0.02, scatteringPerMm: 1, wavelengthNm: 555, status: 'measured', source: 'A lux meter, on our own sample' };
+    const { source: _source, ...unsourced } = optics;
+    it.each<[string, boolean, unknown]>([
+      ['a plastic that was not measured', true, 'not measured'],
+      ['a filament of the library', true, 'pla-white'],
+      ['numbers with their source', true, optics],
+      ['numbers with an address and notes', true, { ...optics, url: 'https://example.org/pla', notes: 'One sample.' }],
+      ['a plastic that takes no light', true, { ...optics, absorptionPerMm: 0 }],
+      ['a filament that is not in the library', false, 'pla-moon'],
+      ['one number alone', false, 0.55],
+      ['numbers without their source', false, unsourced],
+      ['an empty source', false, { ...optics, source: '' }],
+      ['a guess that does not say so', false, { ...optics, status: 'probably' }],
+      ['a plastic that turns no light', false, { ...optics, scatteringPerMm: 0 }],
+      ['a plastic that gives light', false, { ...optics, absorptionPerMm: -0.1 }],
+      ['a light one cannot see', false, { ...optics, wavelengthNm: 900 }],
+      ['an address that runs a script', false, { ...optics, url: 'javascript:alert(1)' }],
+    ])('for %s', (_, right, value) => {
+      const manifest = copy();
+      const [id] = Object.keys(manifest.materials) as [string];
+      manifest.materials[id].optics = value;
+      expect(valid(properties.materials, manifest.materials)).toBe(right);
+      if (right) expect(parseManifest(manifest).materials[id]!.optics).toEqual(value);
+      else expect(() => parseManifest(manifest)).toThrow(new RegExp(`${id}.*optics`));
+    });
+
+    it('for the names of the filaments', () => {
+      const [named] = properties.materials.additionalProperties.properties.optics.oneOf;
+      expect(named.enum).toEqual([NOT_MEASURED, ...FILAMENTS.map(({ id }) => id)]);
+    });
+
+    it('but for a lamp that looks nowhere, which only the app refuses', () => {
+      expect(() => parseManifest({ ...copy(), lights: [{ ...lamp, aim: [0, 0, 0] }] })).toThrow(/lights\[0\]\.aim must be a direction/);
+    });
 
     const clip = (name: string) => ({ atS: 0, kind: 'actor-clip', clip: name });
     it.each<[string, boolean, (scenarios: any[]) => void]>([

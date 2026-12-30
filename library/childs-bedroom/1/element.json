@@ -1,0 +1,815 @@
+{
+  "schemaVersion": "1.0",
+  "id": "childs-bedroom",
+  "version": 1,
+  "name": "A child's bedroom",
+  "description": "A bedroom of a child in the evening: a bedside table 50 cm high, a bed, a toy chest, a window. For a lamp, a clock, a cup, a book.",
+  "rights": "Workshop, MIT.",
+  "place": {
+    "why": "Assumed: it stands on the bedside table of a child, next to the bed.",
+    "daylight": 0.75,
+    "room": {
+      "sizeM": [
+        3.4,
+        2.4,
+        3
+      ],
+      "walls": {
+        "back": "#C9D6D3",
+        "left": "#D9DFD6",
+        "right": "#D9DFD6"
+      },
+      "floor": "#C49A6C",
+      "trim": "#F4F1EA",
+      "openings": [
+        {
+          "wall": "back",
+          "atM": [
+            0.95,
+            0.95
+          ],
+          "sizeM": [
+            0.8,
+            0.95
+          ],
+          "pane": "#3B4C7A"
+        }
+      ]
+    },
+    "camera": {
+      "fromM": [
+        0.8,
+        1.2,
+        0.3
+      ],
+      "lookAtM": [
+        -0.06,
+        0.5,
+        -1.2
+      ]
+    },
+    "items": [
+      {
+        "id": "table",
+        "name": "Bedside table",
+        "body": "free",
+        "massKg": 9,
+        "atM": [
+          0,
+          0,
+          -1.26
+        ],
+        "shapes": [
+          {
+            "box": [
+              0.5,
+              0.025,
+              0.4
+            ],
+            "atM": [
+              0,
+              0.4875,
+              0
+            ],
+            "roundM": 0.008,
+            "color": "#F2ECE0"
+          },
+          {
+            "box": [
+              0.44,
+              0.15,
+              0.34
+            ],
+            "atM": [
+              0,
+              0.395,
+              0
+            ],
+            "roundM": 0.006,
+            "color": "#F7F3EA"
+          },
+          {
+            "box": [
+              0.4,
+              0.115,
+              0.012
+            ],
+            "atM": [
+              0,
+              0.395,
+              0.173
+            ],
+            "roundM": 0.005,
+            "color": "#E9B9A6",
+            "only": "seen"
+          },
+          {
+            "ball": 0.013,
+            "atM": [
+              0,
+              0.395,
+              0.189
+            ],
+            "color": "#8A5A3C",
+            "only": "seen"
+          },
+          {
+            "box": [
+              0.44,
+              0.02,
+              0.34
+            ],
+            "atM": [
+              0,
+              0.12,
+              0
+            ],
+            "roundM": 0.006,
+            "color": "#F2ECE0"
+          },
+          {
+            "cylinder": [
+              0.016,
+              0.33
+            ],
+            "atM": [
+              0.2,
+              0.165,
+              0.15
+            ],
+            "color": "#C99A68"
+          },
+          {
+            "cylinder": [
+              0.016,
+              0.33
+            ],
+            "atM": [
+              -0.2,
+              0.165,
+              0.15
+            ],
+            "color": "#C99A68"
+          },
+          {
+            "cylinder": [
+              0.016,
+              0.33
+            ],
+            "atM": [
+              0.2,
+              0.165,
+              -0.15
+            ],
+            "color": "#C99A68"
+          },
+          {
+            "cylinder": [
+              0.016,
+              0.33
+            ],
+            "atM": [
+              -0.2,
+              0.165,
+              -0.15
+            ],
+            "color": "#C99A68"
+          },
+          {
+            "box": [
+              0.2,
+              0.03,
+              0.15
+            ],
+            "atM": [
+              -0.06,
+              0.145,
+              0.02
+            ],
+            "color": "#5F86A3",
+            "only": "seen"
+          },
+          {
+            "box": [
+              0.18,
+              0.024,
+              0.14
+            ],
+            "atM": [
+              -0.05,
+              0.172,
+              0.02
+            ],
+            "turnDeg": [
+              0,
+              12,
+              0
+            ],
+            "color": "#E2B84B",
+            "only": "seen"
+          }
+        ]
+      },
+      {
+        "id": "cat",
+        "use": "cat@1",
+        "atM": [
+          0.62,
+          0,
+          -0.42
+        ],
+        "turnDeg": [
+          0,
+          -146,
+          0
+        ]
+      },
+      {
+        "id": "bed",
+        "name": "Bed",
+        "body": "fixed",
+        "atM": [
+          -0.82,
+          0,
+          -0.5
+        ],
+        "shapes": [
+          {
+            "box": [
+              0.96,
+              0.72,
+              0.04
+            ],
+            "atM": [
+              0,
+              0.36,
+              -0.96
+            ],
+            "roundM": 0.018,
+            "color": "#C99A68"
+          },
+          {
+            "box": [
+              0.96,
+              0.42,
+              0.04
+            ],
+            "atM": [
+              0,
+              0.21,
+              0.96
+            ],
+            "roundM": 0.018,
+            "color": "#C99A68"
+          },
+          {
+            "box": [
+              0.92,
+              0.14,
+              1.88
+            ],
+            "atM": [
+              0,
+              0.24,
+              0
+            ],
+            "roundM": 0.01,
+            "color": "#D2A878"
+          },
+          {
+            "box": [
+              0.9,
+              0.15,
+              1.86
+            ],
+            "atM": [
+              0,
+              0.36,
+              0
+            ],
+            "roundM": 0.05,
+            "color": "#F7F4EE",
+            "roughness": 1
+          },
+          {
+            "box": [
+              0.97,
+              0.11,
+              1.3
+            ],
+            "atM": [
+              0,
+              0.415,
+              0.27
+            ],
+            "roundM": 0.05,
+            "color": "#7FA6B8",
+            "roughness": 1
+          },
+          {
+            "box": [
+              0.97,
+              0.07,
+              0.2
+            ],
+            "atM": [
+              0,
+              0.455,
+              -0.35
+            ],
+            "roundM": 0.034,
+            "color": "#F4EFE4",
+            "roughness": 1
+          },
+          {
+            "box": [
+              0.6,
+              0.13,
+              0.36
+            ],
+            "atM": [
+              0,
+              0.485,
+              -0.7
+            ],
+            "turnDeg": [
+              -14,
+              0,
+              0
+            ],
+            "roundM": 0.06,
+            "color": "#FBF8F2",
+            "roughness": 1
+          }
+        ]
+      },
+      {
+        "id": "bear",
+        "name": "Teddy bear",
+        "body": "free",
+        "massKg": 0.3,
+        "atM": [
+          -1.08,
+          0.47,
+          -0.55
+        ],
+        "turnDeg": [
+          0,
+          40,
+          0
+        ],
+        "friction": 1,
+        "shapes": [
+          {
+            "ball": 0.075,
+            "atM": [
+              0,
+              0.075,
+              0
+            ],
+            "color": "#A9764C",
+            "roughness": 1
+          },
+          {
+            "ball": 0.058,
+            "atM": [
+              0,
+              0.185,
+              0.005
+            ],
+            "color": "#A9764C",
+            "roughness": 1
+          },
+          {
+            "ball": 0.026,
+            "atM": [
+              0,
+              0.172,
+              0.052
+            ],
+            "color": "#E3C39C",
+            "roughness": 1,
+            "only": "seen"
+          },
+          {
+            "ball": 0.008,
+            "atM": [
+              0,
+              0.182,
+              0.076
+            ],
+            "color": "#2A1D16",
+            "only": "seen"
+          },
+          {
+            "ball": 0.007,
+            "atM": [
+              0.022,
+              0.2,
+              0.054
+            ],
+            "color": "#2A1D16",
+            "only": "seen"
+          },
+          {
+            "ball": 0.007,
+            "atM": [
+              -0.022,
+              0.2,
+              0.054
+            ],
+            "color": "#2A1D16",
+            "only": "seen"
+          },
+          {
+            "ball": 0.021,
+            "atM": [
+              0.043,
+              0.232,
+              0
+            ],
+            "color": "#A9764C",
+            "roughness": 1,
+            "only": "seen"
+          },
+          {
+            "ball": 0.021,
+            "atM": [
+              -0.043,
+              0.232,
+              0
+            ],
+            "color": "#A9764C",
+            "roughness": 1,
+            "only": "seen"
+          },
+          {
+            "capsule": [
+              0.026,
+              0.12
+            ],
+            "atM": [
+              0.052,
+              0.027,
+              0.07
+            ],
+            "turnDeg": [
+              90,
+              25,
+              0
+            ],
+            "color": "#A9764C",
+            "roughness": 1
+          },
+          {
+            "capsule": [
+              0.026,
+              0.12
+            ],
+            "atM": [
+              -0.052,
+              0.027,
+              0.07
+            ],
+            "turnDeg": [
+              90,
+              -25,
+              0
+            ],
+            "color": "#A9764C",
+            "roughness": 1
+          },
+          {
+            "capsule": [
+              0.021,
+              0.11
+            ],
+            "atM": [
+              0.08,
+              0.1,
+              0.025
+            ],
+            "turnDeg": [
+              -35,
+              0,
+              40
+            ],
+            "color": "#A9764C",
+            "roughness": 1,
+            "only": "seen"
+          },
+          {
+            "capsule": [
+              0.021,
+              0.11
+            ],
+            "atM": [
+              -0.08,
+              0.1,
+              0.025
+            ],
+            "turnDeg": [
+              -35,
+              0,
+              -40
+            ],
+            "color": "#A9764C",
+            "roughness": 1,
+            "only": "seen"
+          }
+        ]
+      },
+      {
+        "id": "chest",
+        "name": "Toy chest",
+        "body": "fixed",
+        "atM": [
+          0.98,
+          0,
+          -1.25
+        ],
+        "shapes": [
+          {
+            "box": [
+              0.78,
+              0.36,
+              0.42
+            ],
+            "atM": [
+              0,
+              0.18,
+              0
+            ],
+            "roundM": 0.012,
+            "color": "#E8C9A0"
+          },
+          {
+            "box": [
+              0.82,
+              0.03,
+              0.45
+            ],
+            "atM": [
+              0,
+              0.375,
+              0
+            ],
+            "roundM": 0.012,
+            "color": "#D88C73"
+          },
+          {
+            "box": [
+              0.18,
+              0.03,
+              0.02
+            ],
+            "atM": [
+              0,
+              0.27,
+              0.212
+            ],
+            "roundM": 0.008,
+            "color": "#8A5A3C",
+            "only": "seen"
+          }
+        ]
+      },
+      {
+        "id": "blocks",
+        "name": "Wooden blocks",
+        "body": "free",
+        "massKg": 0.4,
+        "atM": [
+          1.02,
+          0.39,
+          -1.24
+        ],
+        "turnDeg": [
+          0,
+          14,
+          0
+        ],
+        "shapes": [
+          {
+            "box": [
+              0.08,
+              0.08,
+              0.08
+            ],
+            "atM": [
+              -0.05,
+              0.04,
+              0
+            ],
+            "roundM": 0.005,
+            "color": "#E2B84B"
+          },
+          {
+            "box": [
+              0.08,
+              0.08,
+              0.08
+            ],
+            "atM": [
+              0.05,
+              0.04,
+              0.01
+            ],
+            "roundM": 0.005,
+            "color": "#5F86A3"
+          },
+          {
+            "box": [
+              0.08,
+              0.08,
+              0.08
+            ],
+            "atM": [
+              0,
+              0.12,
+              0
+            ],
+            "turnDeg": [
+              0,
+              20,
+              0
+            ],
+            "roundM": 0.005,
+            "color": "#8FB08C"
+          }
+        ]
+      },
+      {
+        "id": "rug",
+        "name": "Rug",
+        "body": "ghost",
+        "atM": [
+          0.5,
+          0,
+          -0.1
+        ],
+        "shapes": [
+          {
+            "cylinder": [
+              0.72,
+              0.008
+            ],
+            "atM": [
+              0,
+              0.004,
+              0
+            ],
+            "color": "#E9E1D2",
+            "roughness": 1
+          },
+          {
+            "cylinder": [
+              0.6,
+              0.01
+            ],
+            "atM": [
+              0,
+              0.005,
+              0
+            ],
+            "color": "#8FB0B5",
+            "roughness": 1
+          },
+          {
+            "cylinder": [
+              0.46,
+              0.012
+            ],
+            "atM": [
+              0,
+              0.006,
+              0
+            ],
+            "color": "#F1EBDF",
+            "roughness": 1
+          }
+        ]
+      },
+      {
+        "id": "pictures",
+        "name": "Pictures on the wall",
+        "body": "ghost",
+        "atM": [
+          -0.35,
+          1.35,
+          -1.5
+        ],
+        "shapes": [
+          {
+            "box": [
+              0.32,
+              0.4,
+              0.02
+            ],
+            "atM": [
+              0,
+              0,
+              0.01
+            ],
+            "color": "#C99A68"
+          },
+          {
+            "box": [
+              0.28,
+              0.36,
+              0.004
+            ],
+            "atM": [
+              0,
+              0,
+              0.022
+            ],
+            "color": "#FBF6EA"
+          },
+          {
+            "cylinder": [
+              0.075,
+              0.003
+            ],
+            "atM": [
+              0.02,
+              0.06,
+              0.025
+            ],
+            "turnDeg": [
+              90,
+              0,
+              0
+            ],
+            "color": "#E8B84A"
+          },
+          {
+            "box": [
+              0.28,
+              0.11,
+              0.003
+            ],
+            "atM": [
+              0,
+              -0.125,
+              0.025
+            ],
+            "color": "#8FB08C"
+          },
+          {
+            "box": [
+              0.24,
+              0.3,
+              0.02
+            ],
+            "atM": [
+              -0.42,
+              0.06,
+              0.01
+            ],
+            "color": "#C99A68"
+          },
+          {
+            "box": [
+              0.2,
+              0.26,
+              0.004
+            ],
+            "atM": [
+              -0.42,
+              0.06,
+              0.022
+            ],
+            "color": "#FBF6EA"
+          },
+          {
+            "cone": [
+              0.06,
+              0.002,
+              0.13
+            ],
+            "atM": [
+              -0.42,
+              0.05,
+              0.026
+            ],
+            "color": "#D88C73"
+          }
+        ]
+      }
+    ],
+    "object": {
+      "on": "table",
+      "atM": [
+        -0.09,
+        0.5,
+        -1.24
+      ],
+      "turnDeg": [
+        0,
+        25,
+        0
+      ]
+    }
+  }
+}

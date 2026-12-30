@@ -195,12 +195,12 @@ export function useHtmlPortal(): { current: HTMLElement } {
 }
 
 /** A label fixed to a point of the scene, right of it unless something is there. */
-export function Tag({ title, lines = [], quiet = false, side = 'right' }: { title: string; lines?: string[]; quiet?: boolean; side?: TagSide }) {
+export function Tag({ title, lines = [], quiet = false, small = false, side = 'right' }: { title: string; lines?: string[]; quiet?: boolean; /** Of something small: left out on a phone. */ small?: boolean; side?: TagSide }) {
   const invalidate = useThree((state) => state.invalidate);
   const portal = useHtmlPortal();
   return (
     <Html portal={portal} zIndexRange={[9, 0]} style={{ pointerEvents: 'none' }}>
-      <TagFace title={title} lines={lines} quiet={quiet} side={side} onSized={invalidate} />
+      <TagFace title={title} lines={lines} quiet={quiet} small={small} side={side} onSized={invalidate} />
     </Html>
   );
 }
@@ -221,10 +221,10 @@ function MeasureFace({ text, tight, onSized }: { text: string; tight: boolean; o
 }
 
 /** It lives in a React root of its own: it asks for the frame that places it. */
-function TagFace({ title, lines, quiet, side, onSized }: { title: string; lines: string[]; quiet: boolean; side: TagSide; onSized: () => void }) {
+function TagFace({ title, lines, quiet, small, side, onSized }: { title: string; lines: string[]; quiet: boolean; small: boolean; side: TagSide; onSized: () => void }) {
   useLayoutEffect(() => onSized(), [title, onSized]);
   return (
-    <div className={`stage-tag${quiet ? ' quiet' : ''}${side === 'right' ? '' : ` ${side}`}`}>
+    <div className={`stage-tag${quiet ? ' quiet' : ''}${small ? ' small' : ''}${side === 'right' ? '' : ` ${side}`}`}>
       <strong>{title}</strong>
       {lines.map((line) => (
         <span key={line}>{line}</span>

@@ -1,10 +1,13 @@
 /// <reference types="node" />
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 /** The name of a build, in an address and on the disk. */
 export const SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const PORT = 9099;
+/** What was kept to be used again. */
+export const LIBRARY_DIR = process.env.WORKSHOP_LIBRARY_DIR ?? fileURLToPath(new URL('../library', import.meta.url));
 
 const MIB = 1024 * 1024;
 /** The most that is read at once: a message of the protocol, an `assembly.json`, a mesh. */

@@ -17,10 +17,12 @@ type Props = {
   onRun: () => void;
   /** The same scenario many times: goes right under the checks. */
   crowd?: ReactNode;
+  /** The hand of a scenario is on its way. */
+  readying?: boolean;
 };
 
 /** A piece of furniture has tests, like code: the scenarios of the manifest, and what Box3D says of them. */
-export function DesignChecks({ scenarios, scenario, onPlay, checks, onRun, crowd }: Props) {
+export function DesignChecks({ scenarios, scenario, onPlay, checks, onRun, crowd, readying = false }: Props) {
   return (
     <Section title="Design checks">
       <div className="scenarios">
@@ -32,6 +34,11 @@ export function DesignChecks({ scenarios, scenario, onPlay, checks, onRun, crowd
         />
       </div>
       <p className="muted">{scenario.description}</p>
+      {readying && (
+        <p role="status" className="muted">
+          Getting the hand ready…
+        </p>
+      )}
       <button type="button" className="button primary wide" disabled={checks.state === 'running'} onClick={onRun}>
         <ListChecks aria-hidden="true" /> {checks.state === 'running' ? 'Running…' : 'Run checks'}
       </button>
@@ -56,6 +63,15 @@ export function DesignChecks({ scenarios, scenario, onPlay, checks, onRun, crowd
                   <td>{formatLimit(one)}</td>
                 </tr>
               ))}
+              {result.expected.map(({ label, status, measured, wanted }) => (
+                <tr key={label} className={status.toLowerCase()}>
+                  <th scope="row">
+                    {label}
+                    <small className="muted">{measured}</small>
+                  </th>
+                  <td colSpan={2}>{wanted}</td>
+                </tr>
+              ))}
               {result.cause && (
                 <tr>
                   <td colSpan={3} className="cause">
@@ -78,7 +94,7 @@ function Verdict({ status }: Pick<ScenarioResult, 'status'>) {
 /** The answer in one line, over the 3D view. */
 export function ChecksBadge({ results }: { results: ScenarioResult[] }) {
   const passed = results.filter(({ status }) => status === 'PASS').length;
-  const status = passed === results.length ? 'PASS' : 'FAIL';
+  const status = passed === results.length ? 'PASS' : results.some((one) => one.status === 'FAIL') ? 'FAIL' : 'UNSURE';
   return (
     <p className="hud-checks" role="status" aria-label="Design checks">
       <span>{`Design checks ${passed}/${results.length}`}</span>

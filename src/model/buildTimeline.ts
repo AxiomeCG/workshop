@@ -4,6 +4,7 @@ import { Euler, Vector3 } from 'three';
 import { boundsOfPartsMm, isLaserCut, isPrinted, LASER_PHASES, PHASES, PRINT_PHASES, type HardwareItem, type Manifest, type Operation, type Part, type Phase, type Step, type TimelineStage, type ToolId, type Vec3 } from './assemblySchema';
 import { boardOf, sidesMm, type CutPlan } from './cutPlan';
 import { LASER_S } from './laserCutting';
+import type { Plate, PrintPlan } from './printPlates';
 import { LAYERS_S } from './printing';
 import { easeInOutCubic, FLY_DURATION_S, INSERT_DURATION_S } from './stepAnimation';
 import { formatLength, type PanelStock, type UnitSystem } from './storeCatalog';
@@ -32,16 +33,19 @@ export const TOOL_LABEL: Record<ToolId, string> = {
   screwdriver: 'Screwdriver',
 };
 
-/** The timeline of the manifest. A phase it does not tell is made from the cut plan, the notes of the parts and the steps. */
-export function resolveTimeline(manifest: Manifest, plan: CutPlan): TimelineStage[] {
+/** The timeline of the manifest. A phase it does not tell is made from the cut plan or the plates, the notes of the parts and the steps. */
+export function resolveTimeline(manifest: Manifest, plan: CutPlan, prints?: PrintPlan): TimelineStage[] {
   const own = manifest.timeline ?? [];
   return phasesOf(manifest).flatMap((phase) => {
     const told = own.filter((stage) => stage.phase === phase);
-    return told.length > 0 ? told : DEFAULTS[phase](manifest, plan);
+    return told.length > 0 ? told : DEFAULTS[phase](manifest, plan, prints);
   });
 }
 
-const DEFAULTS: Record<Phase, (manifest: Manifest, plan: CutPlan) => TimelineStage[]> = {
+/** Before the plates are laid out, a print still has its two phases. */
+const NO_PLATE = [undefined];
+
+const DEFAULTS: Record<Phase, (manifest: Manifest, plan: CutPlan, prints?: PrintPlan) => TimelineStage[]> = {
   stock: (_, { panels, linear }) =>
     panels.length > 0 || linear ? [{ phase: 'stock', title: 'Lay out the boards', operations: [{ kind: 'layout-stock' }] }] : [],
   cut: (_, { panels, linear }) => [
@@ -56,8 +60,23 @@ const DEFAULTS: Record<Phase, (manifest: Manifest, plan: CutPlan) => TimelineSta
     const operations = [...fingerPull(manifest), ...sanding(plan)];
     return operations.length > 0 ? [{ phase: 'prep', title: 'Shape and sand the pieces', operations }] : [];
   },
-  'print-bed': () => [{ phase: 'print-bed', title: 'Place it on the plate', description: 'One piece, standing up in the middle of the plate.', operations: [] }],
-  'print-layers': () => [{ phase: 'print-layers', title: 'Print it layer by layer', operations: [] }],
+  'print-bed': ({ materials }, _, prints) =>
+    (prints?.plates ?? NO_PLATE).map((plate): TimelineStage => {
+      const parts = plate?.parts.length ?? 1;
+      const filaments = [...new Set(plate?.parts.map(({ part }) => materials[part.materialId]!.name))];
+      return {
+        phase: 'print-bed', plate, operations: [],
+        title: parts === 0 ? 'Nothing fits on the plate' : (plate?.of ?? 1) > 1 ? plateName(plate!) : parts === 1 ? 'Place it on the plate' : 'Place the parts on the plate',
+        ...(filaments.length > 0 && { description: `${count(parts, 'part')} in ${new Intl.ListFormat('en-GB').format(filaments)}.` }),
+      };
+    }),
+  'print-layers': (_, __, prints) =>
+    (prints?.plates ?? NO_PLATE)
+      .filter((plate) => plate?.layers !== 0)
+      .map((plate): TimelineStage => ({
+        phase: 'print-layers', plate, operations: [],
+        title: (plate?.of ?? 1) > 1 ? `Print ${plateName(plate!).toLowerCase()}` : 'Print it layer by layer',
+      })),
   'laser-bed': ({ laserSpec }) => [{
     phase: 'laser-bed', title: 'Lay the sheet on the bed', operations: [],
     description: `${laserSpec!.paths.length} panels on one sheet of ${laserSpec!.material.toLowerCase()}, ${laserSpec!.thicknessMm} mm. Red is cut, blue is scored, black is burnt.`,
@@ -316,7 +335,8 @@ export function groupAt({ groups }: Schedule, clockS: number): number {
   return index < 0 ? groups.length - 1 : index;
 }
 
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+export const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+export const plateName = ({ number, of }: Plate) => `Plate ${number} of ${of}`;
 
 type Bore = Extract<Operation, { depthMm: number }>;
 

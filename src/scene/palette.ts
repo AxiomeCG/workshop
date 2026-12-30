@@ -48,6 +48,11 @@ export const PALETTES: Record<Theme, Palette> = {
   },
 };
 
+/** The same view with the lights of the room off: enough is left to see where things stand. What is painted keeps its color. */
+export const atNight = (palette: Palette): Palette => ({
+  ...palette, background: '#0A0B0F', grid: '#12151B', gridSection: '#191D26', edge: '#050608', light: 0.05,
+});
+
 const PaletteContext = createContext(PALETTES.light);
 export const PaletteProvider = PaletteContext.Provider;
 export const usePalette = () => useContext(PaletteContext);

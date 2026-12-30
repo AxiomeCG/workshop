@@ -5,8 +5,11 @@ Open-source **Build it**, **Try it**, and **Inspect** layer on top of [ClassCAD]
 Bring any parametric CAD assembly — from a live ClassCAD session (`?invite=...`) or an exported `assembly.json` + GLB bundle — into an interactive 3D browser workshop:
 
 - **Build it** — Animated IKEA-style step-by-step assembly guide, interactive explode view (`0–100%`), part dimensions, and exportable BOM (CSV). A **timeline** plays the whole build in 3D, `Stock → Cut → Prep → Assemble`, with full-size tools (`src/kit/`) that saw, drill, sand, glue and clamp at the exact place. **Prep & Cuts** plans the boards and bars to buy in a French, US, UK or German store: 2D panel nesting and 1D cuts with a 3 mm kerf, linked to the 3D view, with a printable cut sheet. When the pieces of a thin board fit on a thicker one you already buy, it offers to **save a sheet**, and cuts what goes between them shorter so that the outside size stays the same.
-- **Try it** — Real-time physics sandbox (Three.js + [Box3D](https://github.com/erincatto/box3d) by Erin Catto, through [`box3d-wasm`](https://github.com/monteslu/box3d-wasm)): test gravity, tip stability, live sliding/hinged joints, dropped loads (`5–80 kg`), and real-time structural deflection / bending stress heatmaps. Actions are pinned on the model, `Use it` plays a short demo, and `Room` adds a wall, a lamp and books to scale. A piece that hangs on a wall can be **torn off it**: pick the wall and the load, and see what its anchors hold. The **crowd test** plays a scenario 50 times, each with its own load, place, shove and travel of what slides, and shows which runs fall.
+- **Try it** — Real-time physics sandbox (Three.js + [Box3D](https://github.com/erincatto/box3d) by Erin Catto, through [`box3d-wasm`](https://github.com/monteslu/box3d-wasm)): test gravity, tip stability, live sliding/hinged joints, dropped loads (`5–80 kg`), and real-time structural deflection / bending stress heatmaps. Actions are pinned on the model, `Use it` plays a short demo, and `Room` adds a wall, a lamp and books to scale. A model with lamps gets a **light test**: a dark room, lamps on or off, and walls that shine by how thick they are. A piece that hangs on a wall can be **torn off it**: pick the wall and the load, and see what its anchors hold. The **crowd test** plays a scenario 50 times, each with its own load, place, shove and travel of what slides, and shows which runs fall.
 - **Inspect** — Dynamic `X / Y / Z` section planes, part picker with exact CAD dimensions, volume, mass, and material properties, plus live ClassCAD session connection via `@classcad/client` & `@classcad/react`.
+
+- **A place for Try it** — An object is tried where it is used: a night light on the bedside table of a child's room, then on a narrow shelf. The place is described in the data, with things that are solid and what happens there, and an agent changes it while the page is open. See [`docs/places.md`](docs/places.md).
+- **Scene** — A free 3D scene described in one `scene.json`: a room, things made of simple shapes, meshes or a model, lights, events in time and what is expected of them, played in Box3D. No code and nothing to build. What is worth it is kept in a library with its versions, and used again in other scenes. See [`docs/scenes.md`](docs/scenes.md).
 
 The header switches between five projects: a nightstand from ClassCAD, a wall cabinet with a door, a stool of birch and oak, a case for a 3D printer, and an engraved box for a laser cutter.
 
@@ -33,11 +36,60 @@ An optional `timeline` lets an agent direct the 3D build. Without it, or for the
 
 ### 3D printing
 
-`"manufacturing": "fdm-print"` with a `printSpec` replaces the boards and the saws by the plate of the printer and the layers, `Print bed → Print layers → Assemble`, and offers a binary STL (millimeters, Z up) of every part that is not in the group `hardware`. Without it, a model is `woodwork`.
+`"manufacturing": "fdm-print"` with a `printSpec` replaces the boards and the saws by the plates of the printer and the layers, `Print bed → Print layers → Assemble`, and offers a binary STL (millimeters, Z up, as it lies on the plate) of every part that is not in the group `hardware`. Without it, a model is `woodwork`.
 
 ```json
 "manufacturing": "fdm-print",
 "printSpec": { "printer": "bambu-a1", "filament": "PLA Crystal", "grams": 18, "printMinutes": 52, "layerHeightMm": 0.2, "supports": false }
+```
+
+The parts go on as many plates as it takes, 5 mm from each other and from the edge, one material on each. A part that needs more room has a plate of its own, up to the edge, and is turned as it takes to fit: straight along one of its sides, or across the plate. None is ever over the edge: one that is too large or too tall is named with its size and the limit, in the panel and by `check:model`. Workshop picks the side each part lies on, with the largest flat face and the least overhang. A part may give its own, and its plate:
+
+```json
+{ "id": "cup", "name": "Cup", "print": { "down": [0, 1, 0], "plate": 1 } }
+```
+
+- `down` points out of the face that lies on the plate, in the assembled model: `[0, 1, 0]` prints upside down.
+- Parts with the same `plate` share it, also in several materials. Those that find no room there go on another one, and Workshop says so.
+- Printers: `bambu-a1` (also P1 and X1, 256 × 256 × 256 mm), `prusa-mk4` (250 × 210 × 220 mm), `bambu-p3c` (256 × 256 × 260 mm).
+- The layout is a proposal: the supports, the brim and the purge tower of your slicer may need more room.
+
+A whole model of one printed part, ready to publish. `parts/egg-cup.glb` is in meters, Y up, as the part stands: 5 cm wide, with its foot at Y = 0.
+
+```json
+{
+  "schemaVersion": "1.0", "id": "egg-cup", "name": "Egg cup",
+  "units": { "mesh": "meters-yup", "dimensions": "mm" },
+  "boundsMm": { "width": 50, "depth": 50, "height": 45 },
+  "manufacturing": "fdm-print",
+  "printSpec": { "printer": "bambu-a1", "filament": "PLA", "grams": 40, "printMinutes": 90, "layerHeightMm": 0.2, "supports": false },
+  "materials": { "pla": { "name": "PLA", "color": "#E8E2D4", "roughness": 0.6, "metalness": 0, "densityKgM3": 1240, "youngsModulusMPa": 2400, "yieldStrengthMPa": 40 } },
+  "parts": [
+    { "id": "cup", "name": "Cup", "file": "parts/egg-cup.glb", "materialId": "pla", "group": "carcass", "dimensionsMm": { "x": 50, "y": 45, "z": 50 },
+      "volumeCm3": 32, "massKg": 0.04, "assembledCenterM": [0, 0.0225, 0], "explodeOffsetM": [0, 0, 0], "insertOffsetM": [0, 0.05, 0] }
+  ],
+  "joints": [], "loadZones": [],
+  "steps": [{ "step": 1, "title": "Take it off the plate", "description": "Nothing to assemble.", "partIds": ["cup"] }],
+  "bom": [],
+  "tryIt": {
+    "environment": {
+      "name": "Breakfast table", "why": "Assumed: next to a mug, on a kitchen table.",
+      "room": { "sizeM": [3, 2.4, 3], "walls": { "back": "#E4E0D3" }, "floor": "#9A8F80" },
+      "items": [
+        { "id": "table", "name": "Table", "body": "fixed", "shapes": [{ "box": [1.2, 0.04, 0.8], "atM": [0, 0.72, 0], "color": "#C99A68" }] },
+        { "id": "mug", "name": "Mug", "body": "free", "massKg": 0.35, "atM": [0.15, 0.74, 0], "shapes": [{ "cylinder": [0.04, 0.09], "atM": [0, 0.045, 0], "color": "#4F6D7A" }] }
+      ],
+      "object": { "on": "table", "atM": [0, 0.74, 0] }
+    },
+    "scenarios": [
+      { "id": "rest", "name": "Left alone", "description": "Nobody touches it.", "actions": [],
+        "assertions": [{ "metric": "maxTiltDeg", "op": "<=", "value": 1, "label": "Tilt at rest" }] },
+      { "id": "mug", "name": "The mug slides into it", "description": "Somebody pushes the mug aside without looking.", "actions": [], "assertions": [],
+        "events": [{ "atS": 0.5, "push": "mug", "impulseNs": [-0.5, 0, 0] }],
+        "expect": [{ "item": "object", "check": "stays-on", "on": "table" }, { "item": "object", "check": "stays-upright" }] }
+    ]
+  }
+}
 ```
 
 ### Laser cutting
@@ -71,6 +123,43 @@ A joint slides or turns. A `revolute` one has a pin and its angles in degrees (`
 - Slides run out and hinges turn with their joint. All of it is scenery: its weight is not in the physics.
 - `kit/hardware/manifest.json` may list GLB files, `kit/hardware/<kind>.glb`. Without them, Workshop draws its own.
 
+### Lamps and light
+
+A model may have up to 4 `lights`, and a material may let light through:
+
+```json
+"materials": { "pla-moon": { "name": "PLA, pale yellow", "color": "#F8DD9A", "optics": "not measured", "roughness": 0.6, "metalness": 0,
+  "densityKgM3": 1240, "youngsModulusMPa": 2400, "yieldStrengthMPa": 40 } },
+"lights": [ { "id": "led", "name": "LED module", "positionM": [0, 0.027, 0], "aim": [0, 1, 0], "kelvin": 2700, "lumens": 40, "partId": "led-module" } ]
+```
+
+**Try it** then has `Lights`: a lit or a dark room, each lamp on or off, the intensity, and how much light comes out in each filament and for each wall. A click on one of them shows it in 3D: the view keeps its setting, so a white lamp looks dimmer than a clear one. `Light through the walls` colors them by how much comes through. `workshop_light` gives the same numbers to an agent, and `check:model` prints them.
+
+- `optics` is for a material that lets light through. Without it, a material is opaque and stops the light. It is `"not measured"`, a filament of the library, or your own numbers with their source:
+
+  ```json
+  "optics": { "absorptionPerMm": 0.02, "scatteringPerMm": 1, "wavelengthNm": 555, "status": "measured", "source": "Lux meter, printed sample, January 2027" }
+  ```
+- A model in a plastic that was not measured is shown in natural PLA, and says so. It never gets a number of its own.
+- `aim` is the way a lamp looks, as an LED on its board: most of its light goes straight ahead, and none behind. Without it, it shines the same all around, as a bulb.
+- `partId` is the part the lamp is in. The lamp moves with it, and it does not stand in its light, unless it lets light through.
+
+The library is `src/model/filaments.ts`:
+
+| Filament | Absorption, µa | Reduced scattering, µs′ | Status |
+| --- | --- | --- | --- |
+| `pla-natural` | 0.0056 /mm | 0.35 /mm | Extrapolated from prints with 5 % of white or more, at 635 nm ([Scientific Reports 15, 2025](https://www.nature.com/articles/s41598-025-94390-7)). A flat wall of 1 mm lets 79 % through. Clear PLA of [another brand](https://doi.org/10.3390/polym16202862) let 65 to 88 % through, by how it was printed. |
+| `pla-white` | 0.1006 /mm | 3.75 /mm | Extrapolated from prints with 20 % of white at most, same source. A flat wall of 2.4 mm lets 5 % through. A milky white PLA of [another brand](https://doi.org/10.15376/biores.18.1.1545-1553) let 30 to 45 % through. |
+| `bambu-pla-translucent`, `bambu-pla-basic`, `bambu-pla-matte` | not measured | not measured | |
+
+The thickness is read from the mesh. Each place of a wall lets light through as a flat wall as thick would, and throws some back to every side. The light is followed from place to place until all of it is out or lost. This is why a clear lamp gives most of its light, and a white one so little, and why the share for a whole model is not that of one flat wall. It adds up wherever the lamp is. Which way it is thrown back is left to chance, the same one on every run, and Workshop works out how far off that may be. For one filament and one wall, a result that may be off by more than 1 point is `unsure` and has no number: light bounces for long between pale walls. So is one with more than 2 % of the light missing, because the lamp is in a wall or the mesh has a hole. Workshop says which. Results less than 2 points apart overlap: neither design is clearly brighter. It is an estimate, to compare designs:
+
+- It does not tell the color that comes out: nobody measured these plastics in green and in blue. On screen, it is that of the model.
+- The share of light that the walls did not turn says whether the lamp may show through as a bright spot. The view does not draw that spot.
+- What is compared are the walls that the lamp shines on directly: a shade all around another one shines in the view, but gets no numbers.
+- Infill, layer lines, lenses and reflectors are not in it. In the dark, the view gets used to the lamps: it does not show if one is bright enough to read by.
+- Brands differ. Before you choose, print a sample of yours: a small box, open below, with sides of 0.8, 1.2, 1.8, 2.4 and 3 mm, to put over the flashlight of a phone.
+
 ### On a wall
 
 ```json
@@ -96,18 +185,40 @@ The user chooses the wall, one of its three anchors (the middle one at first), a
 
 ### Using and testing the piece
 
-An optional `tryIt` lets an agent direct **Try it**, and gives the design tests, as code has. `Run checks` runs every scenario in Box3D and in the beam model, and answers `PASS` or `FAIL at t = 0.65 s: maxTiltDeg 31.4° > 12°`.
+`tryIt` puts the object **where it is used**, directs **Try it**, and gives the design tests, as code has. An agent writes it along with the object, without being asked: one likely place, and two or three things that really happen there. [`docs/places.md`](docs/places.md) says how. `Run checks` runs every scenario in Box3D and in the beam model, and answers `PASS` or `FAIL at t = 0.65 s: maxTiltDeg 31.4° > 12°`.
 
 ```json
-"tryIt": { "environment": "grid", "scenarios": [
-  { "id": "side-bump", "name": "Side bump", "description": "A shove on the side, with 30 kg on the top.",
-    "actor": { "assetId": "workshop-dummy", "clip": "Push", "anchorM": [-0.7, 0, 0], "rotationYDeg": 90 },
-    "actions": [ { "atS": 0.2, "kind": "set-load", "loadKg": 30 }, { "atS": 2.1, "kind": "push", "multiplier": 4 } ],
-    "assertions": [ { "metric": "maxTiltDeg", "op": "<=", "value": 12, "label": "Tilt after the shove" } ] }
-] }
+"tryIt": {
+  "environment": {
+    "name": "On a desk", "why": "Assumed: a pen cup at the back of a desk, next to a book.",
+    "daylight": 0.8,
+    "room": { "sizeM": [3, 2.4, 2.4], "walls": { "back": "#DDE5E2", "left": "#E9EEEC" }, "floor": "#A58B6F" },
+    "items": [
+      { "id": "desk", "name": "Desk", "body": "fixed", "atM": [0, 0, -0.8], "shapes": [{ "box": [1.4, 0.03, 0.7], "atM": [0, 0.725, 0], "color": "#C99A68" }] },
+      { "id": "book", "name": "Book", "body": "free", "massKg": 0.4, "atM": [0.16, 0.74, -0.9], "shapes": [{ "box": [0.03, 0.21, 0.15], "atM": [0, 0.105, 0], "color": "#7C3F3A" }] }
+    ],
+    "object": { "on": "desk", "atM": [0, 0.74, -0.9] }
+  },
+  "scenarios": [
+    { "id": "rest", "name": "Left alone", "description": "Nobody touches it.", "actions": [],
+      "assertions": [{ "metric": "maxTiltDeg", "op": "<=", "value": 1, "label": "Tilt at rest" }] },
+    { "id": "hand", "name": "A hand knocks it", "description": "Somebody pushes it aside to make room.",
+      "hand": { "acts": [
+        { "atS": 0.3, "grip": "flat-palm@1", "atM": [-0.04, 0.07, 0], "approach": [1, 0, 0], "thumb": [0, 1, 0] },
+        { "atS": 1.8, "moveM": [0.04, 0, 0], "mostN": 3 },
+        { "atS": 3, "release": true }] },
+      "actions": [],
+      "assertions": [{ "metric": "remainsStanding", "op": "==", "value": true, "label": "Stands after the knock" }] },
+    { "id": "book", "name": "The book falls on it", "description": "The book next to it tips over, towards it.", "actions": [], "assertions": [],
+      "events": [{ "atS": 0.5, "push": "book", "impulseNs": [-0.2, 0, 0], "atM": [0, 0.2, 0] }],
+      "expect": [{ "item": "object", "check": "stays-on", "on": "desk" }] }
+  ]
+}
 ```
 
-- Actors: `workshop-dummy` (1.75 m: `Idle`, `Sit`, `Reach`, `Push`) and `workshop-hand` (0.185 m: `Open`, `Grasp`, `Pinch`, `SidePinch`, `Push`). Use `scale` for another size, and `followJointId` to go along with a drawer. They are scenery: only the actions move the piece.
+- `workshop_publish` refuses a model without a described place. Only when no place would change how it is judged, `tryIt.neutral` says why, in one sentence that is shown on screen.
+- `hand`: a hand that really touches. Its fingers stop on what they meet, and it pushes, holds and turns with a limited force. [`docs/hands.md`](docs/hands.md) has an example of each grip: `flat-palm@1` to push, `cup-handle@1` to hold a cup, `lever-handle@1` with `follow` to turn the handle of a door. Under them, an agent may move the palm, close a finger, or bend each joint. A check fails when the hand goes more than 1 mm into a part, or holds nothing.
+- Actors: `workshop-dummy` (1.75 m: `Idle`, `Sit`, `Reach`, `Push`) and `workshop-hand` (0.185 m: `Open`, `Grasp`, `Pinch`, `SidePinch`, `Push`). Use `scale` for another size, and `followJointId` to go along with a drawer. They are scenery: only the actions move the piece. For something that is done by hand, use `hand`.
 - Actions: `open-joint` (a hinge may stop at `toDeg`), `close-joint`, `set-load`, `push`, `actor-clip`, `set-wall`. Metrics: `maxTiltDeg`, `remainsStanding`, `safetyFactor`, `maxDeflectionMm`, `wallAnchorSafety`. An assertion with a `wall` is only measured on that one.
 - `kit/manifest.json` may list GLB files for the actors and the tools (`kit/actors/`, `kit/tools/`). Without them, Workshop draws its own.
 
@@ -117,7 +228,7 @@ An optional `tryIt` lets an agent direct **Try it**, and gives the design tests,
 pnpm check:model path/to/assembly.json
 ```
 
-It reads the manifest and its meshes, runs every scenario in Box3D, prints what was measured, and exits with `1` when a scenario fails or the model cannot be read.
+It reads the manifest and its meshes, lays out the plates of a 3D print, names a lamp whose light does not get out, runs every scenario in Box3D, prints what was measured, and exits with `1` when a scenario fails, when a part fits on no plate, or when the model cannot be read.
 
 ### Joinery tiers
 
@@ -134,8 +245,20 @@ pnpm build && pnpm workshop:serve   # http://127.0.0.1:9099, this machine only
 pnpm workshop:mcp                   # MCP server on stdin / stdout
 ```
 
-- `workshop_publish` `{ sourceDir, slug }` checks a model, copies it to `WORKSHOP_BUILDS_DIR/<slug>` (default: `builds/`) and gives its address, `http://127.0.0.1:9099/?build=<slug>`.
-- `workshop_check` `{ manifestPath }` runs the scenarios in Box3D. `workshop_list` lists the builds.
+`EADDRINUSE 127.0.0.1:9099` means that a preview server already runs there. To have your own next to it, choose another port from 1024 to 65535 and another folder, the same ones for both, so that the addresses are right:
+
+```sh
+export WORKSHOP_PORT=9198 WORKSHOP_BUILDS_DIR=/path/to/my/builds
+pnpm build && pnpm workshop:serve   # http://127.0.0.1:9198
+pnpm workshop:mcp                   # in another terminal, with the same two variables
+```
+
+- `workshop_publish` `{ sourceDir, slug }` checks a model that has [its place](docs/places.md), copies it to `WORKSHOP_BUILDS_DIR/<slug>` (default: `builds/`) and gives its address, `http://127.0.0.1:9099/?build=<slug>`.
+- `workshop_check` `{ manifestPath }` runs the scenarios in Box3D, says how deep a `hand` is in what it touches, and names the printed parts that fit on no plate and the lamps whose light does not get out.
+- `workshop_light` `{ manifestPath, wallsMm? }` compares filaments and walls for a model with `lights`: the light that comes out, how evenly, and the source of each number.
+- `workshop_place` `{ slug, environment, scenario?, scenarios?, sourceDir? }` puts a published model in [another place](docs/places.md) for **Try it**, and gives what its scenarios say there.
+- `workshop_scene` `{ sourceDir, slug? }` checks and plays a [free scene](docs/scenes.md), gives its measures, and publishes it when it has a `slug`. `workshop_library` `{ query? }` finds things to use again, and `workshop_keep` `{ element, sourceDir, newVersion?, retire? }` adds one to `WORKSHOP_LIBRARY_DIR` (default: `library/`).
+- `workshop_list` lists the builds.
 - Nothing outside of the folder of the model is read, also through a link.
 
 ## License

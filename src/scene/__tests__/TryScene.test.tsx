@@ -8,12 +8,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { laserBox } from '../../demos/laserBox';
 import { workshopStool } from '../../demos/workshopStool';
 import { parseManifest } from '../../model/assemblySchema';
-import { builtInAssembly, proceduralAssembly } from '../../model/loadAssembly';
+import { FILAMENTS, STAND_IN } from '../../model/filaments';
+import { shine } from '../../model/lighting';
+import { builtInAssembly, proceduralAssembly, type Assembly } from '../../model/loadAssembly';
 import { withWall } from '../../model/wallMount';
+import { readWalls } from '../../model/wallReading';
 import * as physics from '../../physics/box3dWorld';
 import { movingPartsAbove } from '../../physics/physicsSetup';
 import { layoutPins } from '../pinLayout';
 import { VIEW_DIRECTION } from '../cameraHome';
+import type { LampView } from '../Lamps';
 import TryScene, { type TrySceneProps } from '../TryScene';
 
 extend(THREE as unknown as Parameters<typeof extend>[0]);
@@ -260,6 +264,153 @@ describe('the pin of the push, from where the camera looks at first', () => {
   });
 });
 
+describe('the lamps of a model', () => {
+  const led = { id: 'led', name: 'LED', positionM: [0, 0.06, 0], kelvin: 2700, lumens: 400 };
+  /** The nightstand with a lamp between its feet, one of which lets light through. */
+  const lit = (light: object = {}) => {
+    const manifest = structuredClone(assembly.manifest) as any;
+    manifest.lights = [{ ...led, ...light }];
+    const leg = manifest.parts.find(({ id }: { id: string }) => id === 'leg-fl');
+    manifest.materials.resin = { ...manifest.materials[leg.materialId], optics: 'not measured' };
+    leg.materialId = 'resin';
+    return { ...assembly, geometries: new Map(assembly.geometries), manifest: parseManifest(manifest) };
+  };
+  const on: LampView = { dark: true, off: NONE, percent: 100, walls: false, light: null };
+  const named = <T extends THREE.Object3D>(name: string) => store().getState().scene.getObjectByName(name) as T | undefined;
+  const count = (name: string) => {
+    let found = 0;
+    store().getState().scene.traverse((node) => void (node.name === name && found++));
+    return found;
+  };
+  const meshOf = (partId: string) => {
+    let found: THREE.Mesh | undefined;
+    store().getState().scene.traverse((node) => void (node instanceof THREE.Mesh && node.userData.partId === partId && (found ??= node)));
+    return found!;
+  };
+  /** With its walls read, as clear as natural PLA or as asked. */
+  const lightOf = async (model: Assembly, optics = STAND_IN.optics!) => {
+    const reading = (await readWalls(model))!;
+    return { reading, now: shine(reading, { optics }), most: shine(reading, { optics: STAND_IN.optics! }) };
+  };
+  const showRead = async (shown: TrySceneProps) => {
+    const light = await lightOf(shown.assembly);
+    await show({ ...shown, lamps: { ...shown.lamps!, light } });
+    return light;
+  };
+  let ms = 0;
+  const frame = () => act(async () => void store().getState().advance((ms += 1000 / 60) / 1000));
+
+  it('are not there for a model without any', async () => {
+    await show(props);
+    for (const name of ['lamp-light', 'walls-light', 'lamp-dot']) expect(named(name)).toBeUndefined();
+  });
+
+  it('shine as they are set: off, half way, in a lit room', async () => {
+    const model = lit();
+    const light = await lightOf(model);
+    const power = async (lamps: object) => {
+      await show({ ...props, assembly: model, lamps: { ...on, light, ...lamps } });
+      return [named<THREE.PointLight>('lamp-light')!.intensity, named<THREE.PointLight>('walls-light')!.intensity, count('lamp-dot')] as const;
+    };
+    const full = await power({});
+    expect(full[0]).toBeGreaterThan(0);
+    expect(full[1]).toBeGreaterThan(0);
+    expect(full[2]).toBe(1);
+    const half = await power({ percent: 50 });
+    expect(half[0] / full[0]).toBeCloseTo(0.5, 6);
+    expect(half[1] / full[1]).toBeCloseTo(0.5, 6);
+    expect(await power({ off: new Set(['led']) })).toEqual([0, 0, 0]);
+    // 400 lm on the scale of a room of 400 lux.
+    expect((await power({ dark: false }))[0]).toBeCloseTo((400 * 0.01) / (4 * Math.PI), 6);
+  });
+
+  it('light nothing behind them when they look one way, and twice as much ahead', async () => {
+    const model = lit({ aim: [0, 1, 0], partId: 'drawer-front' });
+    await show({ ...props, assembly: lit(), lamps: { ...on, dark: false } });
+    const { intensity } = named<THREE.PointLight>('lamp-light')!;
+    expect(named('lamp-shade')).toBeUndefined();
+    await show({ ...props, assembly: model, lamps: { ...on, dark: false } });
+    await frame();
+    expect(named<THREE.PointLight>('lamp-light')!.intensity).toBeCloseTo(intensity * 2, 6);
+    // Half of a ball, behind the lamp, that only its own shadows see.
+    const shade = named<THREE.Mesh>('lamp-shade')!;
+    const { y } = shade.getWorldPosition(new THREE.Vector3());
+    const box = new THREE.Box3().setFromObject(shade);
+    expect(box.max.y).toBeCloseTo(y, 4);
+    // Far enough to be seen in the corners of the pictures of the shadow as well.
+    expect(box.max.y - box.min.y).toBeGreaterThan(named<THREE.PointLight>('lamp-light')!.shadow.camera.near * Math.sqrt(3));
+    const { shadow } = named<THREE.PointLight>('lamp-light')!;
+    expect([shadow.camera.layers, named<THREE.PointLight>('walls-light')!.shadow.camera.layers, store().getState().camera.layers].map((layers) => shade.layers.test(layers))).toEqual([true, false, false]);
+  });
+
+  it('show what another filament makes of them: a white one is dimmer, on the walls and around, and the old mesh is freed', async () => {
+    const model = lit();
+    const [natural, white] = [await lightOf(model), await lightOf(model, FILAMENTS.find(({ id }) => id === 'pla-white')!.optics!)];
+    const shown = async (light: LampView['light']) => {
+      await show({ ...props, assembly: model, lamps: { ...on, light } });
+      const { geometry } = meshOf('leg-fl');
+      return { geometry, bright: (geometry.getAttribute('glow').array as Float32Array).reduce((sum, one) => sum + one, 0), around: named<THREE.PointLight>('walls-light')!.intensity, lamp: named<THREE.PointLight>('lamp-light')!.intensity };
+    };
+    const before = await shown(natural);
+    const freed = vi.fn();
+    before.geometry.addEventListener('dispose', freed);
+    const after = await shown(white);
+    expect(after.bright).toBeLessThan(before.bright * 0.9);
+    expect(white!.now.walls).toBeLessThan(natural!.now.walls * 0.9);
+    expect(after.around / before.around).toBeCloseTo(white!.now.walls / natural!.now.walls, 6);
+    // The view is not set again for it.
+    expect(after.lamp).toBe(before.lamp);
+    expect(freed).toHaveBeenCalled();
+  });
+
+  it('go along with the drawer they are in', async () => {
+    await show({ ...props, assembly: lit({ partId: 'drawer-front' }), lamps: on });
+    const around: string[] = [];
+    named('lamp-light')!.parent!.parent!.traverse((node) => node.userData.partId && around.push(node.userData.partId));
+    expect(around).toContain('drawer-front');
+    expect(around).not.toContain('top-panel');
+  });
+
+  it('are stopped by what is opaque, but not by the part they are in, nor twice by a wall that shines', async () => {
+    const model = lit({ partId: 'drawer-front' });
+    await showRead({ ...props, assembly: model, lamps: on });
+    await frame();
+    const [lamp, walls] = ['lamp-light', 'walls-light'].map((name) => named<THREE.PointLight>(name)!.shadow.camera.layers);
+    const inTheWay = (partId: string) => [lamp, walls].map((one) => meshOf(partId).layers.test(one!));
+    expect(inTheWay('drawer-front')).toEqual([false, true]);
+    expect(inTheWay('leg-fl')).toEqual([true, false]);
+    expect(inTheWay('top-panel')).toEqual([true, true]);
+    // The camera still sees all of them.
+    for (const { id } of model.manifest.parts) expect(meshOf(id).layers.test(store().getState().camera.layers)).toBe(true);
+  });
+
+  it('draw their shadows again when something moves, and only then: a phone rests while nothing does', async () => {
+    const model = lit();
+    await showRead({ ...props, assembly: model, lamps: on });
+    // It comes to rest first.
+    for (let i = 0; i < 90; i++) await frame();
+    const { shadow } = named<THREE.PointLight>('lamp-light')!;
+    expect(shadow.autoUpdate).toBe(false);
+    shadow.needsUpdate = false;
+    await frame();
+    await frame();
+    expect(shadow.needsUpdate).toBe(false);
+    meshOf('top-panel').position.x += 0.01;
+    meshOf('top-panel').updateMatrixWorld();
+    await frame();
+    expect(shadow.needsUpdate).toBe(true);
+  });
+
+  it('leave their place to the colors of the walls, with how thick these are', async () => {
+    const { reading } = await showRead({ ...props, assembly: lit(), lamps: { ...on, dark: false, percent: 0, walls: true } });
+    expect(reading.walls.map(({ solid }) => solid.id)).toEqual(['leg-fl']);
+    expect(count('wall-colors')).toBe(1);
+    expect(count('lamp-dot')).toBe(0);
+    const { geometry } = named<THREE.Mesh>('wall-colors')!;
+    expect(geometry.getAttribute('color').count).toBe(geometry.getAttribute('position').count);
+  });
+});
+
 describe('the actor of the scenario', () => {
   const [daily, , scale] = assembly.manifest.tryIt!.scenarios;
   const actor = () => store().getState().scene.getObjectByName('actor');
@@ -413,6 +564,50 @@ it('keeps the hand the right way up on the side of the user, however far the lid
     expect(wrist.z - tip.z).toBeGreaterThan(0.06);
     expect(wrist.y).toBeLessThan(knuckle.y + 0.005);
   }
+});
+
+describe('the hand of a scenario', () => {
+  const box = new THREE.BoxGeometry(0.1, 0.2, 0.15).translate(0, 0.1, 0);
+  const base = JSON.parse(readFileSync('examples/door-handle/assembly.json', 'utf8'));
+  const block: Assembly = {
+    manifest: parseManifest({ ...base, joints: [], tryIt: undefined, steps: [], parts: [{ ...base.parts[1], id: 'box', massKg: 1, dimensionsMm: { x: 100, y: 200, z: 150 }, assembledCenterM: [0, 0.1, 0] }] }),
+    geometries: new Map([['box', box]]), source: 'local',
+  };
+  const { grip } = JSON.parse(readFileSync('library/flat-palm/1/element.json', 'utf8'));
+  const hand = {
+    script: { acts: [{ atS: 0.1, grip: 'flat-palm@1', atM: [-0.05, 0.1, 0], approach: [1, 0, 0], thumb: [0, 1, 0] }, { atS: 1.5, moveM: [0.05, 0, 0], mostN: 15 }, { atS: 2.6, release: true }] },
+    grips: new Map([['flat-palm@1', grip]]),
+  } as unknown as NonNullable<TrySceneProps['hand']>;
+  const palm = () => store().getState().scene.getObjectByName('hand:Palm');
+  const advance = async (frames: number, from: number) => {
+    await act(async () => {
+      for (let i = 0; i < frames; i++) store().getState().advance((from + (i * 1000) / 60) / 1000);
+    });
+  };
+
+  it('is drawn where the physics has it, once its scenario plays', async () => {
+    box.computeBoundingBox();
+    await show({ ...props, assembly: block, zone: undefined, hand });
+    expect(palm()).toBeUndefined();
+    await show({ ...props, assembly: block, zone: undefined, hand, script: {}, resetKey: 1 });
+    await advance(30, 20_000);
+    const [world] = alive;
+    const start = world!.hand!.pose('Palm').position;
+    expect(palm()!.position.distanceTo(new Vector3().copy(start))).toBeLessThan(1e-6);
+    expect(palm()!.children.length).toBeGreaterThan(0);
+    await advance(120, 21_000);
+    expect(palm()!.position.x).toBeGreaterThan(start.x + 0.05);
+    for (const bone of world!.hand!.bones) expect(store().getState().scene.getObjectByName(`hand:${bone}`), bone).toBeTruthy();
+  });
+
+  it('is shown at its end to who wants no movement', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+    await show({ ...props, assembly: block, zone: undefined, hand, script: {}, resetKey: 2 });
+    const [world] = alive;
+    expect(world!.hand!.busy()).toBe(false);
+    expect(world!.framePose().position.x).toBeGreaterThan(0.03);
+    vi.unstubAllGlobals();
+  });
 });
 
 describe('a cabinet on a wall', () => {

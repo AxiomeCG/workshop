@@ -69,7 +69,8 @@ export function TimelineBuildScene({ view, ...build }: Props) {
     );
   }
   if (stage.phase === 'print-bed' || stage.phase === 'print-layers') {
-    return view.print ? <PrintScene key={stage.phase} assembly={build.assembly} printing={stage.phase === 'print-layers'} clock={clock} {...view.print} /> : null;
+    const { plate, phase } = stage;
+    return view.print && plate ? <PrintScene key={`${phase}:${plate.number}`} assembly={build.assembly} plate={plate} printing={phase === 'print-layers'} clock={clock} {...view.print} /> : null;
   }
   if (stage.phase === 'laser-bed' || stage.phase === 'laser-cut') {
     return view.laser ? <LaserScene key={stage.phase} manifest={manifest} cutting={stage.phase === 'laser-cut'} clock={clock} {...view.laser} /> : null;

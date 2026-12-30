@@ -84,12 +84,12 @@ const HEAT_STOPS: [number, number, number][] = [
 
 export const HEAT_STOPS_CSS = ['#22c55e', '#eab308', '#f97316', '#ef4444'] as const;
 
-/** Heatmap color for a share of the peak stress (0 to 1), as an sRGB hex string. */
-export function heatColor(share: number): string {
-  const position = Math.min(1, Math.max(0, share)) * (HEAT_STOPS.length - 1);
-  const index = Math.min(HEAT_STOPS.length - 2, Math.floor(position));
-  const from = HEAT_STOPS[index]!;
-  const to = HEAT_STOPS[index + 1]!;
+/** Heatmap color for a share of the peak stress (0 to 1), as an sRGB hex string; or for a share of something else, with other stops. */
+export function heatColor(share: number, stops: readonly (readonly [number, number, number])[] = HEAT_STOPS): string {
+  const position = Math.min(1, Math.max(0, share)) * (stops.length - 1);
+  const index = Math.min(stops.length - 2, Math.floor(position));
+  const from = stops[index]!;
+  const to = stops[index + 1]!;
   const t = position - index;
   const channels = from.map((value, i) => Math.round(value + (to[i]! - value) * t));
   return `#${channels.map((value) => value.toString(16).padStart(2, '0')).join('')}`;

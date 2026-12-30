@@ -46,6 +46,8 @@ describe('manufacturing in the manifest', () => {
     expect(schema.required).not.toContain('manufacturing');
     expect(schema.properties.printSpec.required).toEqual(['printer', 'filament', 'grams', 'printMinutes', 'layerHeightMm', 'supports']);
     expect(schema.properties.printSpec.properties.printer.enum).toEqual(Object.keys(PRINTERS));
+    expect(Object.keys(schema.properties.parts.items.properties.print.properties)).toEqual(['down', 'plate']);
+    expect(schema.properties.parts.items.required).not.toContain('print');
   });
 });
 
@@ -98,6 +100,8 @@ describe('the layers', () => {
   it('are read in one line', () => {
     expect(printReadout(142, total, printSpec!)).toBe('Layer 142 / 490 · 18 g PLA · 52 min · 0 supports');
     expect(printReadout(1, 10, { ...printSpec!, filament: 'PETG', supports: true })).toBe('Layer 1 / 10 · 18 g PETG · 52 min · with supports');
+    // The weight and the time are those of all the plates.
+    expect(printReadout(1, 10, printSpec!, 3)).toBe('Layer 1 / 10 · 0 supports');
   });
 });
 

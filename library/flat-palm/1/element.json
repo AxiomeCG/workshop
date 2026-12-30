@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0",
+  "id": "flat-palm",
+  "version": 1,
+  "name": "Flat palm",
+  "description": "A flat hand against a face, fingers straight: to push. `atM` is on the face, `approach` goes into it. Then `moveM` pushes.",
+  "rights": "Workshop, MIT.",
+  "grip": {
+    "atHandMm": [
+      1,
+      -18.5,
+      62
+    ],
+    "leads": "palm",
+    "ready": {
+      "thumb": [
+        -10,
+        -30,
+        -10,
+        0
+      ],
+      "index": [
+        -4,
+        3,
+        2
+      ],
+      "middle": [
+        -4,
+        3,
+        2
+      ],
+      "ring": [
+        -4,
+        3,
+        2
+      ],
+      "pinky": [
+        -4,
+        3,
+        2
+      ]
+    },
+    "close": [],
+    "fromMm": 90,
+    "mostN": 4,
+    "armN": 4
+  }
+}

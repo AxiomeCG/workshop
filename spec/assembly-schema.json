@@ -28,7 +28,7 @@
       "description": "Goes with `fdm-print`, which needs it.",
       "required": ["printer", "filament", "grams", "printMinutes", "layerHeightMm", "supports"],
       "properties": {
-        "printer": { "enum": ["bambu-a1", "prusa-mk4"], "description": "The plate shown at first: 256 × 256 mm (Bambu A1, P1, X1) or 250 × 210 mm (Prusa MK4)." },
+        "printer": { "enum": ["bambu-a1", "prusa-mk4", "bambu-p3c"], "description": "The printer shown at first. Its plate and the height it can print: 256 × 256 × 256 mm (Bambu A1, P1, X1), 250 × 210 × 220 mm (Prusa MK4) or 256 × 256 × 260 mm (Bambu P3C)." },
         "filament": { "type": "string", "description": "Its kind comes first, e.g. PLA Crystal." },
         "grams": { "type": "number", "exclusiveMinimum": 0 },
         "printMinutes": { "type": "number", "exclusiveMinimum": 0 },
@@ -72,7 +72,26 @@
           "densityKgM3": { "type": "number" },
           "youngsModulusMPa": { "type": "number" },
           "yieldStrengthMPa": { "type": "number" },
-          "unitCostEur": { "type": "number" }
+          "unitCostEur": { "type": "number" },
+          "optics": {
+            "description": "Optional, for a material that lets the light of `lights` through. Without it, the material is opaque. Write `not measured` when nobody measured yours: Try it then shows it as a filament that was, and says so.",
+            "oneOf": [
+              { "enum": ["not measured", "pla-natural", "pla-white", "bambu-pla-translucent", "bambu-pla-basic", "bambu-pla-matte"], "description": "`not measured`, or a filament of the library, which has the source of each number." },
+              {
+                "type": "object",
+                "required": ["absorptionPerMm", "scatteringPerMm", "wavelengthNm", "status", "source"],
+                "properties": {
+                  "absorptionPerMm": { "type": "number", "minimum": 0, "description": "The absorption coefficient, µa: what is lost on a millimeter of the way." },
+                  "scatteringPerMm": { "type": "number", "exclusiveMinimum": 0, "description": "The reduced scattering coefficient, µs′: what is turned any other way on a millimeter." },
+                  "wavelengthNm": { "type": "number", "minimum": 380, "maximum": 780, "description": "The color of light that the data behind the numbers is for: 635 is red, and 555 stands for a lux meter in white light." },
+                  "status": { "enum": ["measured", "extrapolated", "assumed"], "description": "On prints of this plastic, worked out from other prints, or a guess." },
+                  "source": { "type": "string", "minLength": 1, "description": "The paper, or who measured what and how. Shown next to every result." },
+                  "url": { "type": "string", "pattern": "^https?://" },
+                  "notes": { "type": "string", "description": "How far it can be trusted. Shown as well." }
+                }
+              }
+            ]
+          }
         }
       }
     },
@@ -97,7 +116,15 @@
           "assembledCenterM": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
           "explodeOffsetM": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
           "insertOffsetM": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
-          "notes": { "type": "string" }
+          "notes": { "type": "string" },
+          "print": {
+            "type": "object",
+            "description": "Optional, for `fdm-print`, and not for a part of the group `hardware`. Without it, Workshop lays the part on the side with the largest flat face and the least overhang, and gives each material plates of its own.",
+            "properties": {
+              "down": { "$ref": "#/$defs/vec3", "description": "What lies on the plate: the direction out of that face, in the assembled model. [0, 1, 0] prints the part upside down, [0, 0, -1] on its back. Any length but 0." },
+              "plate": { "type": "integer", "minimum": 1, "maximum": 99, "description": "The plate it goes on, from 1. Parts with the same number share it, also in several materials. When they do not all fit, the others go on another plate, and Workshop says so." }
+            }
+          }
         }
       }
     },
@@ -128,7 +155,8 @@
           "pivotM": { "$ref": "#/$defs/vec3", "description": "Required for a revolute joint: a point of its axis in the assembled model, in meters." },
           "minDeg": { "type": "number", "minimum": -178, "maximum": 178, "description": "Revolute only, in degrees. The parts are modeled at 0." },
           "maxDeg": { "type": "number", "minimum": -178, "maximum": 178, "description": "Revolute only, above `minDeg`." },
-          "defaultDeg": { "type": "number", "minimum": -178, "maximum": 178, "description": "Revolute only. Default: 0, or the limit that is nearest to it." }
+          "defaultDeg": { "type": "number", "minimum": -178, "maximum": 178, "description": "Revolute only. Default: 0, or the limit that is nearest to it." },
+          "springBackNm": { "type": "number", "exclusiveMinimum": 0, "maximum": 50, "description": "Revolute only, for a handle: what turns it back to where it rests once a `hand` lets go, in newton meters. Without it, it stays where it was left." }
         }
       }
     },
@@ -177,6 +205,26 @@
           "unit": { "type": "string" },
           "estCostEur": { "type": "number" },
           "partIds": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "lights": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "description": "Optional. The lamps of the model. Try it then has a lit and a dark room, and turns each lamp on, off, up and down. Walls of a material with `optics` shine by how thick their mesh is, and may be compared in other filaments and thicknesses; the rest throws shadows. It is an estimate, to compare designs.",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "positionM", "kelvin", "lumens"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "positionM": { "$ref": "#/$defs/vec3", "description": "Where the light comes from, in the assembled model." },
+          "kelvin": { "type": "number", "minimum": 1700, "maximum": 20000, "description": "The color: 2700 is warm, 4000 is neutral, 6500 is daylight." },
+          "lumens": { "type": "number", "exclusiveMinimum": 0, "description": "All the light it gives: a night light has 5 to 50, a bulb of 60 W has 800." },
+          "aim": { "$ref": "#/$defs/vec3", "description": "Optional. The way it looks, as an LED on its board: most of its light goes straight ahead, and none behind. `[0, 1, 0]` looks up. Without it, it shines the same all around, as a bulb." },
+          "partId": { "type": "string", "description": "Optional. The part it is in, as an LED module: the lamp moves with it, and this part does not stand in its light, unless it lets light through." },
+          "notes": { "type": "string", "description": "Shown under the lamps in Try it: say here which values are guesses." }
         }
       }
     },
@@ -251,7 +299,9 @@
       "description": "Optional. How Try it stages and tests the piece: every scenario is played in 3D with its actor, and run in the Box3D physics engine to answer PASS or FAIL.",
       "required": ["environment", "scenarios"],
       "properties": {
-        "environment": { "enum": ["grid", "bedroom", "workbench"], "description": "The scenery at first: none, a corner of a bedroom, or the top of a workbench." },
+        "environment": { "$ref": "#/$defs/environment" },
+        "places": { "type": "object", "description": "Described places by name, for an `environment` to name: a-z, 0-9, - and _.", "additionalProperties": { "$ref": "#/$defs/place" } },
+        "neutral": { "type": "string", "maxLength": 200, "description": "Why it is tried in no particular place, in one sentence that is shown on screen. A model without a described place and without a real reason is not published." },
         "scenarios": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scenario" } }
       }
     }
@@ -360,6 +410,81 @@
       "minItems": 3,
       "maxItems": 3
     },
+    "handAngles": {
+      "type": "object",
+      "description": "In degrees, from the palm to the tip: 0 is straight. The thumb starts with how far it swings in front of the palm.",
+      "properties": {
+        "thumb": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4 },
+        "index": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "middle": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "ring": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "pinky": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+      },
+      "additionalProperties": false
+    },
+    "share": { "type": "number", "minimum": 0, "maximum": 1 },
+    "hand": {
+      "type": "object",
+      "description": "A hand that really touches: its fingers stop on what they meet, and it pushes, holds and turns with a limited force. See docs/hands.md.",
+      "required": ["acts"],
+      "properties": {
+        "side": { "enum": ["right", "left"], "description": "Default: right." },
+        "scale": { "type": "number", "minimum": 0.4, "maximum": 1.5, "description": "Default: 1, a hand of 185 mm. 0.65 is a small child." },
+        "acts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 40,
+          "description": "In the order of `atS`. The first one is a `grip` or a `palm`.",
+          "items": {
+            "type": "object",
+            "required": ["atS"],
+            "properties": {
+              "atS": { "type": "number", "minimum": 0, "maximum": 60 },
+              "forS": { "type": "number", "minimum": 0.1, "maximum": 20, "description": "How long it takes." },
+              "mostN": { "type": "number", "minimum": 0.1, "maximum": 60, "description": "The most force: of the arm for an act that moves it, of each finger for one that closes them." },
+              "grip": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,39}@[1-9][0-9]{0,3}$", "description": "A way to take hold, of the library: `flat-palm@1`, `cup-handle@1`, `lever-handle@1`." },
+              "atM": { "$ref": "#/$defs/vec3", "description": "The point to hold, in the assembled model." },
+              "approach": { "$ref": "#/$defs/vec3", "description": "The way the hand goes to get there." },
+              "thumb": { "$ref": "#/$defs/vec3", "description": "The side its thumb is on, across `approach`." },
+              "moveM": { "$ref": "#/$defs/vec3", "description": "The palm goes on by this much, as it is." },
+              "palm": {
+                "type": "object",
+                "description": "The middle of the palm goes to `atM`, looking the way it `faces`.",
+                "required": ["atM", "faces", "thumb"],
+                "properties": { "atM": { "$ref": "#/$defs/vec3" }, "faces": { "$ref": "#/$defs/vec3" }, "thumb": { "$ref": "#/$defs/vec3" } },
+                "additionalProperties": false
+              },
+              "turnDeg": { "type": "number", "minimum": -180, "maximum": 180, "description": "The wrist turns about `axis`, through `aboutM` or the middle of the palm." },
+              "axis": { "$ref": "#/$defs/vec3" },
+              "aboutM": { "$ref": "#/$defs/vec3" },
+              "follow": { "type": "string", "description": "The id of a joint: the hand goes along with what it moves, to `toDeg` or `toM`." },
+              "toDeg": { "type": "number" },
+              "toM": { "type": "number" },
+              "curl": {
+                "type": "object",
+                "description": "How far fingers close: 0 is straight, 1 a fist.",
+                "properties": { "thumb": { "$ref": "#/$defs/share" }, "index": { "$ref": "#/$defs/share" }, "middle": { "$ref": "#/$defs/share" }, "ring": { "$ref": "#/$defs/share" }, "pinky": { "$ref": "#/$defs/share" } },
+                "additionalProperties": false
+              },
+              "bones": { "$ref": "#/$defs/handAngles" },
+              "release": { "const": true, "description": "Opens, and goes back the way it came." }
+            },
+            "additionalProperties": false,
+            "oneOf": [
+              { "required": ["grip", "atM", "approach", "thumb"] },
+              { "required": ["moveM"] },
+              { "required": ["palm"] },
+              { "required": ["turnDeg", "axis"] },
+              { "required": ["follow"] },
+              { "required": ["curl"] },
+              { "required": ["bones"] },
+              { "required": ["release"] }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "scenario": {
       "type": "object",
       "required": ["id", "name", "description", "actions", "assertions"],
@@ -368,10 +493,19 @@
         "name": { "type": "string", "description": "Two or three words: it is the label of a button." },
         "description": { "type": "string" },
         "actor": { "$ref": "#/$defs/actor" },
+        "hand": { "$ref": "#/$defs/hand" },
         "actions": { "type": "array", "items": { "$ref": "#/$defs/tryAction" } },
-        "assertions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/assertion" } }
+        "assertions": { "type": "array", "description": "At least one, or something in `expect`.", "items": { "$ref": "#/$defs/assertion" } },
+        "environment": { "$ref": "#/$defs/environment", "description": "Where it is played, when that is not the one of `tryIt`." },
+        "events": { "type": "array", "items": { "type": "object" }, "description": "In a described place: what happens there, as in docs/scenes.md. The model is the item `object`." },
+        "expect": { "type": "array", "items": { "type": "object" }, "description": "In a described place: what is expected there, as in docs/scenes.md." }
       },
       "allOf": [
+        {
+          "description": "A `hand` goes without an `actor`, and nothing starts the physics again while it holds something.",
+          "if": { "required": ["hand"] },
+          "then": { "not": { "required": ["actor"] }, "properties": { "actions": { "items": { "properties": { "kind": { "not": { "enum": ["set-wall", "set-load"] } } } } } } }
+        },
         {
           "description": "An `actor-clip` action needs an actor.",
           "if": { "properties": { "actions": { "contains": { "$ref": "#/$defs/isActorClip" } } } },
@@ -396,6 +530,35 @@
           }
         }
       ]
+    },
+    "environment": {
+      "type": ["string", "object"],
+      "description": "Where it is tried. `grid`: no scenery; `bedroom`: a corner of a bedroom; `workbench`: the top of a workbench; these are only drawn. A name of `places`, or `name@version` of the library. Or a place described here, where things are solid: see docs/places.md. An object with a clear use has one."
+    },
+    "place": {
+      "type": "object",
+      "description": "Either `use`, a place of the library, or a described one: the fields are those of a scene.json (docs/scenes.md), and `object`.",
+      "properties": {
+        "use": { "type": "string", "description": "`name@version`. Goes with `with`, `why` and `object` only." },
+        "with": { "type": "object", "description": "The values of its params." },
+        "name": { "type": "string" },
+        "why": { "type": "string", "maxLength": 200, "description": "What was assumed, in one sentence that is shown." },
+        "description": { "type": "string" },
+        "rights": { "type": "string" },
+        "params": { "type": "object" },
+        "room": { "type": "object" },
+        "daylight": { "type": "number", "minimum": 0, "maximum": 1 },
+        "camera": { "type": "object" },
+        "elements": { "type": "object" },
+        "items": { "type": "array", "items": { "type": "object" } },
+        "lights": { "type": "array", "items": { "type": "object" } },
+        "object": {
+          "type": "object",
+          "description": "Where the model stands: on which item, or on the `floor`, and where its bottom middle is. It is only turned about Y.",
+          "required": ["on", "atM"],
+          "properties": { "on": { "type": "string" }, "atM": { "$ref": "#/$defs/vec3" }, "turnDeg": { "$ref": "#/$defs/vec3" } }
+        }
+      }
     },
     "isActorClip": { "type": "object", "required": ["kind"], "properties": { "kind": { "const": "actor-clip" } } },
     "actor": {

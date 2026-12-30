@@ -1,5 +1,6 @@
 import { Color, DoubleSide, MeshStandardMaterial, SRGBColorSpace, Vector3, type BufferGeometry } from 'three';
-import type { Material } from '../model/assemblySchema';
+import { MOST_LIGHTS, type Material } from '../model/assemblySchema';
+import { tintOf } from '../model/lighting';
 
 const VERTEX_DECLARATIONS = /* glsl */ `
   varying vec3 vObjectPosition;
@@ -72,6 +73,14 @@ const CUT_FACE = /* glsl */ `
   }
 `;
 
+/** How bright each lamp of the model is on screen, as a color. */
+export type LampColors = { value: Color[] };
+
+/** What comes out of a wall that lets light through: `glow` has one number for each lamp. */
+const GLOW_COLOR = /* glsl */ `
+  totalEmissiveRadiance += uTint * (uLamps[0] * vGlow.x + uLamps[1] * vGlow.y + uLamps[2] * vGlow.z + uLamps[3] * vGlow.w);
+`;
+
 const axisVector = (index: number) => new Vector3().setComponent(index, 1);
 
 export const isWood = (material: Material) => /ply|wood|oak|birch|beech|pine|ash|walnut|maple/i.test(material.name);
@@ -83,7 +92,8 @@ const isPrintable = (material: Material) => /\b(PLA|PETG|ABS|ASA)\b/.test(materi
 /** Pushes the faces back a little, so that the edge lines on them do not flicker. What is inside of the wood goes back as far, or it would show through. */
 export const PUSHED_BACK = { polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 } as const;
 
-export function createPartMaterial(material: Material, geometry: BufferGeometry): MeshStandardMaterial {
+/** With `lamps`, the geometry must have a `glow`: see `wallMeshes` in `src/model/lighting.ts`. */
+export function createPartMaterial(material: Material, geometry: BufferGeometry, lamps?: LampColors): MeshStandardMaterial {
   geometry.computeBoundingBox();
   const box = geometry.boundingBox!;
   const size = box.getSize(new Vector3()).toArray();
@@ -110,6 +120,15 @@ export function createPartMaterial(material: Material, geometry: BufferGeometry)
   };
   result.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
+    if (lamps) {
+      Object.assign(shader.uniforms, { uLamps: lamps, uTint: { value: new Vector3(...tintOf(material)) } });
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec4 glow;\nvarying vec4 vGlow;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGlow = glow;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>\nvarying vec4 vGlow;\nuniform vec3 uTint;\nuniform vec3 uLamps[${MOST_LIGHTS}];`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${GLOW_COLOR}`);
+    }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${VERTEX_DECLARATIONS}`)
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvObjectPosition = position;\nvObjectNormal = normal;');
@@ -118,7 +137,7 @@ export function createPartMaterial(material: Material, geometry: BufferGeometry)
       .replace('#include <color_fragment>', `#include <color_fragment>\n${WOOD_COLOR}${LAYER_COLOR}`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>\n${CUT_FACE}`);
   };
-  result.customProgramCacheKey = () => 'workshop-part';
+  result.customProgramCacheKey = () => (lamps ? 'workshop-part-glow' : 'workshop-part');
   return result;
 }
 

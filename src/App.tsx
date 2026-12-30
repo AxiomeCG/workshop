@@ -1,14 +1,19 @@
-import { ChevronDown, ChevronsUpDown, ChevronUp, Contrast, Plug, RotateCcw } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Contrast, Plug, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEMOS } from './demos';
 import type { LiveSession } from './cad/classcadBridge';
-import { isLaserCut, isPrinted, jointTarget, printedParts, type ActorClip, type TryAction, type TryScenario } from './model/assemblySchema';
+import { isLaserCut, isPrinted, jointTarget, printedParts, type ActorClip, type PrinterId, type TryAction, type TryScenario } from './model/assemblySchema';
 import { isWallStage, resolveTimeline, scheduleStage } from './model/buildTimeline';
 import { DEFAULT_TIER, hasJoineryTiers, joineryFacts, withJoinery, type JoineryTierId } from './model/joineryTiers';
 import { loadAssembly, type Assembly } from './model/loadAssembly';
+import { handEndS } from './model/handScript';
+import { handFor, placeFor } from './model/loadPlace';
+import { warmHand } from './physics/box3dWorld';
+import type { LoadedScene } from './model/loadScene';
 import { findSavings } from './model/costOptimizer';
 import { boardOf, planCuts, sidesMm } from './model/cutPlan';
-import { clockOfLayer, layerCount, PRINTERS, printReadout } from './model/printing';
+import { clockOfLayer, PRINTERS, printReadout } from './model/printing';
+import { planPlates } from './model/printPlates';
 import { LASER_S, laserReadout, MACHINES } from './model/laserCutting';
 import { downloadLaserSvg } from './model/laserSvg';
 import { AUTOPLAY_INTERVAL_MS } from './model/stepAnimation';
@@ -16,7 +21,7 @@ import { downloadStl } from './model/stlExport';
 import { formatLength, formatSize, STORES, type Store } from './model/storeCatalog';
 import { openInRoom } from './model/usdzExport';
 import { WALL_S, withWall, type AnchorPick } from './model/wallMount';
-import { runCrowdTest } from './physics/crowdTest';
+import { runCrowdTest, whatVaries } from './physics/crowdTest';
 import { movingPartsAbove, pushShareOf, TEST_LOAD_KG, type PushDirection } from './physics/physicsSetup';
 import { runDesignChecks } from './physics/scenarioRunner';
 import { checkWall } from './physics/wallAnchorPhysics';
@@ -37,10 +42,15 @@ import type { LaserControls } from './ui/LaserPanel';
 import { Logo } from './ui/Logo';
 import { PrepCutsPanel } from './ui/PrepCutsPanel';
 import type { PrintControls } from './ui/PrintPanel';
+import { PlaceCard } from './ui/PlaceCard';
+import { ProjectPicker } from './ui/ProjectPicker';
+import { SceneWorkspace } from './ui/SceneWorkspace';
 import { useTheme } from './ui/theme';
 import { TryDock } from './ui/TryDock';
 import type { WallBuild } from './ui/WallControls';
 import { LoadHud, TryPanel } from './ui/TryPanel';
+import { useLighting } from './ui/useLighting';
+import { followBuild, isGone, openScene, revisionOf } from './ui/sceneOfBuild';
 
 const TABS = [
   { id: 'build', label: 'Build it' },
@@ -72,8 +82,20 @@ function inviteOfPage(): string {
 /** A page opened with `?build=…` shows what `workshop_publish` put on this server under that name. */
 const BUILD_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
-async function openBuild(name: string): Promise<Assembly> {
-  if (!BUILD_NAME.test(name)) return { ...(await DEMOS[0]!.load()), notice: 'The address asks for a build with a name that is not valid.' };
+type Build = { model: Assembly | null; scene: LoadedScene | null; notice?: string; /** It has no model any more, only a scene. */ alone?: boolean };
+
+/** A build is a model, a scene, or both. */
+async function openBuild(name: string): Promise<Build> {
+  if (!BUILD_NAME.test(name)) return { model: { ...(await DEMOS[0]!.load()), notice: 'The address asks for a build with a name that is not valid.' }, scene: null };
+  const folder = `/builds/${name}/`;
+  const found = await openScene(folder);
+  if (!found) return { model: await openModel(name), scene: null };
+  const model = await loadAssembly(`${folder}assembly.json`);
+  if (model.source === 'bundle') return { model, scene: found.scene, notice: found.notice };
+  return { model: null, scene: found.scene, notice: found.notice, alone: await isGone(folder, 'assembly.json') };
+}
+
+async function openModel(name: string): Promise<Assembly> {
   const loaded = await loadAssembly(`/builds/${name}/assembly.json`);
   return loaded.source === 'bundle' ? loaded : { ...loaded, notice: `The build “${name}” could not be opened. ${loaded.notice ?? ''}`.trim() };
 }
@@ -90,8 +112,16 @@ export function App() {
   const [showLive, setShowLive] = useState(false);
   /** Counts what was asked for: only the last one is shown, whichever arrives first. */
   const asked = useRef(0);
+  /** The scene of the build, and what is wrong with a newer one. It may have a model next to it, or none. */
+  const [scene, setScene] = useState<LoadedScene | null>(null);
+  const [sceneNotice, setSceneNotice] = useState<string>();
+  /** Of the build on screen. It is asked for first: what is published while the build is read is then seen as newer. */
+  const revision = useRef<string | null>(null);
+  const [mode, setMode] = useState<'scene' | Tab>('build');
   const open = useCallback((opened: Assembly, id: string | null) => {
     asked.current++;
+    setScene(null);
+    setMode('build');
     setAssembly(opened);
     setDemoId(id);
     setLoadSeq((n) => n + 1);
@@ -110,10 +140,45 @@ export function App() {
     if (build === null) void openDemo(DEMOS[0]!.id);
     else {
       const mine = ++asked.current;
-      void openBuild(build).then((loaded) => mine === asked.current && open(loaded, null));
+      const first = BUILD_NAME.test(build) ? revisionOf(`/builds/${build}/`).then((found) => void (revision.current = found)) : Promise.resolve();
+      void first.then(() => openBuild(build)).then(({ model, scene: made, notice }) => {
+        if (mine !== asked.current) return;
+        if (model) open(model, null);
+        if (!made && !notice) return;
+        setScene(made);
+        setSceneNotice(notice);
+        setMode('scene');
+      });
     }
     return () => void asked.current++;
   }, [openDemo, open]);
+
+  // What is published again is shown at once, whichever of its files has changed. The tab stays.
+  const buildName = new URLSearchParams(window.location.search).get('build');
+  const followed = buildName !== null && BUILD_NAME.test(buildName) && (mode === 'scene' ? scene !== null : demoId === null && assembly?.source === 'bundle');
+  useEffect(() => {
+    if (!followed) return;
+    return followBuild(`/builds/${buildName}/`, revision, () => {
+      const mine = ++asked.current;
+      void openBuild(buildName!).then(({ model, scene: made, notice, alone }) => {
+        if (mine !== asked.current) return;
+        // One that is broken does not take the place of one that works.
+        if (made) setScene(made);
+        setSceneNotice(notice);
+        if (!made && !notice) {
+          setScene(null);
+          setMode((now) => (now === 'scene' ? 'build' : now));
+        }
+        if (alone) {
+          setAssembly(null);
+          setMode('scene');
+        }
+        if (!model) return;
+        setAssembly((now) => (model.source === 'bundle' || !now ? model : { ...now, notice: model.notice }));
+        if (model.source === 'bundle') setLoadSeq((n) => n + 1);
+      });
+    });
+  }, [followed, buildName]);
 
   // A session that is replaced, or left behind when the app goes away, is closed.
   useEffect(() => () => void session?.disconnect(), [session]);
@@ -122,12 +187,19 @@ export function App() {
 
   return (
     <>
-      {assembly ? (
+      {mode === 'scene' && scene ? (
+        <SceneWorkspace scene={scene} notice={sceneNotice} onDemo={(id) => void openDemo(id)} tabs={assembly && <Tabs current="scene" withScene onTab={setMode} />} />
+      ) : mode === 'scene' ? (
+        <p className="loading scene-problem" role="alert">{sceneNotice}</p>
+      ) : assembly ? (
         // A new model starts from a clean state, even when its manifest shares an id with the previous one.
         <Workspace
           key={`${assembly.manifest.id}:${assembly.source}:${loadSeq}`}
           assembly={assembly}
           demoId={demoId}
+          firstTab={mode}
+          onTab={setMode}
+          onScene={scene ? () => setMode('scene') : undefined}
           onDemo={(id) => void openDemo(id)}
           live={live}
           onLeaveLive={() => setShowLive(false)}
@@ -159,9 +231,26 @@ export function App() {
   );
 }
 
+/** The modes. A scene next to a model comes first. */
+function Tabs({ current, withScene, onTab }: { current: Tab | 'scene'; withScene: boolean; onTab: (tab: Tab | 'scene') => void }): ReactNode {
+  return (
+    <nav className="tabs" aria-label="Modes">
+      {[...(withScene ? [{ id: 'scene', label: 'Scene' } as const] : []), ...TABS].map(({ id, label }) => (
+        <button key={id} type="button" aria-current={current === id ? 'page' : undefined} onClick={() => onTab(id)}>
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
 type WorkspaceProps = {
   assembly: Assembly;
   demoId: string | null;
+  firstTab: Tab;
+  onTab: (tab: Tab) => void;
+  /** For a model with a scene next to it. */
+  onScene?: () => void;
   onDemo: (id: string) => void;
   live: LiveSession | null;
   onLeaveLive: () => void;
@@ -169,7 +258,7 @@ type WorkspaceProps = {
   onConnect: () => void;
 };
 
-function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connected, onConnect }: WorkspaceProps) {
+function Workspace({ assembly: drawn, demoId, firstTab, onTab, onScene, onDemo, live, onLeaveLive, connected, onConnect }: WorkspaceProps) {
   /** How the boards are held together: the model as it was drawn, or with other hardware. */
   const [tier, setTier] = useState<JoineryTierId>(DEFAULT_TIER);
   /** For a piece that hangs on a wall: which one. It changes the anchors, the last step and what to buy. */
@@ -181,7 +270,7 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
   const { manifest } = assembly;
   const hasTiers = useMemo(() => hasJoineryTiers(drawn.manifest), [drawn]);
   const [theme, toggleTheme] = useTheme();
-  const [tab, setTab] = useState<Tab>('build');
+  const [tab, setTab] = useState<Tab>(firstTab);
   const [panelOpen, setPanelOpen] = useState(true);
   const [viewResetKey, setViewResetKey] = useState(0);
   const [cameraMoved, setCameraMoved] = useState(false);
@@ -196,9 +285,12 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
   const [saving, setSaving] = useState(false);
   const saved = saving ? savings : null;
   const plan = saved?.plan ?? wholePlan;
-  const timeline = useMemo(() => resolveTimeline(manifest, plan), [manifest, plan]);
-  const stageOfStep = (index: number) => timeline.findIndex(({ step }) => step !== undefined && step === manifest.steps[index]?.step);
   const printed = isPrinted(manifest);
+  const { printSpec } = manifest;
+  const [printer, setPrinter] = useState(printSpec?.printer ?? 'bambu-a1');
+  const prints = useMemo(() => (printed ? planPlates(drawn, printer) : undefined), [drawn, printed, printer]);
+  const timeline = useMemo(() => resolveTimeline(manifest, plan, prints), [manifest, plan, prints]);
+  const stageOfStep = (index: number) => timeline.findIndex(({ step }) => step !== undefined && step === manifest.steps[index]?.step);
   const lasered = isLaserCut(manifest);
   // It opens on the first step of the guide; the bar goes back to the boards. A print begins with its plate, a laser with its bed.
   const [stageId, setStageIndex] = useState(() => (printed || lasered ? 0 : Math.max(0, stageOfStep(0))));
@@ -211,11 +303,11 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
   const stageClock = useRef(0);
   const [heldS, setHeldS] = useState<number | null>(null);
   const stepIndex = Math.max(0, manifest.steps.findIndex(({ step }) => step === stage?.step));
-  const setStage = (index: number) => {
+  const setStage = (index: number, stages = timeline.length) => {
     setSeek(null);
     setHeldS(null);
     setGroup(0);
-    setStageIndex(Math.min(timeline.length - 1, Math.max(0, index)));
+    setStageIndex(Math.min(stages - 1, Math.max(0, index)));
   };
   const setStepIndex = (index: number) => setStage(stageOfStep(index));
   /** The whole build, stage after stage. */
@@ -248,15 +340,25 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
   }, [filming, tab, stageIndex, lastStage, schedule, fromS]);
 
   // 3D print
-  const { printSpec } = manifest;
-  const [printer, setPrinter] = useState(printSpec?.printer ?? 'bambu-a1');
-  const [layer, setLayer] = useState(0);
-  const layers = printed ? layerCount(Math.max(...printedParts(manifest).map(({ dimensionsMm }) => dimensionsMm.y)), printSpec!) : 0;
-  const print: PrintControls | undefined = printed
+  const [layerTold, setLayer] = useState(0);
+  const layers = stage?.plate?.layers ?? 0;
+  /** The 3D view tells it a frame after the plate has changed. */
+  const layer = Math.min(layerTold, layers);
+  const changePrinter = (next: PrinterId) => {
+    setPlaying(false);
+    setFilming(false);
+    setPrinter(next);
+    // Another printer may take more plates, or fewer: the same one, or the last.
+    const stages = resolveTimeline(manifest, plan, planPlates(drawn, next));
+    setStage(stages.findLastIndex(({ phase, plate }) => phase === stage?.phase && (plate?.number ?? 0) <= (stage.plate?.number ?? 0)), stages.length);
+  };
+  const print: PrintControls | undefined = prints
     ? {
         spec: printSpec!,
         printer,
-        onPrinter: setPrinter,
+        onPrinter: changePrinter,
+        plan: prints,
+        onPlate: (number) => goToStage(timeline.findIndex(({ phase, plate }) => phase === stage?.phase && plate?.number === number)),
         layer,
         total: layers,
         onLayer: (next) => {
@@ -265,7 +367,11 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
           setHeldS(clockOfLayer(next, layers));
           setLayer(next);
         },
-        onDownload: () => printedParts(manifest).forEach((part) => downloadStl(manifest.id, part, assembly.geometries.get(part.id)!)),
+        onDownload: (plate) => {
+          const turns = new Map(prints.plates.flatMap(({ parts }) => parts.map(({ part, turn }) => [part.id, turn])));
+          const parts = plate ? plate.parts.map(({ part }) => part) : printedParts(manifest);
+          parts.forEach((part) => downloadStl(manifest.id, part, assembly.geometries.get(part.id)!, turns.get(part.id)));
+        },
       }
     : undefined;
   const { label: printerLabel, widthMm, depthMm } = PRINTERS[printer];
@@ -330,7 +436,7 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
 
   const readout =
     stage?.phase === 'laser-cut' ? laserReadout(progress, laserSpec!) : stage?.phase === 'laser-bed' ? `${MACHINES[machine].label} · ${laserSpec!.bedMm.join(' × ')} mm` :
-    stage?.phase === 'print-layers' ? printReadout(layer, layers, printSpec!) : stage?.phase === 'print-bed' ? `${printerLabel} · ${widthMm} × ${depthMm} mm` : undefined;
+    stage?.phase === 'print-layers' ? printReadout(layer, layers, printSpec!, prints!.plates.length) : stage?.phase === 'print-bed' ? `${printerLabel} · ${widthMm} × ${depthMm} mm` : undefined;
 
   // Each stage of the guide is read from its title.
   const panelContent = useRef<HTMLDivElement>(null);
@@ -415,6 +521,7 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
   const [push, setPush] = useState<Push | null>(null);
   const [resetKey, setResetKey] = useState(0);
   const [tiltDeg, setTiltDeg] = useState(0);
+  const [held, setHeld] = useState(false);
   const zone = manifest.loadZones.find((candidate) => candidate.id === zoneId);
   // The drawer is taken out as soon as the shelf below it is chosen, not when a weight falls on it.
   const removed = useMemo(() => (zone ? movingPartsAbove(manifest, zone) : new Set<string>()), [manifest, zone]);
@@ -452,9 +559,11 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
     foley.current?.play('knock');
   };
 
+  const lighting = useLighting(assembly, tab === 'try');
+
   const { tryIt } = manifest;
-  const [room, setRoom] = useState(tryIt !== undefined && tryIt.environment !== 'grid');
   const [pins, setPins] = useState(true);
+  const [room, setRoom] = useState(tryIt !== undefined && (tryIt.scenarios[0]!.environment ?? tryIt.environment) !== 'grid');
   const [sound, setSound] = useState(false);
   const foley = useRef<Foley>(null);
   useEffect(
@@ -500,6 +609,11 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
 
   // The scenarios of the manifest: the first one is on stage, and plays when it is chosen.
   const [scenario, setScenario] = useState(tryIt?.scenarios[0]);
+  /** Where the scenario is played: a described place, or a scenery of the app. */
+  const described = useMemo(() => placeFor(joined, scenario), [joined, scenario]);
+  const scenery = scenario?.environment ?? tryIt?.environment;
+  const place = room && !mounted ? described : null;
+  const hand = useMemo(() => handFor(joined, scenario), [joined, scenario]);
   const [actorOn, setActorOn] = useState(true);
   /** What the actor does now; null is how the scenario first shows it. */
   const [clip, setClip] = useState<ActorClip | null>(null);
@@ -535,12 +649,49 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
     // Another scenario may be on stage by now.
     if (crowdOf.current === scenario) setCrowd(shown);
   };
+  /** What a hand will touch is cut before it comes: a fine mesh takes a second or two. */
+  const cutting = useRef<AbortController | null>(null);
+  const [readying, setReadying] = useState(false);
+  useEffect(() => () => cutting.current?.abort(), []);
+  // Also ahead of time, while the user looks around. The one that is asked for goes first.
+  const ahead = useRef<AbortController | null>(null);
+  useEffect(() => {
+    if (tab !== 'try') return;
+    const { signal } = (ahead.current = new AbortController());
+    void (async () => {
+      for (const one of tryIt?.scenarios ?? []) {
+        const next = handFor(joined, one);
+        if (next && !signal.aborted) await warmHand(joined, next, placeFor(joined, one), signal);
+      }
+    })();
+    return () => ahead.current?.abort();
+  }, [tab, joined, tryIt]);
+  const stopReadying = () => {
+    cutting.current?.abort();
+    cutting.current = null;
+    setReadying(false);
+  };
   const playScenario = (next: TryScenario) => {
+    stopReadying();
+    const waiting = handFor(joined, next);
+    if (!waiting) return startScenario(next);
+    ahead.current?.abort();
+    const { signal } = (cutting.current = new AbortController());
+    setReadying(true);
+    void warmHand(joined, waiting, placeFor(joined, next), signal).then(() => {
+      if (signal.aborted) return;
+      stopReadying();
+      start.current(next);
+    });
+  };
+  const startScenario = (next: TryScenario) => {
     setScenario(next);
     if (next !== scenario) {
       crowdOf.current = undefined;
       setCrowd({ state: 'idle' });
     }
+    // It is tried in its own place, also when the room was taken away.
+    if (tryIt!.scenarios.some(({ environment }) => environment !== undefined) || placeFor(joined, next)) setRoom((next.environment ?? tryIt!.environment) !== 'grid');
     setClip(null);
     changeLoad(0);
     setOpenings({});
@@ -558,10 +709,13 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
     setCameraMoved(false);
     setFilm({
       moves: next.actions.map((action) => ({ atS: action.atS, run: () => perform(action, next) })),
-      endS: Math.max(0, ...next.actions.map(({ atS }) => atS)) + AFTER_S,
+      endS: Math.max(0, ...next.actions.map(({ atS }) => atS), ...(next.events ?? []).map((event) => event.atS + ('forS' in event ? (event.forS ?? 0) : 0)), next.hand ? handEndS(next.hand) : 0) + AFTER_S,
       scenario: true,
     });
   };
+
+  const start = useRef(startScenario);
+  start.current = startScenario;
 
   const viewInRoom = (now?: Record<string, number>) => openInRoom(joined, manifest.id, now);
 
@@ -578,6 +732,7 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
   const byHand =
     <Args extends unknown[]>(action: (...args: Args) => void) =>
     (...args: Args) => {
+      stopReadying();
       setFilm(null);
       action(...args);
     };
@@ -616,7 +771,10 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
             kind: 'try', resetKey, loadKg, zone, heatmap: heatmap && loadKg > 0, removed, openings, push, room,
             // Nothing to press while a scenario plays.
             pins: pins && !film?.scenario,
-            environment: tryIt?.environment,
+            environment: scenery,
+            place,
+            script: film?.scenario ? scenario : undefined,
+            hand,
             actor: actorOn ? (scenario?.actor ?? null) : null,
             clip: clip ?? undefined,
             onToggleJoint: byHand((jointId) => slide(() => toggleJoint(jointId))),
@@ -628,7 +786,9 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
             }),
             onPushFromSide: byHand(() => shove('side', pushShareOf(manifest))),
             onTilt: setTiltDeg,
+            onHeld: setHeld,
             wall: mounted,
+            lamps: lighting?.lamps,
             fallen,
             onPullOut: () => {
               setFallen(true);
@@ -661,41 +821,25 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
           <Logo />
           <h1>workshop</h1>
         </div>
-        <label className="model-name" title={manifest.subtitle}>
-          <span className={assembly.source === 'built-in' && !live ? 'dot' : 'dot on'} aria-hidden="true" />
-          <span className="demo-name">{live ? live.name : manifest.name}</span>
-          <ChevronsUpDown aria-hidden="true" />
-          {/* Over the name, and not seen: the phone and the keyboard get the list they know. */}
-          <select aria-label="Project" value={live || !demoId ? '' : demoId} onChange={(event) => onDemo(event.target.value)}>
-            {(live || !demoId) && (
-              <option value="" disabled>
-                {live ? live.name : manifest.name}
-              </option>
-            )}
-            {DEMOS.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <nav className="tabs" aria-label="Modes">
-          {TABS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              aria-current={tab === id ? 'page' : undefined}
-              onClick={() => {
-                setTab(id);
-                setFilm(null);
-                setPreviewId(null);
-                onLeaveLive();
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
+        <ProjectPicker
+          name={live ? live.name : manifest.name}
+          title={manifest.subtitle}
+          on={assembly.source !== 'built-in' || live !== null}
+          demoId={live ? null : demoId}
+          onDemo={onDemo}
+        />
+        <Tabs
+          current={tab}
+          withScene={onScene !== undefined}
+          onTab={(id) => {
+            if (id === 'scene') return onScene?.();
+            setTab(id);
+            onTab(id);
+            setFilm(null);
+            setPreviewId(null);
+            onLeaveLive();
+          }}
+        />
         <button type="button" className="button connect" aria-label="Connect ClassCAD" onClick={onConnect}>
           <Plug aria-hidden="true" />
           <span>{connected ? 'ClassCAD connected' : 'Connect ClassCAD'}</span>
@@ -742,7 +886,11 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
             onShake={byHand(() => shove('shake'))}
             onRestart={restart}
             room={room}
-            onRoom={setRoom}
+            onRoom={(on) => {
+              setRoom(on);
+              // The physics has no place either.
+              if (described) restart();
+            }}
             sound={sound}
             onSound={changeSound}
             pins={pins}
@@ -770,7 +918,7 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
         />
       )}
       {tab === 'try' && !live && (
-        <LoadHud manifest={manifest} zone={zone} loadKg={loadKg} heatmap={heatmap} tiltDeg={tiltDeg} results={checks.state === 'done' ? checks.results : null} anchors={anchors} fallen={fallen} />
+        <LoadHud manifest={manifest} zone={zone} loadKg={loadKg} heatmap={heatmap} tiltDeg={tiltDeg} held={held} results={checks.state === 'done' ? checks.results : null} anchors={anchors} fallen={fallen} />
       )}
 
       <aside className={panelOpen ? 'panel' : 'panel closed'} aria-label={TABS.find(({ id }) => id === tab)!.label}>
@@ -855,10 +1003,13 @@ function Workspace({ assembly: drawn, demoId, onDemo, live, onLeaveLive, connect
                     onPlay={playScenario}
                     checks={checks}
                     onRun={() => void runChecks()}
-                    crowd={<CrowdTest crowd={crowd} onRun={() => void runCrowd()} />}
+                    readying={readying}
+                    crowd={<CrowdTest crowd={crowd} onRun={() => void runCrowd()} varies={whatVaries(joined, scenario)} hand={scenario.hand !== undefined} />}
                   />
                 )
               }
+              place={place && <PlaceCard manifest={manifest} place={place} scenario={scenario} />}
+              lighting={lighting?.controls}
               manifest={manifest}
               joints={joints}
               openings={openings}
