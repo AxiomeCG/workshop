@@ -5,8 +5,9 @@
  */
 import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
+import { camCurve } from '../../model/camCurve';
 import { buildScene } from '../../model/loadScene';
-import { parseScene } from '../../model/sceneFile';
+import { parseScene, type Cam } from '../../model/sceneFile';
 import { loadBox3D } from '../box3dWorld';
 import { createScenePlay, runScene, type ScenePlay, type SceneReport } from '../scenePlay';
 
@@ -36,7 +37,7 @@ const pivot = (id: string, more: object = {}) => ({ id, pivot: id, axis: [0, 1, 
 const slide = (id: string, more: object = {}) => ({ id, slide: id, axis: [1, 0, 0], ...more });
 const upright = { axis: [0, 1, 0] };
 /** Up by 20 mm in half a turn, and down again. In the middle of its way, it goes by 0.03 / π m for a radian. */
-const CAM = [[0, 0], [180, 0.02]];
+const CAM: Cam = [[0, 0], [180, 0.02]];
 
 describe('what turns and slides', () => {
   it('is where a train of gears, a screw and a pivot on a pivot put it', async () => {
@@ -197,6 +198,44 @@ describe('a play that ends by itself', () => {
     const report = await run({ durationS: 1.4, items: [cube()], joints: [pivot('a', { motor: { mostNm: 0.1 } })], events: [{ atS: 1.1, drive: 'a', speedDegS: 90 }] });
     expect(jointOf(report).end).toBeCloseTo(27, 0);
     expect(report.atRest).toBe(false);
+  });
+});
+
+describe('what is set going and left alone', () => {
+  // Nothing holds it back and nothing drives it: what is in it stays the same, and so its speed is known wherever it is.
+  const turns = (now: ScenePlay, id: string) => now.jointValue(id) / (2 * Math.PI);
+  /** How many turns it makes in a time, out of how much heavier it is at each angle than at the start. */
+  const turnsIn = (seconds: number, startDegS: number, heavier: (angle: number) => number) => {
+    const count = 20_000;
+    const turn = (_: unknown, k: number) => Math.sqrt(heavier(((k + 0.5) * 2 * Math.PI) / count));
+    return (seconds * startDegS) / 360 / (Array.from({ length: count }, turn).reduce((sum, one) => sum + one, 0) / count);
+  };
+  const inertia = (0.1 * 0.02 ** 2) / 6;
+  /** Turns a cube about Y, or about Z, without a push to its middle. */
+  const spin = (id: string, degS: number, about: 'y' | 'z') => [1, -1].map((side) => ({ atS: 0, push: id, atM: [side * 0.01, 0, 0], impulseNs: about === 'y' ? [0, 0, (-side * inertia * degS * RAD) / 0.02] : [0, (side * inertia * degS * RAD) / 0.02, 0] }));
+
+  it.each([360, 1440])('turns with a weight on a cam as the formula says, from %d° a second', async (degS) => {
+    const now = await play({ items: [cube(), cube('b', [0.1, 1, 0], { massKg: 0.5 }), cube('c', [0.5, 1, 0])], joints: [pivot('a'), slide('b', { follows: { joint: 'a', cam: CAM } }), pivot('c')], events: [...spin('a', degS, 'y'), ...spin('c', degS, 'y')] });
+    until(now, 10);
+    const { slope } = camCurve(CAM);
+    const wanted = turnsIn(10, degS, (angle) => 1 + (0.5 * (slope(angle / RAD) / RAD) ** 2) / inertia);
+    expect(turns(now, 'a') / wanted).toBeCloseTo(1, 2);
+    // What turns next to it goes on as if it were alone.
+    expect(turns(now, 'c')).toBeCloseTo(degS / 36, 2);
+    now.destroy();
+  });
+
+  it('turns with a rod and a piston as the formula says', async () => {
+    const [crankM, rodM, pistonKg, degS] = [0.02, 0.08, 0.1, 1080];
+    const now = await play({
+      items: [cube(), { id: 'rod', body: 'free', massKg: 0.001, atM: [crankM, 1, 0.02], shapes: [{ box: [rodM, 0.006, 0.004], atM: [rodM / 2, 0, 0] }] }, cube('piston', [crankM + rodM, 1, 0.04])],
+      joints: [pivot('a', { axis: [0, 0, 1] }), { id: 'pin', pivot: 'rod', on: 'a', axis: [0, 0, 1] }, slide('piston'), { id: 'wrist', pivot: 'rod', on: 'piston', axis: [0, 0, 1], atM: [rodM, 0, 0] }], events: spin('a', degS, 'z'),
+    });
+    until(now, 10);
+    const pulls = (angle: number) => crankM * Math.sin(angle) * (1 + (crankM * Math.cos(angle)) / Math.sqrt(rodM ** 2 - (crankM * Math.sin(angle)) ** 2));
+    // The rod weighs 1 g, and is left out.
+    expect(turns(now, 'a') / turnsIn(10, degS, (angle) => 1 + (pistonKg * pulls(angle) ** 2) / inertia)).toBeCloseTo(1, 1);
+    now.destroy();
   });
 });
 

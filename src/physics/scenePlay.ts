@@ -62,8 +62,8 @@ const TOUCH_M = 0.005;
 const MOVING_MS = 0.02;
 /** With joints, all is at rest once nothing has gone farther than this for so long. Box3D would let a slow crank fall asleep while it turns. */
 const STILL = { forS: 0.5, m: 2e-4, deg: 0.2 };
-/** Of a motor that stalls: how near it is to the most it gives, and how much of its speed is left. */
-const STALLS = { effort: 0.98, speed: 0.02 };
+/** Of a motor that stalls: how near it is to the most it gives, and how much of the way that it was told to go it still goes, there and back or not. */
+const STALLS = { effort: 0.98, way: 0.02 };
 /** A joint whose halves come farther apart than this has a load that it cannot take: what it does then says little. */
 const APART_M = 0.002;
 
@@ -369,7 +369,9 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
         return { body: mover.body, moves: { massKg: mover.massKg, upright: mover.item.upright ?? false, held: () => mover.held, weigh } };
       });
     }
-    const seen = (id: string) => ({ body: bodyOf(id), place: () => mechanism?.place(id) ?? ofBody(bodyOf(id)) });
+    // The floor is counted from the origin of the scene, and not from the middle of its body.
+    const ground = poseIn({ position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } });
+    const seen = (id: string) => ({ body: bodyOf(id), place: () => (id === FLOOR ? ground : (mechanism?.place(id) ?? ofBody(bodyOf(id)))) });
     for (const trace of traces) inks.set(trace.id, createInk(trace, seen(trace.by), seen(trace.on), solids.filter(({ id }) => id === trace.on).map(({ shape }) => shape)));
   } catch (error) {
     free();
@@ -538,19 +540,24 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     }
   };
 
-  /** Where all was a moment ago, and whether it is still there. */
-  let mark: { steps: number; poses: Map<string, Pose> } | null = null;
+  /** Where all was a moment ago, and whether it has been there ever since. */
+  let mark: { steps: number; poses: Map<string, Pose>; still: boolean } | null = null;
   let quiet = false;
   const settle = () => {
-    if (!mechanism || (mark && (steps - mark.steps) * STEP_S < STILL.forS - STEP_S / 2)) return;
+    if (!mechanism) return;
     const poses = new Map([...movers].map(([id, { body }]) => [id, ofBody(body)]));
-    const last = mark?.poses;
-    quiet = last !== undefined && [...poses].every(([id, { position, rotation }]) => {
-      const { position: p, rotation: q } = last.get(id)!;
-      const turned = 2 * Math.acos(Math.min(1, Math.abs(q.x * rotation.x + q.y * rotation.y + q.z * rotation.z + q.w * rotation.w)));
-      return Math.hypot(position.x - p.x, position.y - p.y, position.z - p.z) < STILL.m && (turned * 180) / Math.PI < STILL.deg;
-    });
-    mark = { steps, poses };
+    if (mark) {
+      // At every step: what swings or turns may be back where it was after a while.
+      mark.still &&= [...poses].every(([id, { position, rotation }]) => {
+        const { position: p, rotation: q } = mark!.poses.get(id)!;
+        const turned = 2 * Math.acos(Math.min(1, Math.abs(q.x * rotation.x + q.y * rotation.y + q.z * rotation.z + q.w * rotation.w)));
+        return Math.hypot(position.x - p.x, position.y - p.y, position.z - p.z) < STILL.m && (turned * 180) / Math.PI < STILL.deg;
+      });
+      quiet &&= mark.still;
+      if ((steps - mark.steps) * STEP_S < STILL.forS - STEP_S / 2) return;
+    }
+    quiet = mark !== null && mark.still;
+    mark = { steps, poses, still: true };
   };
   const atRest = () => moves.length === 0 && (mechanism ? quiet && !mechanism.held() : world.getAwakeBodyCount() === 0);
   const done = () => {
@@ -590,13 +597,13 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     const turns = result.unit === 'degrees';
     if ('check' in one) {
       const { most, told: asked } = result.motor!;
-      const { effort, speed } = mechanism!.lately(one.joint);
-      const [force, pace] = turns ? [' N·m', '°/s'] : [' N', ' m/s'];
-      const stalls = asked !== 0 && effort >= STALLS.effort * most && Math.abs(speed) <= STALLS.speed * Math.abs(asked);
-      const digits = turns ? 1 : 3;
+      const { effort, went, toGo } = mechanism!.lately(one.joint);
+      const force = turns ? ' N·m' : ' N';
+      const stalls = asked !== 0 && effort >= STALLS.effort * most && went <= STALLS.way * toGo;
+      const far = (value: number) => (turns ? `${rounded(value, 1)}°` : lengthIn({}, value).measured);
       return {
         label: one.label ?? `${name} stalls`, status: stalls ? 'PASS' : 'FAIL', source: 'physics', wanted: `over the last half second, its motor gives its ${most}${force} and does not move it`,
-        measured: asked === 0 ? 'its motor is told to stand still at the end' : `${rounded(effort, 4)}${force} of ${most}, and ${rounded(speed, digits)}${pace} of the ${rounded(asked, digits)} it was told`,
+        measured: asked === 0 ? 'its motor is told to stand still at the end' : `${rounded(effort, 4)}${force} of ${most}, and it went ${far(went)} of the ${far(toGo)} that it was told to go`,
       };
     }
     const travel = one.measure === 'travelDeg' || one.measure === 'travelM';
@@ -665,6 +672,8 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
 
   return {
     before() {
+      // A line begins where its point is from the start, and not a part of a step later.
+      if (steps === 0) for (const ink of inks.values()) ink.draw();
       for (const [joint, atS] of stops) {
         if (atS > nowS() + STEP_S / 2) continue;
         mechanism!.tell(joint, 0);

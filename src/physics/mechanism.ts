@@ -38,8 +38,10 @@ const AT_STOP = 1e-4;
 const AS_TOLD = 0.01;
 /** Something really meets what it is near when that changes how the mechanism goes by this share. Less comes from how Box3D counts. */
 const MEETS = 1e-3;
-/** What goes round too fast for the parts of a step would win this much in one of them, and then without end. */
+/** When what carries parts turns with them, they may win this much in a part of a step, and what it gives them. */
 const WINS = 1.001;
+/** What goes round in a loop, and would lose more than this share of what is in it from one place to the next, is stuck there. */
+const JAMS = 0.9;
 /** Nothing here goes that fast, in radians or meters for a second, unless what was worked out is wrong. */
 const WILD = 1e4;
 /** In a loop, to turn by 1 radian counts as much as to go this far. */
@@ -101,8 +103,8 @@ export type Mechanism = {
   value(id: string): number;
   /** Where its joints have an item: where it is seen, and measured. Without one for what no joint moves. */
   place(id: string): Pose | undefined;
-  /** What the motor of a joint gave over the last half second, and how fast it went, in the units of the results. */
-  lately(id: string): { effort: number; speed: number };
+  /** What the motor of a joint gave over all of the last half second, how far apart the ends of its way were, and how far it was told to go, in the units of the results. */
+  lately(id: string): { effort: number; went: number; toGo: number };
   results(): JointResult[];
   /** Gives back its handles. The world goes first. */
   free(): void;
@@ -313,8 +315,13 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     }
     return all;
   };
-  /** Twice what is in all that goes. Only what pushes changes it. */
-  const energy = (): number => product(speeds, times(masses, speeds, free.length));
+  /** Twice what is in each set of parts that feel each other, as they go. Only what pushes changes it. */
+  const energies = (): Map<Set<Part>, number> => {
+    const pushed = times(masses, speeds, free.length);
+    const all = new Map<Set<Part>, number>();
+    free.forEach(({ part }, i) => all.set(near.get(part)!, (all.get(near.get(part)!) ?? 0) + speeds[i]! * pushed[i]!));
+    return all;
+  };
   /** Tells Box3D where each part is, and how it goes. */
   const write = () => {
     // Box3D would never come back from a place that is not a number, and the page would freeze.
@@ -541,7 +548,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
 
       const last = moving.map((part) => ({ ways: part.ways, had: knock(part, part.now), has: knock(part, sum([part.carried, 1], [along(part, speeds), 1])) }));
       const before = axles.map(({ value }) => value);
-      const had = energy();
+      const had = energies();
       goOn(far);
       stand();
       if (loops) {
@@ -550,15 +557,20 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         for (const axle of closing) axle.apart = Math.max(axle.apart, axle.measure().go.length());
         speeds = plus(speeds, times(loops.back, times(loops.rows, speeds, free.length), loops.apart.length), -1);
       }
-      // As the parts turn about each other, what they have in them takes other speeds. Taken half way, this neither wins nor loses anything.
+      // As the parts turn about each other, what they have in them takes other speeds.
       const turned = moving.map((part, k) => sum([knock(part, sum([part.carried, 1], [along(part, speeds), 1])), 1], [last[k]!.has, -1]));
       const takes = Float64Array.from(free, (_, i) => moving.reduce((all, part, k) => all + (dot(part.ways[i]!, turned[k]!) + dot(last[k]!.ways[i]!, turned[k]!)) / 2, 0));
       speeds = plus(speeds, times(answers, takes, free.length), -1);
-      // What carries it all gives it some when it turns, as it throws things outward: no more than this.
-      const turns = Math.max(0, ...moving.map(({ carried }) => carried.spin.length())) * partS;
-      const most = had * (WINS + turns) + turns * moving.reduce((all, part) => all + dot(part.carried, knock(part, part.carried)), 0);
-      const has = energy();
-      if (has > most) speeds = speeds.map((one) => one * Math.sqrt(most / has));
+      // Going round wins and loses nothing. Half of the way from before and half from after wins a little each time, and that would add up.
+      const rights = new Map([...energies()].map(([set, has]) => {
+        const was = had.get(set)!;
+        const turns = Math.max(0, ...[...set].map(({ carried }) => carried.spin.length())) * partS;
+        if (turns === 0) return [set, has > 0 && was < has / (1 - JAMS) ? Math.sqrt(was / has) : 1] as const;
+        // What carries it all gives it some when it turns, as it throws things outward: no more than this.
+        const most = was * (WINS + turns) + turns * [...set].reduce((all, part) => all + dot(part.carried, knock(part, part.carried)), 0);
+        return [set, has > most ? Math.sqrt(most / has) : 1] as const;
+      }));
+      speeds = speeds.map((one, i) => one * rights.get(near.get(free[i]!.part)!)!);
       write();
       moving.forEach((part, k) => (part.takes = sum([knock(part, part.now), 1], [last[k]!.had, -1], [part.met, -1], [{ go: new Vector3(0, GRAVITY * part.massKg * partS, 0), spin: new Vector3() }, 1])));
 
@@ -572,7 +584,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         const lent = [...tied.get(axle)!].reduce((all, one) => all + one.used, 0);
         axle.effort = Math.min(most, Math.abs(by) + (most - Math.abs(by)) * lent) / partS;
         axle.peak = Math.max(axle.peak, axle.effort);
-        axle.lately.push({ value: axle.value, effort: axle.effort });
+        axle.lately.push({ value: axle.value, effort: axle.effort, told: axle.told });
         if (axle.lately.length > LATELY_S / partS + 1.5) axle.lately.shift();
       }
     },
@@ -595,8 +607,10 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     },
     lately(id) {
       const { kind, lately } = named.get(id)!;
-      const gone = lately.length > 1 ? (lately.at(-1)!.value - lately[0]!.value) / ((lately.length - 1) * partS) : 0;
-      return { effort: lately.reduce((all, { effort }) => all + effort, 0) / Math.max(1, lately.length), speed: gone / (kind === 'pivot' ? RAD : 1) };
+      const unit = kind === 'pivot' ? RAD : 1;
+      const mean = (of: (one: (typeof lately)[number]) => number) => lately.reduce((all, one) => all + of(one), 0) / Math.max(1, lately.length);
+      const [low, high] = lately.reduce(([low, high], { value }) => [Math.min(low, value), Math.max(high, value)], [Infinity, -Infinity]);
+      return { effort: mean(({ effort }) => effort), went: Math.max(0, high - low) / unit, toGo: (mean(({ told }) => Math.abs(told)) * Math.max(0, lately.length - 1) * partS) / unit };
     },
     results() {
       // From the last follower up to what leads them all.

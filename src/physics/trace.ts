@@ -17,6 +17,8 @@ const STAYS_M = 2e-5;
 export const MOST_POINTS = 6000;
 const MOST_BETWEEN = 200;
 const LENGTH_M = 10;
+/** How far a line is from another one is right to this. */
+const OFF_M = 1e-6;
 
 /** A point of a line, from the origin of what it is on, with the way out of the surface there. `starts`: nothing leads to it. */
 export type InkPoint = { at: Vector3; out: Vector3; starts: boolean };
@@ -28,6 +30,8 @@ export type Ink = {
   lengthM(): number;
   /** It had its length. */
   full(): boolean;
+  /** Why it ends before its point left the surface, when its author did not ask for that: a sentence, or null. */
+  cutShort(): string | null;
   /** How far the line is from the wanted ones, and they from it, at most; null without a line. */
   offM(): number | null;
   /** The nearest that the point has been to the surface; Infinity as long as it was farther than one looks. */
@@ -35,11 +39,16 @@ export type Ink = {
 };
 
 const at3 = ({ x, y, z }: Vec) => new Vector3(x, y, z);
-/** `place`: where it is seen. Its body is there too, but for what its joints give. */
+/** `place`: where it is seen, and where its points are counted from. Its body goes along, but for what its joints give. */
 type Seen = { body: Body; place: () => Pose };
 
-export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: SceneTrace, by: Seen, on: Seen, surface: readonly Shape[]): Ink {
-  const middle = at3(by.body.getWorldCenterOfMass()).sub(at3(by.body.getPosition())).applyQuaternion(new Quaternion().copy(by.body.getRotation() as Quaternion).invert());
+export function createInk(trace: SceneTrace, by: Seen, on: Seen, surface: readonly Shape[]): Ink {
+  const { atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] } = trace;
+  /** A point of the world, as seen from a body. */
+  const from = ({ body }: Seen, point: Vec) => at3(point).sub(at3(body.getPosition())).applyQuaternion(new Quaternion().copy(body.getRotation() as Quaternion).invert());
+  const middle = from(by, by.body.getWorldCenterOfMass());
+  /** The body of the floor has its middle under it. */
+  const origin = from(on, on.place().position);
   const points: InkPoint[] = [];
   /** The length up to the last point but one, which stays. */
   let sureM = 0;
@@ -50,6 +59,15 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
   const live = () => (drawing ? points.at(-1)!.at.distanceTo(points.at(-2)!.at) : 0);
   const lengthM = () => sureM + live();
   const full = () => lengthM() >= mostM - 1e-9 || points.length >= MOST_POINTS;
+  /** Its point went on when it was full. */
+  let wentOn = false;
+  /** As far on the way from one point to the next as there is length left. */
+  const asFar = (start: Vector3, end: Vector3): Vector3 => {
+    const [far, left] = [start.distanceTo(end), mostM - sureM];
+    if (far <= left) return end;
+    wentOn = true;
+    return start.clone().lerp(end, left / far);
+  };
 
   /** The place of the surface that the point touches, from the origin of what it is on. */
   const touched = (): { at: Vector3; out: Vector3 } | null => {
@@ -62,7 +80,7 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
     if (way.lengthSq() < 1e-12) way.set(0, -1, 0).applyQuaternion(back);
     way.normalize();
     const turn = on.body.getRotation() as Quaternion;
-    const home = at3(on.body.getPosition());
+    const home = origin.clone().applyQuaternion(turn).add(at3(on.body.getPosition()));
     const from = tip.clone().addScaledVector(way, -LOOKS_M).applyQuaternion(turn).add(home);
     const reach = way.clone().multiplyScalar(2 * LOOKS_M).applyQuaternion(turn);
     const away = new Quaternion().copy(turn).invert();
@@ -85,15 +103,21 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
 
   return {
     points, lengthM, full, nearestM: () => nearestM,
+    cutShort() {
+      if (!wentOn) return null;
+      if (points.length >= MOST_POINTS) return `the line had its ${MOST_POINTS.toLocaleString('en')} points, and nothing that its point did later is in it`;
+      return trace.mostM === undefined ? `a line ends after ${LENGTH_M} m unless it has its \`mostM\`, and nothing that its point did later is in it` : null;
+    },
     draw() {
       const end = () => {
         sureM += live();
         drawing = false;
       };
-      if (full()) return drawing ? end() : undefined;
+      if (wentOn) return drawing ? end() : undefined;
       const found = touched();
       if (!found) return drawing ? end() : undefined;
       const { at, out } = found;
+      if (full()) return void (wentOn = at.distanceTo(points.at(-1)!.at) >= STAYS_M);
       if (!drawing) {
         drawing = true;
         between = [];
@@ -104,11 +128,11 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
       if (at.distanceTo(last.at) < STAYS_M) return;
       const straight = new Line3(anchor.at, at);
       if (between.length < MOST_BETWEEN && between.every((one) => straight.closestPointToPoint(one, true, new Vector3()).distanceTo(one) < STRAIGHT_M)) {
-        points[points.length - 1] = { at, out, starts: false };
+        points[points.length - 1] = { at: asFar(anchor.at, at), out, starts: false };
       } else {
         sureM += live();
         between = [];
-        points.push({ at, out, starts: false });
+        points.push({ at: asFar(last.at, at), out, starts: false });
       }
       between.push(at);
     },
@@ -121,19 +145,24 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
 }
 
 /** How far some lines go from others at most. */
-function farthest(from: Vector3[][], to: Vector3[][]): number {
+export function farthest(from: readonly (readonly Vector3[])[], to: readonly (readonly Vector3[])[]): number {
   const pieces = to.flatMap((line) => (line.length === 1 ? [new Line3(line[0], line[0])] : line.slice(1).map((end, i) => new Line3(line[i], end))));
-  const lengthM = from.reduce((sum, line) => line.reduce((all, point, i) => all + (i > 0 ? point.distanceTo(line[i - 1]!) : 0), sum), 0);
-  const everyM = Math.max(5e-4, lengthM / 2000);
   const near = new Vector3();
-  const offAt = (point: Vector3) => pieces.reduce((least, piece) => Math.min(least, piece.closestPointToPoint(point, true, near).distanceTo(point)), Infinity);
   let most = 0;
-  for (const line of from) {
-    line.forEach((point, i) => {
-      const before = line[i - 1] ?? point;
-      const count = Math.max(1, Math.ceil(point.distanceTo(before) / everyM));
-      for (let k = 1; k <= count; k++) most = Math.max(most, offAt(before.clone().lerp(point, k / count)));
-    });
-  }
+  const look = (at: Vector3) => {
+    const offs = Float64Array.from(pieces, (piece) => piece.closestPointToPoint(at, true, near).distanceTo(at));
+    most = Math.max(most, offs.reduce((least, one) => Math.min(least, one), Infinity));
+    return { at, offs };
+  };
+  type Looked = ReturnType<typeof look>;
+  /** Going straight, one is never farther from a straight piece than at one of the two ends of the way. So one looks in between only where that leaves room for more. */
+  const between = (a: Looked, b: Looked) => {
+    const room = a.offs.reduce((least, one, i) => Math.min(least, Math.max(one, b.offs[i]!)), Infinity);
+    if (room <= most + OFF_M || a.at.distanceTo(b.at) < OFF_M) return;
+    const middle = look(a.at.clone().lerp(b.at, 0.5));
+    between(a, middle);
+    between(middle, b);
+  };
+  for (const line of from) line.map(look).forEach((one, i, all) => i > 0 && between(all[i - 1]!, one));
   return most;
 }

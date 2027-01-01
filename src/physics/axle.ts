@@ -53,8 +53,8 @@ export type Axle = {
   goes: () => number; due: number; off: number; pushed: number; needs: boolean;
   /** What its motor was last told. */
   told: number; effort: number; peak: number;
-  /** Where it was and what its motor gave, for a little while up to now. */
-  lately: { value: number; effort: number }[];
+  /** Where it was, what its motor gave and what it was told, for a little while up to now. */
+  lately: { value: number; effort: number; told: number }[];
   held: { value: number; most: number } | null;
 };
 export type Found = {
