@@ -134,7 +134,9 @@ function* worstOf(solid: Lying, patch: number[], patchOf: Int32Array): Generator
   const alone = bodies.every((body) => body.group === group);
   const carried = sides.filter((side) => side.carried);
   // What it hangs on is beside it and not under it: it goes out by all of its width.
-  const floating = alone && carried.length === 0 ? narrowest(hullOf(corners)) : null;
+  let widthMm: number | null = null;
+  const width = () => (widthMm ??= narrowest(hullOf(corners)));
+  const floating = alone && carried.length === 0 ? width() : null;
   if (floating !== null && floating <= ALONE_MM) return null;
 
   let worst: Overhang | null = null;
@@ -150,7 +152,7 @@ function* worstOf(solid: Lying, patch: number[], patchOf: Int32Array): Generator
     under.y -= TOUCH_MM * 1.2;
     if (!alone && isInside(solid, under, group)) continue;
     const reach = floating !== null ? { outMm: floating, bridgeMm: Infinity } : reachOf(from, sides, carried, alone ? null : (way, farMm) => nextIn(solid, under, way, farMm, group));
-    if (reach.outMm === Infinity) reach.outMm = narrowest(hullOf(corners));
+    if (reach.outMm === Infinity) reach.outMm = width();
     if (reach.outMm <= ALONE_MM || reach.bridgeMm <= BRIDGE_MM.easy) continue;
     const degrees = degreesOf(solid, face);
     const isBridge = reach.bridgeMm < Infinity;
