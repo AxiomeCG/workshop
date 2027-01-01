@@ -48,22 +48,45 @@ export type PairReading = {
   gap: { mm: number; axis: Vector3; /** Which one is inside. */ inner: 0 | 1; at: [Vector3, Vector3]; facing: [Vector3[], Vector3[]] } | null;
 };
 
-/** `place` is where it counts; `gaps` is for parts that go into each other. */
-export function* readPair(a: PairSide, b: PairSide, { kind, atM }: Partial<Pick<Fit, 'kind' | 'atM'>>): Generator<void, PairReading, void> {
+/** What a fit asks for, measured. */
+export function* readPair(a: PairSide, b: PairSide, { kind, atM }: Pick<Fit, 'kind' | 'atM'>): Generator<void, PairReading, void> {
   const sides: [PairSide, PairSide] = [a, b];
   const solids: [Solid, Solid] = [yield* solidOf(a.mesh), yield* solidOf(b.mesh)];
-  const broken = sides.flatMap(({ part }, i) => (solids[i]!.openEdges > 0 || solids[i]!.bodies.some(({ group }) => group < 0) ? [part] : []));
+  const broken = sides.flatMap(({ part }, i) => (hasNoInside(solids[i]!) ? [part] : []));
   const reading: PairReading = { sides, broken, overlap: null, apart: null, gap: null };
   if (broken.length > 0) return reading;
   for (const solid of solids) yield* prepare(solid);
   const place = atM && { at: new Vector3(...atM).multiplyScalar(1000), mm: PLACE_MM };
-  const nearby = yield* samplesNear(solids, place ?? null, kind !== undefined && kind !== 'touch' ? REACH_MM : 0);
+  const nearby = yield* samplesNear(solids, place ?? null, kind === 'touch' ? 0 : REACH_MM);
   reading.overlap = yield* overlapOf(solids, nearby);
   reading.apart = reading.overlap ? { mm: 0, ends: [reading.overlap.at, reading.overlap.at] } : yield* apartOf(solids, nearby, place ?? null);
   // A press fit is drawn a hair too large: how much is said by the gap.
-  if (kind !== undefined && kind !== 'touch' && (reading.overlap?.mm ?? 0) <= TOUCH_MM) reading.gap = yield* gapOf(solids, nearby);
+  if (kind !== 'touch' && (reading.overlap?.mm ?? 0) <= TOUCH_MM) reading.gap = yield* gapOf(solids, nearby);
   return reading;
 }
+
+export type PairLook = { sides: [PairSide, PairSide]; overlap: PairReading['overlap']; /** They are not in each other, and nearer than what was asked. */ near: boolean };
+
+/** For two parts that nobody said anything of, and there are many: no more than whether they are in each other, or near. */
+export function* lookAtPair(a: PairSide, b: PairSide, withinMm: number): Generator<void, PairLook, void> {
+  const solids: [Solid, Solid] = [yield* solidOf(a.mesh), yield* solidOf(b.mesh)];
+  const look: PairLook = { sides: [a, b], overlap: null, near: false };
+  // That a mesh has no inside is said of its part.
+  if (solids.some(hasNoInside)) return look;
+  for (const solid of solids) yield* prepare(solid);
+  const nearby = yield* samplesNear(solids, null, withinMm);
+  look.overlap = yield* overlapOf(solids, nearby);
+  for (const i of look.overlap ? [] : ([0, 1] as const)) {
+    let count = 0;
+    for (const { at } of nearby[i]) {
+      if (++count % 64 === 0) yield;
+      if (distanceTo(solids[1 - i as 0 | 1], at, withinMm) < withinMm) return { ...look, near: true };
+    }
+  }
+  return look;
+}
+
+const hasNoInside = ({ openEdges, bodies }: Solid): boolean => openEdges > 0 || bodies.some(({ group }) => group < 0);
 
 type Place = { at: Vector3; mm: number } | null;
 type Sample = { at: Vector3; /** The way the face looks. */ out: Vector3; mm2: number };
@@ -157,6 +180,11 @@ function distanceTo(solid: Solid, from: Vector3, withinMm: number, to?: Vector3)
   return nearest;
 }
 
+const ASKEW = new Vector3(0.4127, 0.2871, 0.8643).normalize();
+const FAR_MM = 1e5;
+/** One ray up to the first face, which most of the points outside leave from behind: `isInside` takes two or three, through all of the part. */
+const mayBeIn = (solid: Solid, at: Vector3): boolean => gridsOf(solid).some((grid) => grid.crossings(at, ASKEW, FAR_MM, true)[0]?.out);
+
 function* overlapOf(solids: [Solid, Solid], samples: [Sample[], Sample[]]): Generator<void, PairReading['overlap'], void> {
   let deepest: PairReading['overlap'] = null;
   for (const i of [0, 1] as const) {
@@ -165,7 +193,7 @@ function* overlapOf(solids: [Solid, Solid], samples: [Sample[], Sample[]]): Gene
     for (const { at } of samples[i]) {
       if (!other.box.containsPoint(at)) continue;
       if (++count % 32 === 0) yield;
-      if (!isInside(other, at)) continue;
+      if (!mayBeIn(other, at) || !isInside(other, at)) continue;
       const own = distanceTo(other, at, Infinity);
       // Parts that lie against each other are not in each other.
       if (own > 1e-3 && own > (deepest?.mm ?? 0)) deepest = { mm: own, at };
@@ -327,19 +355,29 @@ export type FitAnswer = {
 
 const vec = (at: Vector3): Vec3 => at.toArray().map((value) => round(value, 2)) as Vec3;
 
-/** For two parts that the file says nothing of; null when they are not in each other. What is bought may cut its way in. */
-export function overlapOfAny({ sides: [a, b], overlap }: PairReading): Notice | null {
-  if (!overlap || overlap.mm <= TOUCH_MM) return null;
-  const screw = a.bought || b.bought;
-  const names = `“${a.part.name}” and “${b.part.name}” are ${mm(overlap.mm)} into each other`;
-  const atMm = vec(overlap.at);
-  return {
-    code: 'overlap', level: screw ? 'warn' : 'error', partIds: [a.part.id, b.part.id], atMm,
-    message: screw ? `${names}: right for a screw that cuts its own thread, and for nothing else.` : `${names}.`,
-    fix: `Take ${mm(overlap.mm)} off one of them there, or move it. If one goes into the other, say how in \`fits\` of assembly.json.`,
-    evidence: [mesh('Into each other', overlap.mm), usual('Left alone up to', TOUCH_MM)],
-    marks: [a, b].map(({ part }) => ({ partId: part.id, atMm })),
+const namesOf = ({ sides }: Pick<PairLook, 'sides'>): string => sides.map(({ part: { name } }) => `“${name}”`).join(' and ');
+
+/** For parts that the file says nothing of. What is bought may cut its way in: all of these are told at once. */
+export function overlapsOf(looks: PairLook[]): Notice[] {
+  const deepest = (some: PairLook[]) => some.filter(({ overlap }) => overlap && overlap.mm > TOUCH_MM).sort((a, b) => b.overlap!.mm - a.overlap!.mm);
+  const withBought = (one: PairLook) => one.sides.some(({ bought }) => bought);
+  const notice = (all: PairLook[], level: 'error' | 'warn', more: string): Notice => {
+    const [worst] = all as [PairLook];
+    const places = all.map(({ sides, overlap }) => ({ sides, atMm: vec(overlap!.at) }));
+    return {
+      code: 'overlap', level, partIds: [...new Set(looks.flatMap((one) => (all.includes(one) ? one.sides.map(({ part }) => part.id) : [])))], atMm: places[0]!.atMm,
+      message: `${namesOf(worst)} are ${mm(worst.overlap!.mm)} into each other${more}.`,
+      fix: `Take ${mm(worst.overlap!.mm)} off one of them there, or move it. If one goes into the other, say how in \`fits\` of assembly.json.`,
+      evidence: [mesh('Into each other', worst.overlap!.mm), usual('Left alone up to', TOUCH_MM), ...(all.length > 1 ? [{ name: 'Pairs', value: all.length, from: 'mesh' } as const] : [])],
+      marks: places.flatMap(({ sides, atMm }) => sides.map(({ part }) => ({ partId: part.id, atMm }))),
+    };
   };
+  const printed = deepest(looks.filter((one) => !withBought(one))).map((one) => notice([one], 'error', ''));
+  const screws = deepest(looks.filter(withBought));
+  if (screws.length === 0) return printed;
+  const others = screws.slice(1);
+  const so = others.length > 0 ? `, and so ${others.length === 1 ? 'is another pair' : `are ${others.length} other pairs`} with a bought part: ${others.map(namesOf).join(', ')}` : '';
+  return [...printed, notice(screws, 'warn', `${so}. This is right for a screw that cuts its own thread, and for nothing else`)];
 }
 
 /** Says what a reading means for this printer. Takes no time: `errors` may change while one types. */

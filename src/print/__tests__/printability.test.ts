@@ -68,8 +68,26 @@ describe('two parts that nobody said anything of', () => {
     expect(saidOf(modelOf(beside(1.1)))).toEqual([]);
   });
 
-  it('may be a screw in its hole: what is bought cuts into plastic', () => {
+  it('are listed in pairs, to write their `fits`', () => {
+    // The corners of b and c are 0.5 mm apart.
+    expect(reportOf(modelOf({ ...beside(0.5), c: box(20, 10, 20, [0, 0, 20]) })).unsaid).toEqual([['a', 'b'], ['a', 'c'], ['b', 'c']]);
+    expect(reportOf(modelOf(barInRail(0.2), { fits: [SLIDES] })).unsaid).toEqual([]);
+  });
+
+  it('are in each other also when one is wholly inside', () => {
+    expect(saidOf(modelOf({ a: box(40, 40, 40), b: box(12, 12, 12, [14, 14, 14]) }))).toEqual(['error overlap: a, b']);
+  });
+
+  it('may be screws in their holes: what is bought cuts into plastic, and is told once', () => {
     expect(saidOf(modelOf(beside(-0.3, { bought: true })))).toEqual(['warn overlap: a, b']);
+    const screw = (x: number, deep: number) => ({ mesh: pin(2, 8, [x, 10 - deep, 10]), bought: true });
+    const { notices } = reportOf(modelOf({ a: box(60, 10, 20), 's-1': screw(10, 0.2), 's-2': screw(30, 0.4), 's-3': screw(50, 0) }));
+    const overlaps = notices.filter(({ code }) => code === 'overlap');
+    expect(overlaps).toHaveLength(1);
+    expect(overlaps[0]).toMatchObject({ level: 'warn', partIds: ['a', 's-1', 's-2'] });
+    expect(overlaps[0]!.message).toMatch(/“a” and “s-2” are 0\.4 mm into each other, and so is another pair with a bought part: “a” and “s-1”/);
+    // Each place is shown, and the deepest comes first.
+    expect(overlaps[0]!.marks.map(({ partId }) => partId)).toEqual(['a', 's-2', 'a', 's-1']);
     // Two bought parts are none of its business.
     expect(saidOf(modelOf({ a: box(20, 10, 20), b: { mesh: pin(2, 9, [60, 0, 0]), bought: true }, c: { mesh: pin(2, 9, [61, 0, 0]), bought: true } }))).toEqual([]);
   });

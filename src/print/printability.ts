@@ -5,7 +5,7 @@ import { printedParts, type Fit, type Manifest, type Part, type Space, type Vec3
 import type { Assembly } from '../model/loadAssembly';
 import { PRINTERS } from '../model/printing';
 import type { PrintPlan } from '../model/printPlates';
-import { judgeFit, overlapOfAny, readPair, type FitAnswer, type PairReading, type PairSide } from './fits';
+import { judgeFit, lookAtPair, overlapsOf, readPair, type FitAnswer, type PairLook, type PairReading, type PairSide } from './fits';
 import { LEVELS, mesh, mm, round, usual, written, type Mark, type Notice } from './notices';
 import { checkPart, type Plastic } from './partChecks';
 import type { PrinterErrors } from './profile';
@@ -15,12 +15,14 @@ export type Grams = { low: number; high: number; solid: number };
 export type PartWeight = { part: Part; /** As it lies: along X, up, and along Z. */ sizeMm: Vec3; /** Null when its mesh has no inside. */ grams: Grams | null };
 
 /** All that was read on the meshes. It does not hang on how exact the printer is. */
-export type PrintReading = { manifest: Manifest; parts: PartWeight[]; fits: { fit: Fit; reading: PairReading }[]; notices: Notice[] };
+export type PrintReading = { manifest: Manifest; parts: PartWeight[]; fits: { fit: Fit; reading: PairReading }[]; unsaid: PrintReport['unsaid']; notices: Notice[] };
 export type PrintReport = {
   /** The most serious first. */
   notices: Notice[];
   /** Of each fit of the file, good or not. */
   fits: FitAnswer[];
+  /** The pairs that are near each other, and that the file says nothing of. */
+  unsaid: [string, string][];
   parts: PartWeight[];
   /** Of all of it; null when one part has none. */
   grams: Grams | null;
@@ -52,14 +54,16 @@ export function* readPrint({ manifest, geometries }: Pick<Assembly, 'manifest' |
   }));
   const fits: PrintReading['fits'] = [];
   for (const fit of manifest.fits ?? []) fits.push({ fit, reading: yield* readPair(sides.get(fit.partIds[0])!, sides.get(fit.partIds[1])!, fit) });
-  notices.push(...(yield* others([...sides.values()], manifest.fits ?? [])), ...weight(manifest, parts, grams, supports), ...(manifest.space ? room(manifest, [...sides.values()], manifest.space) : []));
-  return { manifest, parts, fits, notices };
+  const looks = yield* others([...sides.values()], manifest.fits ?? []);
+  const near = looks.filter((look) => look.near).map((look) => look.sides);
+  notices.push(...overlapsOf(looks), ...unsaidOf(near), ...weight(parts, grams, supports), ...(manifest.space ? room(manifest, [...sides.values()], manifest.space) : []));
+  return { manifest, parts, fits, unsaid: near.map(([a, b]) => [a.part.id, b.part.id]), notices };
 }
 
-export function judgePrint({ manifest, parts, fits, notices }: PrintReading, errors: PrinterErrors): PrintReport {
+export function judgePrint({ manifest, parts, fits, unsaid, notices }: PrintReading, errors: PrinterErrors): PrintReport {
   const answers = fits.map(({ fit, reading }) => judgeFit(reading, fit, errors, manifest.printSpec!.layerHeightMm));
   const all = [...notices, ...answers.flatMap(({ notice, fuses }) => [notice, fuses].filter((one) => one !== null))];
-  return { notices: LEVELS.flatMap((level) => all.filter((one) => one.level === level)), fits: answers, parts, grams: together(parts) };
+  return { notices: LEVELS.flatMap((level) => all.filter((one) => one.level === level)), fits: answers, unsaid, parts, grams: together(parts) };
 }
 
 function weigh({ lowMm3, highMm3, solidMm3 }: Plastic, densityKgM3: number): Grams {
@@ -93,27 +97,25 @@ function noPlate(part: Part, sizeMm: Vec3, message: string, { printSpec }: Manif
 }
 
 /** The pairs that the file says nothing of: no more than whether they are in each other can be known. */
-function* others(sides: PairSide[], fits: Fit[]): Generator<void, Notice[], void> {
-  const notices: Notice[] = [];
-  const near: [PairSide, PairSide][] = [];
+function* others(sides: PairSide[], fits: Fit[]): Generator<void, PairLook[], void> {
+  const looks: PairLook[] = [];
   const boxes = sides.map(({ mesh: geometry }) => inMm(geometry));
   for (const [i, a] of sides.entries()) {
     const around = boxes[i]!.clone().expandByScalar(NEAR_MM);
     for (const [j, b] of sides.entries()) {
       if (j <= i || (a.bought && b.bought) || !around.intersectsBox(boxes[j]!)) continue;
       if (fits.some(({ partIds }) => partIds.includes(a.part.id) && partIds.includes(b.part.id))) continue;
-      const reading = yield* readPair(a, b, {});
-      // Of a mesh without an inside, nothing was measured: that is said of its part.
-      const overlap = overlapOfAny(reading);
-      if (overlap) notices.push(overlap);
-      else if (reading.apart && reading.apart.mm < NEAR_MM) near.push([a, b]);
+      looks.push(yield* lookAtPair(a, b, NEAR_MM));
     }
   }
-  if (near.length === 0) return notices;
+  return looks;
+}
+
+function unsaidOf(near: [PairSide, PairSide][]): Notice[] {
+  if (near.length === 0) return [];
   const pairs = near.slice(0, MOST_NAMED).map(([a, b]) => `${named(a.part)} and ${named(b.part)}`);
   const more = near.length > MOST_NAMED ? `, and ${near.length - MOST_NAMED} more` : '';
   return [
-    ...notices,
     {
       code: 'unchecked-fit', level: 'unchecked', partIds: [...new Set(near.flatMap((pair) => pair.map(({ part }) => part.id)))],
       message: `The file does not say how these go together, so only that they are not in each other was checked: ${pairs.join(', ')}${more}.`,
@@ -124,7 +126,7 @@ function* others(sides: PairSide[], fits: Fit[]): Generator<void, Notice[], void
   ];
 }
 
-function weight({ parts: all }: Manifest, parts: PartWeight[], says: number, supports: boolean): Notice[] {
+function weight(parts: PartWeight[], says: number, supports: boolean): Notice[] {
   const grams = together(parts);
   if (!grams) return [];
   const [low, high, solid] = [grams.low, grams.high, grams.solid].map((value) => round(value, value < 10 ? 1 : 0)) as [number, number, number];
@@ -133,7 +135,7 @@ function weight({ parts: all }: Manifest, parts: PartWeight[], says: number, sup
   const counted = supports ? ' without the supports' : '';
   return [
     {
-      code: 'mass', level: over ? 'warn' : 'note', partIds: all.filter(({ id }) => parts.some(({ part }) => part.id === id)).map(({ id }) => id),
+      code: 'mass', level: over ? 'warn' : 'note', partIds: parts.map(({ part }) => part.id),
       message: over
         ? `The file says ${says} g, more than it would weigh if it were all solid: ${solid} g by the meshes${counted}.`
         : `The file says ${says} g, and by the meshes it takes ${low} to ${high} g${counted}.`,
