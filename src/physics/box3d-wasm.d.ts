@@ -7,7 +7,7 @@ declare module 'box3d-wasm/standard' {
   type Handle = { delete(): void; isValid(): boolean };
 
   /** Two shapes meet when each has a bit of the other in its mask. Without one, a shape meets all the others. */
-  export type Filter = { categoryBits: number; maskBits: number };
+  export type Filter = { categoryBits?: number; maskBits?: number; /** Two shapes with the same one, under 0, never touch. */ groupIndex?: number };
   export type Surface = { filter?: Filter; density?: number; friction?: number; restitution?: number; enableContactEvents?: boolean; enableHitEvents?: boolean };
   type BodyType = 'static' | 'kinematic' | 'dynamic';
 

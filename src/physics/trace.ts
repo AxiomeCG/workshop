@@ -7,8 +7,8 @@ import type { SceneTrace } from '../model/sceneFile';
 
 /** So near to a surface, a point touches it: two things at rest on each other in Box3D are up to some tenths of a millimeter apart. */
 export const TOUCHES_M = 5e-4;
-/** How far behind the point one starts to look for the surface, should it have sunk in. */
-const BEHIND_M = 0.004;
+/** How far around the point one looks for the surface: behind it too, should it have sunk in. */
+export const LOOKS_M = 0.004;
 /** A line goes straight on as long as none of its points is farther from it. */
 const STRAIGHT_M = 5e-5;
 const STAYS_M = 2e-5;
@@ -29,6 +29,8 @@ export type Ink = {
   full(): boolean;
   /** How far the line is from the wanted ones, and they from it, at most; null without a line. */
   offM(): number | null;
+  /** The nearest that the point has been to the surface; Infinity as long as it was farther than one looks. */
+  nearestM(): number;
 };
 
 const at3 = ({ x, y, z }: Vec) => new Vector3(x, y, z);
@@ -40,6 +42,7 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
   /** Where it went since that one. */
   let between: Vector3[] = [];
   let drawing = false;
+  let nearestM = Infinity;
   const live = () => (drawing ? points.at(-1)!.at.distanceTo(points.at(-2)!.at) : 0);
   const lengthM = () => sureM + live();
   const full = () => lengthM() >= mostM - 1e-9 || points.length >= MOST_POINTS;
@@ -51,13 +54,14 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
     const way = tip.clone().sub(at3(by.getWorldCenterOfMass()));
     if (way.lengthSq() < 1e-12) way.set(0, -1, 0);
     way.normalize();
-    const from = tip.clone().addScaledVector(way, -BEHIND_M);
-    const reach = way.clone().multiplyScalar(2 * BEHIND_M);
+    const from = tip.clone().addScaledVector(way, -LOOKS_M);
+    const reach = way.clone().multiplyScalar(2 * LOOKS_M);
     for (const shape of surface) {
       const hit = shape.rayCast({ x: from.x, y: from.y, z: from.z }, { x: reach.x, y: reach.y, z: reach.z });
       if (!hit.hit || hit.fraction <= 0) continue;
       const out = at3(hit.normal);
       const gapM = tip.clone().sub(at3(hit.point)).dot(out);
+      nearestM = Math.min(nearestM, Math.max(0, gapM));
       if (gapM <= TOUCHES_M) return { at: tip.addScaledVector(out, -gapM), out };
     }
     return null;
@@ -70,7 +74,7 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
   };
 
   return {
-    points, lengthM, full,
+    points, lengthM, full, nearestM: () => nearestM,
     draw() {
       const end = () => {
         sureM += live();

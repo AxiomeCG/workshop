@@ -16,11 +16,11 @@ import { hullOf, STEP_S, type Pose } from './box3dWorld';
 import { piecesOf, roomBox, roomIn, type Room } from './contactPieces';
 import { TOUCH } from './handBody';
 import type { Felt } from './handProbe';
-import { createMechanism, JOINTED, type JointResult, type Mechanism } from './mechanism';
+import { chainsOf, createMechanism, JOINTED, type JointResult, type Mechanism } from './mechanism';
 import { isOver, type Placed } from './overHole';
 import { HULL_ROOM } from './soundHull';
 import { addRoundSole, addSolid, groundOf, type Ground, type Solid } from './sole';
-import { createInk, TOUCHES_M, type Ink, type InkPoint } from './trace';
+import { createInk, LOOKS_M, TOUCHES_M, type Ink, type InkPoint } from './trace';
 
 const SUB_STEPS = 8;
 const FRICTION = 0.6;
@@ -257,6 +257,7 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
   };
   const ofBody = (body: Body) => () => ({ position: body.getPosition(), rotation: body.getRotation() });
   const filterOf = (asSeen: boolean) => (felt ? { filter: asSeen ? TOUCH.solid : TOUCH.hull } : {});
+  const chains = chainsOf(joints);
   /** Gives the hand a piece to feel, wherever it is: what is far from it now may fall on it, or be carried there. */
   const feel = (body: Body, item: LoadedItem, { geometry, shape }: Piece, friction: number) => {
     const { id, name } = item;
@@ -295,7 +296,8 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
   /** Gives a body the shapes of an item, and the mass it says. */
   const fill = (body: Body, item: LoadedItem, up: Vector3): { solids: Solid[]; weights: Weight[] } => {
     const corners: Solid[] = [];
-    const surface = { friction: item.friction ?? FRICTION, restitution: item.bounce ?? 0 };
+    const chain = chains.get(item.id);
+    const surface = { friction: item.friction ?? FRICTION, restitution: item.bounce ?? 0, ...(chain && { filter: { groupIndex: -chain } }) };
     const solid = item.pieces.filter(({ touched }) => touched);
     // Only what moves stands on something.
     const ground = item.body === 'fixed' || solid.length === 0 ? undefined : groundOf(solid.map(({ geometry }) => geometry), up);
@@ -389,7 +391,8 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
 
   const pose = (id: string): Pose => {
     const mover = movers.get(id);
-    return mover ? poseOut({ position: mover.body.getPosition(), rotation: mover.body.getRotation() }) : (ghosts.get(id) ?? fixed.get(id)!);
+    if (!mover) return ghosts.get(id) ?? fixed.get(id)!;
+    return poseOut(mechanism?.place(id) ?? { position: mover.body.getPosition(), rotation: mover.body.getRotation() });
   };
 
   const start = (event: SceneEvent) => {
@@ -585,12 +588,13 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     const result = mechanism!.results().find(({ id }) => id === one.joint)!;
     const turns = result.unit === 'degrees';
     if ('check' in one) {
-      const { effort, most, told: asked, speed } = result.motor!;
+      const { most, told: asked } = result.motor!;
+      const { effort, speed } = mechanism!.lately(one.joint);
       const [force, pace] = turns ? [' N·m', '°/s'] : [' N', ' m/s'];
       const stalls = asked !== 0 && effort >= STALLS.effort * most && Math.abs(speed) <= STALLS.speed * Math.abs(asked);
       const digits = turns ? 1 : 3;
       return {
-        label: one.label ?? `${name} stalls`, status: stalls ? 'PASS' : 'FAIL', source: 'physics', wanted: `its motor gives its ${most}${force} at the end, and does not move it`,
+        label: one.label ?? `${name} stalls`, status: stalls ? 'PASS' : 'FAIL', source: 'physics', wanted: `over the last half second, its motor gives its ${most}${force} and does not move it`,
         measured: asked === 0 ? 'its motor is told to stand still at the end' : `${rounded(effort, 4)}${force} of ${most}, and ${rounded(speed, digits)}${pace} of the ${rounded(asked, digits)} it was told`,
       };
     }
@@ -605,7 +609,11 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     const label = one.label ?? `${nameFrom(one.trace)}: ${off ? 'distance from the wanted lines' : 'length'}`;
     const value = off ? ink.offM() : ink.lengthM();
     const { passed, measured, wanted } = lengthIn(one, value ?? 0);
-    if (value === null) return { label, status: 'FAIL', measured: 'nothing was drawn', wanted, source: 'physics' };
+    if (ink.points.length === 0) {
+      const near = ink.nearestM();
+      const measured = `nothing was drawn: its point was never ${near < Infinity ? `nearer than ${told(near * 1000, 1, TOUCHES_M * 1000)} mm` : `within ${LOOKS_M * 1000} mm`} of what is solid there, and ${TOUCHES_M * 1000} mm is touching`;
+      return { label, status: 'FAIL', measured, wanted, source: 'physics' };
+    }
     return { label, status: passed ? 'PASS' : 'FAIL', measured: off ? `${measured} at most` : measured, wanted, source: 'physics' };
   };
   const judge = (one: Expected): ExpectResult => {
@@ -757,7 +765,7 @@ export function sourcesOf(scene: Omit<Staged, 'expect' | 'durationS'>, massOf: (
     ],
     formula: [
       ...(launched.length > 0 ? [`The speed at which ${launched.join(', ')} takes off, worked out to come down at the place asked for. The flight and the landing are physics.`] : []),
-      ...(follows.length > 0 ? [`Imposed, and not worked out from teeth or cams that touch: ${follows.join(', ')}. The force goes both ways: what blocks one stops the other. Nothing slips or jumps.`] : []),
+      ...(follows.length > 0 ? [`Imposed, and not worked out from teeth or cams that touch: ${follows.join(', ')}. The force goes both ways: what blocks one stops the other. Nothing slips or jumps, and they pass through each other.`] : []),
     ],
     decorative: [
       ...(shown.length > 0 ? [`Only seen, nothing touches them: ${shown.join(', ')}.`] : []),

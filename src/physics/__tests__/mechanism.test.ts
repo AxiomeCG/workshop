@@ -78,6 +78,25 @@ describe('joints', () => {
     expect(await fallsBy(0.5 * G - 0.2)).toBeCloseTo(0.2, 2);
   });
 
+  it('win no speed by going round fast, however far out something slides', async () => {
+    const [hubKg, beadKg, radiusM, outM] = [0.05, 0.02, 0.03, 0.05];
+    const now = await play({
+      items: [{ id: 'hub', body: 'free', massKg: hubKg, atM: [0, 1, 0], shapes: [{ cylinder: [radiusM, 0.01] }] }, { id: 'bead', body: 'free', massKg: beadKg, atM: [outM, 1, 0], shapes: [{ ball: 0.005 }] }],
+      joints: [{ id: 'turn', pivot: 'hub', axis: [0, 1, 0] }, { id: 'out', slide: 'bead', on: 'hub', axis: [1, 0, 0] }],
+      // To 300 radians a second.
+      events: [{ atS: 0.1, push: 'hub', impulseNs: [0, 0, -0.725], atM: [radiusM, 0, 0] }],
+    });
+    until(now, 0.5);
+    const from = now.pose('bead').position;
+    until(now, 1);
+    const to = now.pose('bead').position;
+    now.destroy();
+    const given = (0.725 * radiusM) ** 2 / (2 * ((hubKg * radiusM ** 2) / 2 + beadKg * outM ** 2));
+    const speed = Math.hypot(to.x - from.x, to.z - from.z) / 0.5;
+    expect((beadKg * speed ** 2) / 2 / given).toBeGreaterThan(0.95);
+    expect((beadKg * speed ** 2) / 2 / given).toBeLessThan(1.05);
+  });
+
   it('go round in a loop: a crank, its rod and its piston', async () => {
     const [crankM, rodM] = [0.02, 0.08];
     const engine = await play({
@@ -167,6 +186,31 @@ describe('links', () => {
     expect(strong.speed).toBeCloseTo(0.1, 3);
     expect(strong.effort).toBeCloseTo(0.5 * 2 * G, 1);
     expect(await ram(8)).toMatchObject({ speed: 0, effort: 8 });
+  });
+
+  it.each(['its own motor', 'a motor behind another gear'])('squeeze something against two posts with %s, and nothing trembles', async (with_) => {
+    const geared = with_ !== 'its own motor';
+    const mostNm = geared ? 0.05 : 0.1;
+    const now = await play({
+      items: [
+        { id: 'posts', body: 'fixed', shapes: [-0.0625, -0.0369].map((z) => ({ box: [0.01, 0.033, 0.01], atM: [-0.006, 0.0435, z] })) },
+        { id: 'wheel', body: 'free', massKg: 0.13, atM: [0, 0.015, 0], turnDeg: [0, 55, 0], shapes: [{ cylinder: [0.064, 0.01], atM: [0, 0.005, 0] }, { cylinder: [0.0045, 0.018], atM: [0.05, 0.019, 0] }] },
+        box('cube', [0.026, 0.026, 0.026], [0.012, 0.038, -0.05], { massKg: 0.03 }),
+        ...(geared ? [{ id: 'small', body: 'free', massKg: 0.03, atM: [0.096, 0.015, 0], shapes: [{ cylinder: [0.032, 0.01], atM: [0, 0.005, 0] }] }] : []),
+      ],
+      joints: geared
+        ? [{ id: 'small', pivot: 'small', axis: [0, -1, 0], motor: { mostNm, speedDegS: 120 } }, { id: 'turn', pivot: 'wheel', axis: [0, 1, 0], follows: { joint: 'small', ratio: 0.5 } }]
+        : [{ id: 'turn', pivot: 'wheel', axis: [0, 1, 0], motor: { mostNm, speedDegS: 60 } }],
+    });
+    until(now, 2);
+    const [cube, turned] = [now.pose('cube').position, now.jointValue('turn')];
+    until(now, 4, () => {
+      const { x, y, z } = now.pose('cube').position;
+      expect(Math.hypot(x - cube.x, y - cube.y, z - cube.z)).toBeLessThan(2e-5);
+      expect(Math.abs(now.jointValue('turn') - turned) / RAD).toBeLessThan(0.01);
+    });
+    expect(jointOf(now, geared ? 'small' : 'turn').motor).toMatchObject({ effort: mostNm, speed: 0 });
+    now.destroy();
   });
 
   it('run inside something that only stands on the floor, and it stays there', async () => {

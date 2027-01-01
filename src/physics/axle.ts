@@ -3,7 +3,7 @@
 import type { Body, PrismaticJoint, RevoluteJoint, Vec, World } from 'box3d-wasm/standard';
 import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import { kindOf, type SceneJoint } from '../model/sceneFile';
-import { AXES, dot, NONE, placeOf, RAD, turnBetween, vec, type Motion, type Place } from './motion';
+import { at, AXES, dot, motionOf, NONE, placeOf, RAD, turnBetween, turnBy, vec, type Motion, type Place } from './motion';
 
 export type Part = Place & {
   id: string; body: Body; massKg: number;
@@ -13,13 +13,15 @@ export type Part = Place & {
   center: Vector3; inertia: Matrix3; middle: Vector3; turning: Matrix3;
   /** How it goes for 1 of each free way, what the thing that carries it all adds to that, and how it goes now. */
   ways: Motion[]; carried: Motion; now: Motion;
-  /** For Box3D: how many times heavier it is, how it was told to go, and how it will at the end of this part of a step if it meets nothing. */
-  heavier: number; weigh: (times: number) => void; told: Motion; due: Motion;
+  /** For Box3D: where it was put, how many times heavier it is, how it was told to go, and how it will at the end of this part of a step if it meets nothing. */
+  put: Place; heavier: number; weigh: (times: number) => void; told: Motion; due: Motion;
   /** What it met in the last part of a step, and all that it takes from its joints. */
   met: Motion; takes: Motion;
 };
 export type Axle = {
   joint: SceneJoint; kind: 'pivot' | 'slide'; item: Part; on: Part | null;
+  /** Where what holds it was at the start. Without a part, it stays there. */
+  fixed: Place;
   /** The first joint of an item is the one that it hangs on. Another one closes a loop, and Box3D does not know it. */
   closes: boolean;
   axis: Vector3; point: Vector3;
@@ -33,14 +35,22 @@ export type Axle = {
   seat: () => void;
   /** Takes its value from where its two halves are, and says how far these are apart, and how much one is turned from the other. */
   measure: () => Motion;
+  /** The same of its halves in Box3D, whose joints give a little under what they bear. */
+  gives: () => Motion;
+  /** Where its item is on something that is there, with its halves so far apart. */
+  placed: (on: Place, apart: Motion) => Place;
   /** The most its two halves came apart, in meters. */
   apart: number;
   /** Gives the joint of Box3D a speed to keep with some effort, and a way to go until it stops. Or takes them back. */
   lend: (what?: { speed: number; most: number; room: [number, number] }) => void;
   /** The effort that took, all that its group could spare, and the share of it that it took. */
   lent: () => number; spare: number; used: number;
+  /** How fast it goes in Box3D, and whether it would not go there as it is told without some effort. */
+  goes: () => number; needs: boolean;
   /** What its motor was last told. */
   told: number; effort: number; peak: number;
+  /** Where it was and what its motor gave, for a little while up to now. */
+  lately: { value: number; effort: number }[];
   held: { value: number; most: number } | null;
 };
 export type Found = {
@@ -55,7 +65,7 @@ export function createPart(id: string, body: Body, moved: NonNullable<Found['mov
   const { at: place, turn } = placeOf(body);
   const { massKg, upright, held, weigh: heavier } = moved === 'alone' ? { massKg: 0, upright: false, held: () => true, weigh: () => {} } : moved;
   const part: Part = {
-    id, body, massKg, upright, loose: () => !held(), at: place, turn, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
+    id, body, massKg, upright, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
     center: new Vector3().copy(body.getWorldCenterOfMass()).sub(place).applyQuaternion(turn.clone().invert()), inertia: moved === 'alone' ? new Matrix3().set(0, 0, 0, 0, 0, 0, 0, 0, 0) : inertiaOf(body, held()),
   };
   // Its weight is given to it here.
@@ -64,9 +74,10 @@ export function createPart(id: string, body: Body, moved: NonNullable<Found['mov
   return part;
 }
 
+export const middleOf = ({ center }: Part, { at: place, turn }: Place): Vector3 => center.clone().applyQuaternion(turn).add(place);
 /** Where the middle of a part is now, and how it resists to being turned there. */
 export function weigh(part: Part): void {
-  part.middle.copy(part.center).applyQuaternion(part.turn).add(part.at);
+  part.middle.copy(middleOf(part, part));
   const turn = matrixOf(part.turn);
   part.turning.copy(turn).multiply(part.inertia).multiply(turn.transpose());
 }
@@ -123,36 +134,52 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
   if (closes) keep(world.createFilterJoint(a, b, {}));
 
   const host = () => on ?? fixed;
+  const wayFrom = ({ turn }: Place) => main.clone().applyQuaternion(inA.turn).applyQuaternion(turn);
+  const inWorld = (end: Place, { at: place, turn }: Place) => end.at.clone().applyQuaternion(turn).add(place);
   const reach = () => {
-    const { at: place, turn } = host();
-    axle.axis.copy(main).applyQuaternion(inA.turn).applyQuaternion(turn);
-    axle.point.copy(inA.at).applyQuaternion(turn).add(place);
+    axle.axis.copy(wayFrom(host()));
+    axle.point.copy(inWorld(inA, host()));
+  };
+  /** How far along the joint two halves that are there are, and how far apart otherwise. */
+  const between = (from: Place, to: Place): { value: number; apart: Motion } => {
+    const way = wayFrom(from);
+    const gap = inWorld(inB, to).sub(inWorld(inA, from));
+    const [half, other] = [from.turn.clone().multiply(inA.turn), to.turn.clone().multiply(inB.turn)];
+    if (turns) {
+      const { x, y, z, w } = half.clone().invert().multiply(other);
+      const angle = 2 * Math.atan2(main.x * x + main.y * y + main.z * z, w);
+      return { value: angle + 2 * Math.PI * Math.round((axle.value - angle) / (2 * Math.PI)), apart: { go: gap, spin: way.cross(main.clone().applyQuaternion(other)) } };
+    }
+    const value = gap.dot(way);
+    return { value, apart: { go: gap.addScaledVector(way, -value), spin: turnBetween(half, other) } };
   };
   let most = 0;
   let limited = false;
   const axle: Axle = {
-    joint, kind, item, on, closes, axis, point, parts: new Set(), value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, effort: 0, peak: 0, held: null,
+    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, needs: false, effort: 0, peak: 0, held: null,
     told: 'pivot' in joint ? (joint.motor?.speedDegS ?? 0) * RAD : (joint.motor?.speedMS ?? 0),
     seat() {
       reach();
-      item.turn = host().turn.clone().multiply(inA.turn);
-      if (turns) item.turn.multiply(new Quaternion().setFromAxisAngle(main, axle.value));
-      item.turn.multiply(inB.turn.clone().invert()).normalize();
-      item.at = axle.point.clone().sub(inB.at.clone().applyQuaternion(item.turn));
-      if (!turns) item.at.addScaledVector(axle.axis, axle.value);
+      Object.assign(item, axle.placed(host(), NONE));
+    },
+    placed(from, { go, spin }) {
+      const turn = from.turn.clone().multiply(inA.turn);
+      if (turns) turn.multiply(new Quaternion().setFromAxisAngle(main, axle.value));
+      turn.premultiply(turnBy(spin)).multiply(inB.turn.clone().invert()).normalize();
+      const place = inWorld(inA, from).add(go).sub(inB.at.clone().applyQuaternion(turn));
+      return { at: turns ? place : place.addScaledVector(wayFrom(from), axle.value), turn };
     },
     measure() {
       reach();
-      const gap = inB.at.clone().applyQuaternion(item.turn).add(item.at).sub(axle.point);
-      const [from, to] = [host().turn.clone().multiply(inA.turn), item.turn.clone().multiply(inB.turn)];
-      if (turns) {
-        const { x, y, z, w } = from.clone().invert().multiply(to);
-        const angle = 2 * Math.atan2(main.x * x + main.y * y + main.z * z, w);
-        axle.value = angle + 2 * Math.PI * Math.round((axle.value - angle) / (2 * Math.PI));
-        return { go: gap, spin: axle.axis.clone().cross(main.clone().applyQuaternion(to)) };
-      }
-      axle.value = gap.dot(axle.axis);
-      return { go: gap.addScaledVector(axle.axis, -axle.value), spin: turnBetween(from, to) };
+      const { value, apart } = between(host(), item);
+      axle.value = value;
+      return apart;
+    },
+    gives: () => between(placeOf(a), placeOf(b)).apart,
+    goes() {
+      const [from, to] = [motionOf(a), motionOf(b)];
+      if (turns) return axle.axis.dot(to.spin.sub(from.spin));
+      return axle.axis.dot(to.go.sub(at(from, new Vector3().copy(b.getWorldCenterOfMass()).sub(a.getWorldCenterOfMass() as Vector3)).go));
     },
     lend({ speed, most: effort, room: [low, high] } = { speed: 0, most: 0, room: [-Infinity, Infinity] }) {
       if (!box3d || (effort === 0 && most === 0 && low === -Infinity && high === Infinity && !limited)) return;

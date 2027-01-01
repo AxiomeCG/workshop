@@ -125,7 +125,7 @@ export type ExpectedOfItem = { item: string; label?: string } & (
 /** Where a joint is at the end, from where it started, and how far apart the two ends of its way were: by kind of joint. */
 export const JOINT_MEASURES = { endDeg: 'pivot', travelDeg: 'pivot', endM: 'slide', travelM: 'slide' } as const;
 export type JointMeasure = keyof typeof JOINT_MEASURES;
-/** `stalls`: at the end, its motor gives all it has, and it does not move. */
+/** `stalls`: over the last half second, its motor gives all it has, and it does not move. */
 export type ExpectedOfJoint = { joint: string; label?: string } & ({ check: 'stalls' } | ({ measure: JointMeasure } & Within));
 /** How long all its lines are, and how far they are from the ones that were wanted. */
 export const TRACE_MEASURES = ['lengthM', 'offM'] as const;

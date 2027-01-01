@@ -16,6 +16,8 @@ export const placeOf = (body: Body): Place => {
   return { at: new Vector3(x, y, z), turn: new Quaternion(i, j, k, w) };
 };
 export const motionOf = (body: Body): Motion => ({ go: new Vector3().copy(body.getLinearVelocity()), spin: new Vector3().copy(body.getAngularVelocity()) });
+/** The turn about a direction, by its length. */
+export const turnBy = (spin: Vector3): Quaternion => new Quaternion().setFromAxisAngle(spin.clone().normalize(), spin.length());
 /** What turns one into the other: about its direction, by its length. */
 export const turnBetween = (from: Quaternion, to: Quaternion): Vector3 => {
   const { x, y, z, w } = to.clone().multiply(from.clone().invert());
