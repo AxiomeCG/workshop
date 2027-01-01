@@ -122,6 +122,7 @@ export function reportPrint(model: ModelRead, { printer, filament, supports, lay
     parts: result.parts.map(({ part: { id, name }, sizeMm: [w, h, d], grams }) => ({ id, name, liesMm: [w, d, h].map((side) => round(side, 1)), grams: grams && { low: inGrams(grams.low), high: inGrams(grams.high) } })),
     grams: result.grams && { low: inGrams(result.grams.low), high: inGrams(result.grams.high), solid: inGrams(result.grams.solid), ...(!model.stl && { written: printSpec.grams }) },
     ...(testPiece && { testPieces: cutPieces({ ...model, manifest }, result, testPiece, files).map((piece) => ('notices' in piece ? { ...piece, notices: piece.notices.map(all) } : piece)) }),
+    ...(result.room && { room: result.room }),
     limits: NOT_SEEN,
   };
   return { report, files };

@@ -123,8 +123,9 @@ it('takes the printers that the app knows', async () => {
 
 describe('an assembly.json', () => {
   it('is read with its fits, and what it does not say of its parts is listed', async () => {
-    const { data } = await call({ path: await onDisk(modelOf({ ...barInRail(0.11), stop: box(5, 20, 30, [20.5, 0, 0]) }, { fits: [SLIDES], grams: 30 })) });
-    expect(data).toMatchObject({ model: 'Model', setting: { from: 'written' }, grams: { written: 30 }, unsaid: [['rail', 'stop']] });
+    // 30 mm high, from the foot of the rail to the top of the stop: the tightest way.
+    const { data } = await call({ path: await onDisk(modelOf({ ...barInRail(0.11), stop: box(5, 20, 30, [20.5, 0, 0]) }, { fits: [SLIDES], grams: 30, space: { name: 'Drawer', sizeMm: { width: 60, depth: 50, height: 40 } } })) });
+    expect(data).toMatchObject({ model: 'Model', setting: { from: 'written' }, grams: { written: 30 }, room: { name: 'Drawer', leftMm: 10, turned: false }, unsaid: [['rail', 'stop']] });
     expect(data.fits).toMatchObject([{ id: 'bar-in-rail', kind: 'slide', partIds: ['bar', 'rail'], answer: 'too-tight', gapMm: 0.11, wantedMm: { from: 0.15, aim: 0.2, to: 0.275 } }]);
     expect(data.fits[0].notice).toBeUndefined();
     expect(data.errors).toEqual({ outsideMm: 0, holeMm: -0.2, from: { outside: 'default', hole: 'default' } });

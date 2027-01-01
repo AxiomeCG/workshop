@@ -1317,11 +1317,11 @@ input[type='range']:disabled {
   margin-right: 10px;
 }
 
-.finding-more dd small {
+.numbers dd small {
   display: block;
   font-family: var(--sans);
   font-size: 12px;
-  white-space: nowrap;
+  text-wrap: balance;
 }
 
 .copy-request {

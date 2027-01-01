@@ -15,8 +15,11 @@ export type PrintModel = Pick<Assembly, 'manifest' | 'geometries'>;
 export type Grams = { low: number; high: number; solid: number };
 export type PrintedPart = { part: Part; /** From how it is assembled to how it is printed. */ turn: Quaternion; /** As it lies: along X, up, and along Z. */ sizeMm: Vec3; /** Null when its mesh has no inside. */ grams: Grams | null };
 
+/** The room that the file gives it, and how much of that is left the tightest way: under 0 when it does not go in. */
+export type Room = { name: string; leftMm: number; /** It goes in better so, by a quarter. */ turned: boolean };
+
 /** All that was read on the meshes. It does not hang on how exact the printer is. */
-export type PrintReading = { manifest: Manifest; parts: PrintedPart[]; fits: { fit: Fit; reading: PairReading }[]; unsaid: PrintReport['unsaid']; notices: Notice[] };
+export type PrintReading = { manifest: Manifest; parts: PrintedPart[]; fits: { fit: Fit; reading: PairReading }[]; unsaid: PrintReport['unsaid']; room: Room | null; notices: Notice[] };
 export type PrintReport = {
   /** The most serious first. */
   notices: Notice[];
@@ -27,6 +30,8 @@ export type PrintReport = {
   parts: PrintedPart[];
   /** Of all of it; null when one part has none. */
   grams: Grams | null;
+  /** Null when the file gives none. */
+  room: Room | null;
 };
 
 /** Two parts that are nearer than that have something to do with each other. */
@@ -57,14 +62,15 @@ export function* readPrint({ manifest, geometries }: PrintModel, { plates, left,
   for (const fit of manifest.fits ?? []) fits.push({ fit, reading: yield* readPair(sides.get(fit.partIds[0])!, sides.get(fit.partIds[1])!, fit) });
   const looks = yield* others([...sides.values()], manifest.fits ?? []);
   const near = looks.filter((look) => look.near).map((look) => look.sides);
-  notices.push(...overlapsOf(looks), ...unsaidOf(near), ...weight(parts, grams, supports), ...(manifest.space ? room(manifest, [...sides.values()], manifest.space) : []));
-  return { manifest, parts, fits, unsaid: near.map(([a, b]) => [a.part.id, b.part.id]), notices };
+  const place = manifest.space ? roomLeft(manifest, [...sides.values()], manifest.space) : { room: null, notices: [] };
+  notices.push(...overlapsOf(looks), ...unsaidOf(near), ...weight(parts, grams, supports), ...place.notices);
+  return { manifest, parts, fits, unsaid: near.map(([a, b]) => [a.part.id, b.part.id]), room: place.room, notices };
 }
 
-export function judgePrint({ manifest, parts, fits, unsaid, notices }: PrintReading, errors: PrinterErrors): PrintReport {
+export function judgePrint({ manifest, parts, fits, unsaid, room, notices }: PrintReading, errors: PrinterErrors): PrintReport {
   const answers = fits.map(({ fit, reading }) => judgeFit(reading, fit, errors, manifest.printSpec!.layerHeightMm));
   const all = [...notices, ...answers.flatMap(({ notice, fuses }) => [notice, fuses].filter((one) => one !== null))];
-  return { notices: LEVELS.flatMap((level) => all.filter((one) => one.level === level)), fits: answers, unsaid, parts, grams: together(parts) };
+  return { notices: LEVELS.flatMap((level) => all.filter((one) => one.level === level)), fits: answers, unsaid, parts, grams: together(parts), room };
 }
 
 function weigh({ lowMm3, highMm3, solidMm3 }: Plastic, densityKgM3: number): Grams {
@@ -148,7 +154,7 @@ function weight(parts: PrintedPart[], says: number, supports: boolean): Notice[]
 }
 
 /** The model as it is assembled, in the room it has: it may be turned by a quarter. */
-function room({ name }: Manifest, sides: PairSide[], { name: where, sizeMm }: Space): Notice[] {
+function roomLeft({ name }: Manifest, sides: PairSide[], { name: where, sizeMm }: Space): { room: Room; notices: Notice[] } {
   const boxes = sides.map(({ part, mesh: geometry }) => ({ part, box: inMm(geometry) }));
   const size = boxes.reduce((sum, { box }) => sum.union(box), new Box3()).getSize(new Vector3());
   const ways = [false, true].map((turned) => {
@@ -157,7 +163,8 @@ function room({ name }: Manifest, sides: PairSide[], { name: where, sizeMm }: Sp
     return { turned, sides: sidesOver, worst: sidesOver[0]! };
   });
   const { turned, sides: all, worst } = ways.reduce((a, b) => (b.worst.mm < a.worst.mm ? b : a));
-  if (-worst.mm >= ROOM_MM) return [];
+  const room: Room = { name: where, leftMm: round(-worst.mm, 2) + 0, turned };
+  if (-worst.mm >= ROOM_MM) return { room, notices: [] };
   // What reaches the farthest that way.
   const { part, box } = boxes.reduce((a, b) => (b.box.max.getComponent(worst.axis) > a.box.max.getComponent(worst.axis) ? b : a));
   const at = vec(box.getCenter(new Vector3()).setComponent(worst.axis, box.max.getComponent(worst.axis)));
@@ -165,7 +172,7 @@ function room({ name }: Manifest, sides: PairSide[], { name: where, sizeMm }: Sp
   const how = turned ? ', turned by a quarter' : '';
   const missing = all.filter((one) => one.mm > 0);
   const evidence = (missing.length > 0 ? missing : [worst]).flatMap(({ word, own, most }) => [mesh(`The model is ${word}`, own), written(`The room is ${word}`, most, 'mm')]);
-  return [
+  const notice: Notice =
     missing.length > 0
       ? {
           code: 'no-room', level: 'error', partIds: [part.id], atMm: at, marks, evidence,
@@ -176,6 +183,6 @@ function room({ name }: Manifest, sides: PairSide[], { name: where, sizeMm }: Sp
           code: 'no-room', level: 'warn', partIds: [part.id], atMm: at, marks, evidence,
           message: `${named({ name })} goes in ${named({ name: where })} with ${mm(-worst.mm)} left only${how}: it may be hard to take it out.`,
           fix: `Make it ${mm(ROOM_MM + worst.mm)} less ${worst.word}. A print is a little larger than its drawing.`,
-        },
-  ];
+        };
+  return { room, notices: [notice] };
 }

@@ -41,7 +41,7 @@ The part is read as it lies on the plate, the side Workshop or `print.down` chos
 | `thin-wall` | How thick the part is, straight through, where its two sides are parallel within 30°. At least 4 mm² of it. What lies flat is counted in layers. | `error` under one width of the nozzle (0.4 mm), `warn` under two. Lying flat: the same with layers. |
 | `warp` | The longest way across the base. | `warn` over 150 mm in PLA or TPU, 120 mm in PETG, 80 mm in anything else. |
 | `tongue` | A tongue or a pin of 3 mm at most that stands up, free at one end, over 4 times as long as it is thick, and over 5 mm. | `warn`: it bends across its layers. It says nothing of how strong it is. |
-| `mass` | From a skin of 0.8 mm with 10 % of infill to one of 1.3 mm with 20 %. | `note` when `printSpec.grams` is not in between; `warn` when it is over that of solid plastic. |
+| `mass` | From a skin of 0.8 mm with 10 % of infill to one of 1.3 mm with 20 %. The page always says it. | `note` when `printSpec.grams` is not in between; `warn` when it is over that of solid plastic. |
 
 **Overhangs.** A low point that only joins the rest of the part over 0.2 mm higher up starts in mid-air: `error`, also when it is sharp. A patch that goes out by 1 mm at most is left alone. One that is carried on two opposite sides is a bridge: nothing up to 10 mm, `warn` up to 50 mm, `error` beyond. Any other is a `warn` up to 60° and an `error` when it is flatter. A roof up to 60° is never more than a `warn`, however wide: each of its layers stands on the one below. With `"supports": true`, all of them are a `note`: the slicer holds them up.
 
@@ -72,7 +72,7 @@ Nobody can guess what two parts are meant to do. Say it, in `assembly.json`:
 - `atM` is for two parts that meet in several places: only what is within 10 mm of it counts.
 - `"printedInPlace": true` is for parts that leave the plate already assembled: under 0.35 mm, they may come out as one (`may-fuse`, `warn`). So may two bodies of one mesh that are 0.05 to 0.35 mm apart.
 - Parts that overlap are named also when no fit is declared: `error` for two printed ones, `warn` for a printed one and a bought one, as a screw may cut its own thread. Those that are less than 1 mm apart without one are `unchecked`.
-- `space` is the room the object has to go in. It may be turned by a quarter. `no-room`: `error` when it does not fit, `warn` with less than 1 mm left.
+- `space` is the room the object has to go in. It may be turned by a quarter. The report says how much is left the tightest way. `no-room`: `error` when it does not fit, `warn` with less than 1 mm left.
 
 ## Your printer
 

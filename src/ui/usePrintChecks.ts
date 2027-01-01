@@ -32,6 +32,8 @@ export type PrintChecks = {
   isOnPlate: (notice: Notice) => boolean;
   requestFor: (notices: Notice[]) => string;
   nameOf: (partId: string) => string;
+  /** What the file says it weighs. */
+  writtenGrams: number;
   /** A printer with one plastic: what was measured of it. */
   profile: { id: string; name: string; measures: Measures; onMeasure: (which: keyof Measures, mm: number | undefined) => void; onCoupon: () => void };
   spot: Spot | null;
@@ -117,6 +119,7 @@ export function usePrintChecks(
       isOnPlate: (notice) => plateOf(notice) !== undefined,
       requestFor: (notices) => requestOf(model.manifest, printer, notices),
       nameOf: (partId) => drawn.parts.find(({ id }) => id === partId)?.name ?? partId,
+      writtenGrams: drawn.printSpec!.grams,
       profile: {
         id: profileId, name: `${PRINTERS[printer].label}, ${kindOf(filament)}`, measures,
         onMeasure: (which, mm) => {

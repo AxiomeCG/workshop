@@ -157,7 +157,8 @@ describe('the weight', () => {
 describe('the room it has to go in', () => {
   const space = (width: number, depth: number, height: number): Space => ({ name: 'Drawer', sizeMm: { width, depth, height } });
   /** 60 mm wide, 30 deep and 40 high, with what is bought. */
-  const said = (room: Space) => reportOf(modelOf({ base: box(60, 20, 30), knob: { mesh: box(10, 20, 10, [0, 20, 0]), bought: true } }, { space: room })).notices.filter(({ code }) => code === 'no-room');
+  const report = (room?: Space) => reportOf(modelOf({ base: box(60, 20, 30), knob: { mesh: box(10, 20, 10, [0, 20, 0]), bought: true } }, { space: room }));
+  const said = (room: Space) => report(room).notices.filter(({ code }) => code === 'no-room');
 
   it('is large enough, also turned by a quarter', () => {
     expect(said(space(61, 31, 41))).toEqual([]);
@@ -168,6 +169,13 @@ describe('the room it has to go in', () => {
     expect(said(space(100, 100, 37.5))).toMatchObject([{ level: 'error', partIds: ['knob'], message: '“Model” does not fit in “Drawer”: it is 2.5 mm too high.' }]);
     // Too wide and too deep, whichever way: the better one counts.
     expect(said(space(29, 58, 50))[0]!.message).toMatch(/2 mm too deep and 1 mm too wide, turned by a quarter/);
+  });
+
+  it('says how much is left the tightest way, also when it is enough', () => {
+    expect(report(space(65, 50, 43)).room).toEqual({ name: 'Drawer', leftMm: 3, turned: false });
+    expect(report(space(32, 65, 50)).room).toEqual({ name: 'Drawer', leftMm: 2, turned: true });
+    expect(report(space(100, 100, 37.5)).room).toEqual({ name: 'Drawer', leftMm: -2.5, turned: false });
+    expect(report().room).toBeNull();
   });
 
   it('may be too tight to take it out again', () => {

@@ -1,7 +1,8 @@
 import { Copy, Download, Ruler, Scissors, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { FitAnswer } from '../print/fits';
-import { amountOf, FROM_NAMES, LEVEL_NAMES, LEVELS, NOT_SEEN, TITLES, type Level, type Notice } from '../print/notices';
+import { amountOf, FROM_NAMES, LEVEL_NAMES, LEVELS, mm, NOT_SEEN, round, TITLES, type Level, type Notice } from '../print/notices';
+import type { PrintReport } from '../print/printability';
 import { DRAWN_MM, problemWithMeasure, type Measures } from '../print/profile';
 import { PIECE_MM } from '../print/testPiece';
 import { Choice, Range } from './controls';
@@ -75,6 +76,7 @@ export function PrintChecks({ checks }: { checks: Checks }) {
         )}
         {toMend.length > 1 && <CopyRequest label={`Copy all ${toMend.length} as one request`} text={() => requestFor(toMend)} />}
         {report && report.fits.length > 0 && <Fits fits={report.fits} checks={checks} />}
+        {report && <Amounts report={report} writtenGrams={checks.writtenGrams} />}
         <details>
           <summary>What this does not see</summary>
           <ul className="not-seen">
@@ -87,6 +89,34 @@ export function PrintChecks({ checks }: { checks: Checks }) {
       <TestPieces checks={checks} />
       <Printer checks={checks} />
     </>
+  );
+}
+
+/** Each with where it comes from. */
+const Numbers = ({ rows }: { rows: [name: string, amount: string, from: string][] }) => (
+  <dl className="facts numbers">
+    {rows.map(([name, amount, from]) => (
+      <div key={name}>
+        <dt>{name}</dt>
+        <dd>
+          {amount} <small className="muted">{from}</small>
+        </dd>
+      </div>
+    ))}
+  </dl>
+);
+
+/** Worth knowing before a long print, also when nothing is wrong: how much plastic it takes, and the room that is left. */
+function Amounts({ report: { grams, room }, writtenGrams }: { report: PrintReport; writtenGrams: number }) {
+  const inGrams = (value: number) => round(value, value < 10 ? 1 : 0);
+  const says = `the file says ${writtenGrams} g`;
+  return (
+    <Numbers
+      rows={[
+        grams ? ['Weight', `${inGrams(grams.low)} to ${inGrams(grams.high)} g`, `${FROM_NAMES.mesh}, usual settings; ${says}`] : ['Weight', 'Not checked', `a mesh has no inside; ${says}`],
+        ...(room ? [[room.name, room.leftMm < 0 ? `${mm(-room.leftMm)} too little` : `${mm(room.leftMm)} left`, FROM_NAMES.mesh] satisfies [string, string, string]] : []),
+      ]}
+    />
   );
 }
 
@@ -105,18 +135,7 @@ function Finding({ notice, open, checks }: { notice: Notice; open: boolean; chec
         <div id={id} className="finding-more">
           {marks.length > 0 && !checks.isOnPlate(notice) && <p className="muted">Not shown: this is on no plate.</p>}
           <p>{fix}</p>
-          {evidence.length > 0 && (
-            <dl className="facts">
-              {evidence.map((one) => (
-                <div key={one.name}>
-                  <dt>{one.name}</dt>
-                  <dd>
-                    {amountOf(one)} <small className="muted">{FROM_NAMES[one.from]}</small>
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          )}
+          {evidence.length > 0 && <Numbers rows={evidence.map((one) => [one.name, amountOf(one), FROM_NAMES[one.from]])} />}
           <CopyRequest label="Copy this request" text={() => checks.requestFor([notice])}>
             {atMm && (
               <button type="button" className="button" onClick={() => checks.onSpot({ partIds, atMm })}>

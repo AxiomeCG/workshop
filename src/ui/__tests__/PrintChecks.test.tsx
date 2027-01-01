@@ -59,6 +59,19 @@ describe('Before you print', () => {
     expect(found()[1]).toMatch(/^Not checked\s*Fit not checked/);
   });
 
+  it('says what it weighs and the room that is left, also when nothing is wrong', async () => {
+    const numbers = () => region('Before you print').getAllByRole('definition').map(({ textContent }) => textContent);
+    const space = { name: 'Cutlery drawer', sizeMm: { width: 300, depth: 450, height: 52.5 } };
+    const { unmount } = render(<Page model={modelOf({ cube: box(40, 40, 40) }, { space, grams: 20 })} />);
+    await read(/^Nothing found/);
+    expect(region('Before you print').getAllByRole('term').map(({ textContent }) => textContent)).toEqual(['Weight', 'Cutlery drawer']);
+    expect(numbers()).toEqual(['17 to 28 g from the mesh, usual settings; the file says 20 g', '12.5 mm left from the mesh']);
+    unmount();
+    render(<Page model={modelOf({ cube: without(box(40, 40, 40), 2) }, { space: { ...space, sizeMm: { ...space.sizeMm, height: 37 } }, grams: 20 })} />);
+    await read(/^2 errors/);
+    expect(numbers()).toEqual(['Not checked a mesh has no inside; the file says 20 g', '3 mm too little from the mesh']);
+  });
+
   it('makes no promise when it finds nothing, and says what it cannot see', async () => {
     const { container } = render(<Page model={weighed(modelOf({ cube: box(40, 40, 40) }))} />);
     await read(/^Nothing found in what Workshop can check/);
