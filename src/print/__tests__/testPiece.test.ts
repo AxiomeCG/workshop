@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../model/assemblySchema';
 import { geometryToStl } from '../../model/stlExport';
 import { cutClosed } from '../cut';
-import { isCrowded, solidOf, type Solid } from '../solid';
+import { hasCrowdedEdges, solidOf, type Solid } from '../solid';
 import { cutTestPiece, filesOfPieces, type Refusal, type TestPiece } from '../testPiece';
 import { box, crossed, done, extrude, holed, insideOut, otherwise, pin, together, without } from './shapes';
 
@@ -53,7 +53,7 @@ describe('cutting a mesh into cubes', () => {
       expect(own.openEdges, `cell ${at}`).toBe(0);
       expect(openInFile(own), `cell ${at}, as a file`).toBe(0);
       // Two bodies that are cut by the same side share an edge there; one alone never has more than two faces at one.
-      if (solid.bodies.length === 1) expect(isCrowded(own.faces, own.points.length / 3), `cell ${at} has an edge with four faces`).toBe(false);
+      if (solid.bodies.length === 1) expect(hasCrowdedEdges(own.faces, own.points.length / 3), `cell ${at} has an edge with four faces`).toBe(false);
       const [min, max] = [own.toModel(own.box.min), own.toModel(own.box.max)];
       // A hair aside, where an edge would have four faces.
       expect(min.clone().max(cell.min).distanceTo(min)).toBeLessThan(2e-3);

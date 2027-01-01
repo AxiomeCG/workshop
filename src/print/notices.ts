@@ -54,7 +54,7 @@ export const NOT_SEEN: readonly string[] = [
   'How strong a part is, and how well its layers hold together.',
   'What your slicer does: walls, infill, speed, heat, supports and the marks they leave.',
   'A first layer that spreads, a part that shrinks or bends as it cools, a wet filament.',
-  'Parts that move: the fits are read as the model is assembled.',
+  'Parts that move, and how a part gets to its place: the fits are read as the model is assembled.',
   'The steps of the layers: a gap along the height of the print is said to be one, and no more.',
   'Whether the scale of the file is right.',
 ];

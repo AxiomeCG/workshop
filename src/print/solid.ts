@@ -163,7 +163,7 @@ function pairEdges(faces: Uint32Array, corners: number): Pick<Solid, 'twins' | '
   return { twins, isCrowded, again };
 }
 
-export const isCrowded = (faces: Uint32Array, corners: number): boolean => pairEdges(faces, corners).isCrowded;
+export const hasCrowdedEdges = (faces: Uint32Array, corners: number): boolean => pairEdges(faces, corners).isCrowded;
 
 /** The faces of each body that another one has the same corners as, and as much in it: other faces between them make no other body. */
 function* copiesIn({ faces, bodies, bodyOf }: Pick<Solid, 'faces' | 'bodies' | 'bodyOf'>): Generator<void, number[], void> {

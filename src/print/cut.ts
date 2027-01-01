@@ -1,7 +1,7 @@
 /** What is in a box of a solid, as a closed mesh again. */
 
 import { Box3, BufferAttribute, BufferGeometry, Quaternion, ShapeUtils, Vector2, Vector3 } from 'three';
-import { isCrowded, layDown, nextOf, solidOf, type Lying, type Solid } from './solid';
+import { hasCrowdedEdges, layDown, nextOf, solidOf, type Lying, type Solid } from './solid';
 
 /** When a cut comes out open, or with more than two faces at an edge, as where it goes along a face, it is made again a little aside. */
 const ASIDE_MM = [0, 0.0006, -0.0009, 0.0137, -0.0219, 0.0431];
@@ -16,7 +16,7 @@ export function* cutClosed(whole: Solid, box: Box3): Generator<void, Cut | 'noth
     const solid = yield* solidOf(cut);
     if (solid.openEdges > 0 || !turnFlats(solid) || solid.bodies.some(({ group }) => group < 0)) continue;
     const closed = { ...layDown(solid, new Quaternion()), cutPoints: solid.points };
-    if (!isCrowded(solid.faces, solid.points.length / 3)) return closed;
+    if (!hasCrowdedEdges(solid.faces, solid.points.length / 3)) return closed;
     crowded ??= closed;
   }
   return crowded ?? 'open';

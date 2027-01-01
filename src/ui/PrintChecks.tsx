@@ -1,7 +1,7 @@
 import { Copy, Download, Ruler, Scissors, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { PrintSpec } from '../model/assemblySchema';
-import type { FitAnswer } from '../print/fits';
+import { alongOf, type FitAnswer } from '../print/fits';
 import { amountOf, FROM_NAMES, LEVEL_NAMES, LEVELS, mm, NOT_SEEN, round, TITLES, type Level, type Notice } from '../print/notices';
 import type { PrintReport } from '../print/printability';
 import { DRAWN_MM, problemWithMeasure, type Measures } from '../print/profile';
@@ -190,31 +190,39 @@ function CopyRequest({ label, text, children }: { label: string; text: () => str
 
 const ANSWERS: Record<FitAnswer['answer'], string> = { good: 'Good', overlap: 'Overlap', 'too-tight': 'Too tight', 'too-loose': 'Too loose', 'out-of-reach': 'Out of reach', unchecked: 'Not checked' };
 
+/** What was measured, or why nothing was. */
+function foundOf({ answer, kind, gapMm, held, overlapMm, way, why }: FitAnswer): string {
+  if (answer === 'overlap') return `${overlapMm} mm into each other`;
+  const gap = gapMm === null ? (why ? 'not measured' : 'no gap to measure') : `${gapMm} mm ${held && kind !== 'touch' ? 'on each side' : 'apart'}${alongOf(way)}`;
+  return why ? `${gap}: ${why}` : gap;
+}
+
 /** All that the file says of parts that go together, also what is right: nobody else says that it was checked. */
-function Fits({ fits, checks: { nameOf, profile } }: { fits: FitAnswer[]; checks: Checks }) {
-  const isMeasured = Object.values(profile.measures).some((mm) => mm !== undefined);
+function Fits({ fits, checks: { nameOf } }: { fits: FitAnswer[]; checks: Checks }) {
   return (
     <table className="checks fits" aria-label="Fits">
       <tbody>
-        {fits.map(({ id, kind, partIds, answer, gapMm, overlapMm, wantedMm }) => (
-          <tr key={id} className={answer === 'good' ? undefined : 'off'}>
-            <th scope="row">
-              {partIds.map(nameOf).join(' + ')}
-              <small className="muted">
-                {[
-                  kind,
-                  answer === 'overlap' ? `${overlapMm} mm into each other` : gapMm === null ? 'no gap to measure' : kind === 'touch' ? `${gapMm} mm apart` : `${gapMm} mm on each side`,
-                  ...(wantedMm ? [`${wantedMm.from} to ${wantedMm.to} mm wanted, usual values${isMeasured ? ' and what you measured' : ''}`] : []),
-                ].join(' · ')}
-              </small>
-            </th>
-            <td>
-              <strong className={`verdict ${answer === 'good' ? 'pass' : answer === 'overlap' || answer === 'out-of-reach' ? 'fail' : 'unsure'}`}>{ANSWERS[answer]}</strong>
-            </td>
-          </tr>
+        {fits.map((fit) => (
+          <FitRow key={fit.id} fit={fit} nameOf={nameOf} />
         ))}
       </tbody>
     </table>
+  );
+}
+
+function FitRow({ fit, nameOf }: { fit: FitAnswer; nameOf: Checks['nameOf'] }) {
+  const { kind, partIds, answer, wantedMm, measured, remark } = fit;
+  return (
+    <tr className={answer === 'good' ? undefined : 'off'}>
+      <th scope="row">
+        {partIds.map(nameOf).join(' + ')}
+        <small className="muted">{[kind, foundOf(fit), ...(wantedMm ? [`${wantedMm.from} to ${wantedMm.to} mm wanted, usual values${measured ? ' and what you measured' : ''}`] : [])].join(' · ')}</small>
+        {remark && <small className="muted">{remark}</small>}
+      </th>
+      <td>
+        <strong className={`verdict ${answer === 'good' ? 'pass' : answer === 'overlap' || answer === 'out-of-reach' ? 'fail' : 'unsure'}`}>{ANSWERS[answer]}</strong>
+      </td>
+    </tr>
   );
 }
 

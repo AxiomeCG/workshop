@@ -5,8 +5,9 @@ import { printedParts, type Fit, type Manifest, type Part, type Space, type Vec3
 import type { Assembly } from '../model/loadAssembly';
 import { PRINTERS } from '../model/printing';
 import type { PrintPlan } from '../model/printPlates';
-import { judgeFit, lookAtPair, overlapsOf, readPair, type FitAnswer, type PairLook, type PairReading, type PairSide } from './fits';
-import { LEVELS, mesh, mm, round, usual, written, type Mark, type Notice } from './notices';
+import { judgeFit, namesOf, overlapsOf, reasonOf, type FitAnswer } from './fits';
+import { isInto, lookAtPair, readPair, type PairLook, type PairReading, type PairSide } from './pairs';
+import { LEVELS, mesh, mm, round, usual, written, type Evidence, type Mark, type Notice } from './notices';
 import { checkPart, type Plastic, type SettingFrom } from './partChecks';
 import type { PrinterErrors } from './profile';
 
@@ -60,11 +61,11 @@ export function* readPrint({ manifest, geometries, from }: PrintModel, { plates,
   }));
   const fits: PrintReading['fits'] = [];
   for (const fit of manifest.fits ?? []) fits.push({ fit, reading: yield* readPair(sides.get(fit.partIds[0])!, sides.get(fit.partIds[1])!, fit) });
-  const looks = yield* others([...sides.values()], manifest.fits ?? []);
-  const near = looks.filter((look) => look.near).map((look) => look.sides);
+  const looks = yield* others([...sides.values()], fits);
+  const near = looks.filter((look) => look.near);
   const place = manifest.space ? roomLeft(manifest, [...sides.values()], manifest.space) : { room: null, notices: [] };
-  notices.push(...overlapsOf(looks), ...unsaidOf(near), ...weight(parts, grams, supports), ...place.notices);
-  return { manifest, parts, fits, unsaid: near.map(([a, b]) => [a.part.id, b.part.id]), room: place.room, notices };
+  notices.push(...overlapsOf(looks), ...uncheckedOf(near), ...weight(parts, grams, supports), ...place.notices);
+  return { manifest, parts, fits, unsaid: near.map(({ sides: [a, b] }) => [a.part.id, b.part.id]), room: place.room, notices };
 }
 
 export function judgePrint({ manifest, parts, fits, unsaid, room, notices }: PrintReading, errors: PrinterErrors): PrintReport {
@@ -103,33 +104,44 @@ function noPlate(part: Part, sizeMm: Vec3, message: string, { printSpec }: Manif
   };
 }
 
-/** The pairs that the file says nothing of: no more than whether they are in each other can be known. */
-function* others(sides: PairSide[], fits: Fit[]): Generator<void, PairLook[], void> {
+/** The pairs that the file says nothing of, or only something of one place: no more than whether they are in each other can be known. */
+function* others(sides: PairSide[], fits: PrintReading['fits']): Generator<void, PairLook[], void> {
   const looks: PairLook[] = [];
   const boxes = sides.map(({ mesh: geometry }) => inMm(geometry));
   for (const [i, a] of sides.entries()) {
     const around = boxes[i]!.clone().expandByScalar(NEAR_MM);
     for (const [j, b] of sides.entries()) {
       if (j <= i || (a.bought && b.bought) || !around.intersectsBox(boxes[j]!)) continue;
-      if (fits.some(({ partIds }) => partIds.includes(a.part.id) && partIds.includes(b.part.id))) continue;
-      looks.push(yield* lookAtPair(a, b, NEAR_MM));
+      const own = fits.filter(({ fit: { partIds } }) => partIds.includes(a.part.id) && partIds.includes(b.part.id));
+      // All of them was read, or what is wrong is already told.
+      if (own.some(({ fit, reading: { faults, overlap } }) => !fit.atM || faults.length > 0 || isInto(overlap))) continue;
+      const look = yield* lookAtPair(a, b, NEAR_MM);
+      looks.push(own.length > 0 ? { ...look, near: false } : look);
     }
   }
   return looks;
 }
 
-function unsaidOf(near: [PairSide, PairSide][]): Notice[] {
-  if (near.length === 0) return [];
-  const pairs = near.slice(0, MOST_NAMED).map(([a, b]) => `${named(a.part)} and ${named(b.part)}`);
-  const more = near.length > MOST_NAMED ? `, and ${near.length - MOST_NAMED} more` : '';
+/** Once for all that nobody can know, and once for all that nobody said. */
+function uncheckedOf(near: PairLook[]): Notice[] {
+  const notice = (looks: PairLook[], why: string, nameOf: (look: PairLook) => string, fix: string, evidence: Evidence[] = []): Notice[] => {
+    if (looks.length === 0) return [];
+    const more = looks.length > MOST_NAMED ? `, and ${looks.length - MOST_NAMED} more` : '';
+    return [
+      {
+        code: 'unchecked-fit', level: 'unchecked', partIds: [...new Set(looks.flatMap(({ sides }) => sides.map(({ part }) => part.id)))],
+        message: `${why}: ${looks.slice(0, MOST_NAMED).map(nameOf).join(', ')}${more}.`, fix,
+        evidence: [{ name: 'Pairs', value: looks.length, from: 'mesh' }, ...evidence],
+        marks: [],
+      },
+    ];
+  };
   return [
-    {
-      code: 'unchecked-fit', level: 'unchecked', partIds: [...new Set(near.flatMap((pair) => pair.map(({ part }) => part.id)))],
-      message: `The file does not say how these go together, so only that they are not in each other was checked: ${pairs.join(', ')}${more}.`,
-      fix: 'Say in `fits` of assembly.json what you expect of each pair: press, snug, slide, free or touch.',
-      evidence: [{ name: 'Pairs', value: near.length, from: 'mesh' }, usual('Nearer than', NEAR_MM)],
-      marks: [],
-    },
+    ...notice(near.filter(({ faults }) => faults.length > 0), 'Nobody can say whether these are in each other', (look) => `${namesOf(look)} (${reasonOf(look.faults)})`, 'Mend the mesh first: export it again, closed, and with each face once.'),
+    ...notice(
+      near.filter(({ faults }) => faults.length === 0), 'The file does not say how these go together, so only that they are not in each other was checked', namesOf,
+      'Say in `fits` of assembly.json what you expect of each pair: press, snug, slide, free or touch.', [usual('Nearer than', NEAR_MM)],
+    ),
   ];
 }
 

@@ -83,14 +83,16 @@ The answer is `overlap`, `too-tight`, `good`, `too-loose`, `out-of-reach` or `un
 2. All that stops one part against the other, every way around, was judged by what that way needs.
 3. Nothing kept it from being measured: both meshes have an inside, and where it matters their shapes say which of the two goes around the other.
 
-It never hangs on which part is named first, nor on how the model is turned or where it stands.
+It does not hang on which part is named first, nor on how the model is turned or where it stands. Only the places that are looked at are not quite the same once it is turned, and with them the gap, by about 0.01 mm: one that is right at a limit may fall on either side of it, or come out as `unchecked`.
 
 **How the gap is read**
 
-- As the model is assembled, from every corner of both meshes, along their edges, and from points all over their faces, to the nearest place of the other part, up to 3 mm away. Where one part is held between sides of the other, the gap is what is left on each side once it is in the middle, so it does not matter on which side it rests.
+- As the model is assembled, from every corner of both meshes, along their edges, and from points all over their faces, to the nearest place of the other part, up to 3 mm away. Two places only stop each other where each of them is the nearest to the other. Where one part is held between sides of the other, the gap is what is left on each side once it is in the middle, so it does not matter on which side it rests.
 - Each way is judged by itself, with what was measured on the printer for that way, and the one with the least left counts. The answer names it. A gap along the height of the print comes out in steps of one layer, and the coupon says nothing of it: this is said also when the answer is `good`.
-- What goes in has the error of an outside, and what is around it the error of a hole. Which is which is read on the shapes: what is around has two sides that look at each other, with the other part between them. Where each is around the other, as with two pins in two holes, the one that is less than half as wide goes in. When the shapes do not say, and the answer would not be the same, it is `unchecked`. This only happens with a part that is bought, or with two parts that are not printed the same way up.
-- Without sides to hold it, as with two faces, the gap is the one that is drawn. The answer says so.
+- What goes in has the error of an outside, and what is around it the error of a hole. Which is which is read on the shapes: what is around has two sides that look at each other, with the other part between them. Where each is around the other, as with two pins in two holes, the one that has the other on more of its sides goes in. When the shapes do not say, and the answer would not be the same, it is `unchecked`. This only happens with a part that is bought, or with two parts that are not printed the same way up.
+- Between sides that lean, as in a funnel, a part is free to go one way. Across it, the gap is measured from the middle all the same, and along it where the part is drawn. What it only lies on does not count. From 30° on, a side that leans is no side any more.
+- Without sides to hold it, as with two faces, the gap is the nearest one, as it is drawn.
+- The answer says so in both cases, and a `press` or a `snug` fit is then `unchecked`: nothing keeps it there. Sides that lean by less than 6° do.
 - `overlap` and `out-of-reach` are an `error` on any printer. Parts that are to go into each other, with nothing of one within 3 mm of the other, are `out-of-reach` too. `too-tight` and `too-loose` are a `warn`: they depend on the gaps above, which are `default`.
 - `atM` is for two parts that meet in several places: only what is within 10 mm of it counts for the answer. That they are in each other somewhere else is still told.
 - `"printedInPlace": true` is for parts that leave the plate already assembled: under 0.35 mm, they may come out as one (`may-fuse`, `warn`), also when they touch or are in each other by no more than what is left alone. So may two bodies of one mesh that are 0.05 to 0.35 mm apart.
@@ -122,6 +124,7 @@ Print the clip before the whole box. `Test piece` cuts a cube out of a part, aro
 - What your slicer does: walls, infill, speed, heat, supports and the marks they leave.
 - The first layer that spreads, a part that shrinks or bends as it cools, a wet filament.
 - Parts that move: fits are read as the model is assembled, and never with a joint open.
+- How a part gets to its place: an opening that is narrower than what has to go through it is not seen once the part is behind it.
 - Gaps along the height of the print: they come out in steps of one layer, and your two measures say nothing of them. Workshop tells when a gap is one of these.
 - What turns or bends to go in: a part is only moved, and never turned, to find the gap around it.
 - The scale of your file: a part drawn too large is a good part to it.

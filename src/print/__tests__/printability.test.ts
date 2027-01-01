@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Fit, Space } from '../../model/assemblySchema';
 import { AS_DRAWN, modelOf, reportOf, saidOf, type Piece } from './model';
 import { errorsOf } from '../profile';
-import { box, extrude, pin, together, without } from './shapes';
+import { box, extrude, insideOut, pin, together, without } from './shapes';
 
 /** A block of 20 × 20 mm whose upper half leans out by 10 mm up, at this angle from the vertical. */
 const leaning = (degrees: number) => {
@@ -29,7 +29,7 @@ const CASES: Record<string, Case> = {
     broken: { left: box(20, 10, 20), right: box(20, 10, 20, [19.7, 0, 0]) }, mended: { left: box(20, 10, 20), right: box(20, 10, 20, [22, 0, 0]) },
     says: 'error overlap: left, right', message: /are 0\.3 mm into each other/,
   },
-  'a gap 0.09 mm too small': { broken: barInRail(0.11), mended: barInRail(0.2), fits: [SLIDES], says: 'warn too-tight: bar, rail', message: /0\.11 mm on each side, where 0\.15 to 0\.275 mm are wanted/ },
+  'a gap 0.09 mm too small': { broken: barInRail(0.11), mended: barInRail(0.2), fits: [SLIDES], says: 'warn too-tight: bar, rail', message: /0\.11 mm on each side along x, where 0\.15 to 0\.275 mm are wanted/ },
   'a lever 0.5 mm too short': { broken: leverTo(29.5), mended: leverTo(30), fits: [MEETS], says: 'error out-of-reach: lever, latch', message: /does not reach .* it is 0\.5 mm short/ },
   'an open mesh': { broken: { block: without(box(20, 20, 20), 4) }, mended: { block: box(20, 20, 20) }, says: 'error open-mesh: block', message: /not closed: at 3 edges/ },
   'a piece that floats': {
@@ -92,9 +92,44 @@ describe('two parts that nobody said anything of', () => {
     expect(saidOf(modelOf({ a: box(20, 10, 20), b: { mesh: pin(2, 9, [60, 0, 0]), bought: true }, c: { mesh: pin(2, 9, [61, 0, 0]), bought: true } }))).toEqual([]);
   });
 
-  it('are left out when one of them has no inside: that is said of the part', () => {
-    const open = without(box(20, 10, 20, [20.5, 0, 0]), 4);
-    expect(saidOf(modelOf({ a: box(20, 10, 20), b: open }))).toEqual(['error open-mesh: b']);
+  it('are not checked when they are in each other by no more than what is left alone, as when they touch', () => {
+    for (const apart of [0.02, 0, -0.03]) expect(saidOf(modelOf(beside(apart)))).toEqual(['unchecked unchecked-fit: a, b']);
+    expect(saidOf(modelOf(beside(-0.08)))).toEqual(['error overlap: a, b']);
+  });
+
+  it('are in each other also when they are the same solid twice', () => {
+    expect(saidOf(modelOf({ a: box(20, 10, 20), b: box(20, 10, 20) }))).toEqual(['error overlap: a, b']);
+    expect(saidOf(modelOf({ a: box(20, 10, 20), b: { mesh: box(20, 10, 20), bought: true } }))).toEqual(['warn overlap: a, b']);
+  });
+
+  it('are not checked when one of them has no inside, bought or not: with the reason, and not as if they were far apart', () => {
+    const block = box(20, 10, 20);
+    const beside = (x: number) => box(20, 10, 20, [x, 0, 0]);
+    const reported = (b: Piece) => reportOf(modelOf({ a: block, b })).notices.filter(({ code }) => code === 'unchecked-fit');
+    const WHY = { 'the mesh of “b” is not closed': (mesh: BufferGeometry) => without(mesh, 4), '“b” is inside out': insideOut, 'faces of “b” are there twice': (mesh: BufferGeometry) => together(mesh, mesh) };
+    for (const [why, spoil] of Object.entries(WHY)) {
+      // Into each other, against each other, a little apart, and wholly inside: nobody knows which.
+      for (const mesh of [beside(18), beside(20), beside(20.5), box(5, 4, 5, [5, 3, 5])]) {
+        for (const bought of [true, false]) {
+          const [notice, ...others] = reported({ mesh: spoil(mesh), bought, ...(!bought && { print: AS_DRAWN }) });
+          expect(others).toEqual([]);
+          expect(notice).toMatchObject({ level: 'unchecked', partIds: ['a', 'b'] });
+          expect(notice!.message).toContain(why);
+          expect(notice!.message).toMatch(/“a” and “b”/);
+          expect(notice!.fix).toMatch(/mesh/i);
+        }
+      }
+      // Clearly apart: whatever is wrong with it, it is not in the other.
+      expect(reported({ mesh: spoil(beside(22)), bought: true })).toEqual([]);
+    }
+  });
+
+  it('are told by their reason once for all of them, apart from those that only have no fit', () => {
+    const open = (x: number) => ({ mesh: without(box(4, 4, 4, [x, 10, 2]), 4), bought: true });
+    const { notices } = reportOf(modelOf({ a: box(60, 10, 20), 'n-1': open(4), 'n-2': open(20), 'n-3': { mesh: box(4, 4, 4, [40, 10, 2]), bought: true } }));
+    const unchecked = notices.filter(({ level }) => level === 'unchecked');
+    expect(unchecked.map(({ partIds }) => partIds)).toEqual([['a', 'n-1', 'n-2'], ['a', 'n-3']]);
+    expect(unchecked[0]!.message).toMatch(/“a” and “n-1” \(the mesh of “n-1” is not closed\), “a” and “n-2” \(the mesh of “n-2” is not closed\)/);
   });
 });
 
@@ -102,6 +137,21 @@ describe('the fits of the file', () => {
   it('each have their answer, in their order, also when it is good', () => {
     const { fits } = reportOf(modelOf({ ...barInRail(0.2), stop: box(5, 20, 30, [20, 0, 0]) }, { fits: [SLIDES, { id: 'stop-on-rail', partIds: ['rail', 'stop'], kind: 'touch' }] }));
     expect(fits.map(({ id, answer }) => [id, answer])).toEqual([['bar-in-rail', 'good'], ['stop-on-rail', 'good']]);
+  });
+
+  it('say nothing of what is elsewhere when they are for one place: that the two are in each other there is told all the same', () => {
+    // A post that only touches a plate at its left end, and is 2 mm into it at its right end.
+    const post = box(10, 10, 60, [0, 0, -30]);
+    const plate = together(box(10, 10, 8, [10, 0, -28]), box(10, 10, 8, [8, 0, 20]));
+    const at = (z: number, kind: Fit['kind'] = 'touch'): Fit => ({ id: `at ${z}`, partIds: ['post', 'plate'], kind, atM: [0.01, 0.005, z / 1000] });
+    const report = (...fits: Fit[]) => reportOf(modelOf({ post, plate }, { fits }));
+    const left = report(at(-24));
+    expect(left.fits[0]).toMatchObject({ answer: 'good', gapMm: 0 });
+    expect(left.notices.filter(({ code }) => code === 'overlap')).toMatchObject([{ level: 'error', partIds: ['post', 'plate'], message: expect.stringMatching(/2 mm into each other/) }]);
+    expect(left.unsaid).toEqual([]);
+    // Once is enough.
+    expect(report(at(-24), at(24)).notices.filter(({ code }) => code === 'overlap')).toHaveLength(1);
+    expect(report({ id: 'all', partIds: ['post', 'plate'], kind: 'touch' }).notices.filter(({ code }) => code === 'overlap')).toHaveLength(1);
   });
 
   it('follow what was measured on the printer', () => {

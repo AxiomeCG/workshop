@@ -144,6 +144,20 @@ describe('an assembly.json', () => {
     expect(await from({ layerMm: 0.2, printer: 'bambu-a1' })).toMatchObject({ printer: 'asked', layerMm: 'asked', supports: 'written', inNotices: ['asked', 'written'] });
   });
 
+  it('has the reason of a fit that was not checked, and what to know of one that is good', async () => {
+    const { bar, rail } = barInRail(0.2);
+    const ask = async (pieces: Parameters<typeof modelOf>[0]) => (await call({ path: await onDisk(modelOf(pieces, { fits: [SLIDES] })) })).data;
+    const open = await ask({ bar: { mesh: without(bar, 2), bought: true }, rail });
+    expect(open).toMatchObject({ found: { unchecked: 1 }, fits: [{ answer: 'unchecked', why: 'the mesh of “bar” is not closed', gapMm: null }] });
+    // Nobody said that they go together: it is told all the same.
+    const unsaid = (await call({ path: await onDisk(modelOf({ bar: { mesh: without(bar, 2), bought: true }, rail })) })).data;
+    expect(unsaid).toMatchObject({ found: { unchecked: 1 }, unsaid: [['bar', 'rail']] });
+    expect(unsaid.notices.find(({ level }: any) => level === 'unchecked').message).toMatch(/the mesh of “bar” is not closed/);
+    // On its end, the gap is along the height.
+    const lying = await ask({ bar: { mesh: bar, print: { down: [-1, 0, 0] } }, rail: { mesh: rail, print: { down: [-1, 0, 0] } } });
+    expect(lying.fits[0]).toMatchObject({ answer: 'good', way: [1, 0, 0], held: true, remark: expect.stringMatching(/along the height of the print/i) });
+  });
+
   it('is judged by what was measured on the printer', async () => {
     const path = await onDisk(modelOf(barInRail(0.2), { fits: [SLIDES] }));
     const answer = async (measured?: object) => (await call({ path, ...(measured && { measured }) })).data;
@@ -180,6 +194,23 @@ describe('the files it makes', () => {
     const { data } = await call({ path: await onDisk(modelOf(barInRail(0.2), { fits: [SLIDES] })), outDir, testPiece: { fitId: 'bar-in-rail', sizeMm: 20 } });
     expect(data.testPieces.map(({ partId, file }: any) => [partId, file])).toEqual([['bar', join(outDir, 'model-bar-test-piece.stl')], ['rail', join(outDir, 'model-rail-test-piece.stl')]]);
     for (const { file } of data.testPieces) expect((await read(file)).openEdges).toBe(0);
+  });
+
+  it('have a name each, also for two parts that are called nearly the same', async () => {
+    const outDir = await folder();
+    const { bar, rail } = barInRail(0.2);
+    const { data } = await call({ path: await onDisk(modelOf({ Pin: bar, pin: rail }, { fits: [{ id: 'f', partIds: ['Pin', 'pin'], kind: 'slide' }] })), outDir, testPiece: { fitId: 'f', sizeMm: 27 } });
+    expect(data.testPieces.map(({ partId, file }: any) => [partId, file])).toEqual([['Pin', join(outDir, 'model-pin-test-piece.stl')], ['pin', join(outDir, 'model-pin-2-test-piece.stl')]]);
+    const [own, other] = await Promise.all(data.testPieces.map(({ file }: any) => read(file)));
+    expect(own).not.toEqual(other);
+  });
+
+  it('are none of a mesh whose faces are there twice', async () => {
+    const outDir = await folder();
+    const cube = box(16, 16, 16);
+    const { data } = await call({ path: await stlOf(together(cube, cube)), outDir, testPiece: { atMm: [0, 0, 8], sizeMm: 20 } });
+    expect(data).toMatchObject({ found: { error: 1 }, notices: [{ code: 'double-faces' }], testPieces: [{ refused: expect.stringMatching(/there twice/) }] });
+    expect(await readdir(outDir)).toEqual([]);
   });
 
   it('are none when there is nothing to cut, and the reason is given', async () => {

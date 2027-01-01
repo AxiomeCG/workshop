@@ -172,7 +172,7 @@ describe('Parts that go together', () => {
     await read(/^Nothing found/);
     const row = within(screen.getByRole('table', { name: 'Fits' })).getByRole('row').textContent;
     expect(row).toMatch(/bar \+ rail/);
-    expect(row).toMatch(/0\.2 mm on each side/);
+    expect(row).toMatch(/0\.2 mm on each side along x/);
     expect(row).toMatch(/0\.15 to 0\.275 mm wanted, usual values/);
     expect(row).toMatch(/Good$/);
   });
@@ -189,6 +189,33 @@ describe('Parts that go together', () => {
     expect(status()).toMatch(/^Nothing found/);
     expect(screen.getByRole('table', { name: 'Fits' }).textContent).toMatch(/wanted, usual values and what you measured/);
     expect(region('Your printer').getByText(/: measured\./)).toBeTruthy();
+  });
+
+  it('say that the coupon is not for a gap along the height, and do not claim that it was', async () => {
+    const fits = () => screen.getByRole('table', { name: 'Fits' }).textContent;
+    const { bar, rail } = barInRail() as { bar: BufferGeometry; rail: BufferGeometry };
+    const onEnd = (mesh: BufferGeometry) => ({ mesh, print: { down: [-1, 0, 0] as [number, number, number] } });
+    render(<Page model={weighed(modelOf({ bar: onEnd(bar), rail: onEnd(rail) }, { fits: [SLIDES] }))} />);
+    await read(/./);
+    await waitFor(() => expect(fits()).toMatch(/Good$/), { timeout: 4000 });
+    fireEvent.change(screen.getByRole('textbox', { name: /Width/ }), { target: { value: '20.3' } });
+    fireEvent.change(screen.getByRole('textbox', { name: /Hole/ }), { target: { value: '9.8' } });
+    expect(fits()).toMatch(/0\.15 to 0\.275 mm wanted, usual values/);
+    expect(fits()).not.toMatch(/what you measured/);
+    expect(fits()).toMatch(/steps of one layer \(0\.2 mm\), and the coupon says nothing of it\..*Good$/);
+  });
+
+  it('have their reason when they were not checked', async () => {
+    const { bar, rail } = barInRail() as { bar: BufferGeometry; rail: BufferGeometry };
+    render(<Page model={modelOf({ bar: { mesh: without(bar, 2), bought: true }, rail }, { fits: [SLIDES], grams: 10 })} />);
+    await read(/1 not checked/);
+    expect(screen.getByRole('table', { name: 'Fits' }).textContent).toMatch(/slide · not measured: the mesh of “bar” is not closed *Not checked$/);
+    cleanup();
+    // Two faces, and one of them bought: 0.19 mm apart, for a printer that is off by more than usual.
+    window.localStorage.setItem('workshop-printers', JSON.stringify({ 'bambu-a1 PLA': { outsideMm: 20.3, holeMm: 9.8 } }));
+    render(<Page model={weighed(modelOf({ bar: box(16, 16, 16), rail: { mesh: box(16, 16, 16, [16.19, 0, 0]), bought: true } }, { fits: [SLIDES] }))} />);
+    await read('1 not checked');
+    expect(screen.getByRole('table', { name: 'Fits' }).textContent).toMatch(/slide · 0\.19 mm apart along x: their shapes do not say which of the two goes around the other *Not checked$/);
   });
 
   it('do not follow what cannot be, and say why', async () => {

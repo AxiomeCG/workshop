@@ -1,11 +1,15 @@
 // @vitest-environment node
 /** Pairs whose gap is drawn by hand: what is measured must be that gap, and the answer must follow the printer. */
 import { Quaternion, Vector3, type BufferGeometry } from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Fit } from '../../model/assemblySchema';
-import { judgeFit, readPair, type FitAnswer, type PairSide } from '../fits';
+import { judgeFit, type FitAnswer } from '../fits';
+import { readPair, type PairSide } from '../pairs';
 import { DEFAULT_ERRORS, type PrinterErrors } from '../profile';
-import { box, done, extrude, holed, pin, together, without } from './shapes';
+import { box, crossed, cutThrough, done, extrude, fine, holed, insideOut, pin, regular, square, together, without } from './shapes';
+
+// Meshes are measured all over here, while other tests run.
+vi.setConfig({ testTimeout: 20_000 });
 
 const side = (id: string, mesh: BufferGeometry, rest: Partial<PairSide> = {}): PairSide => ({ part: { id, name: id }, mesh, bought: false, up: new Vector3(0, 1, 0), ...rest });
 const ask = (kind: Fit['kind'], a: PairSide, b: PairSide, rest: Partial<Fit> = {}, errors: PrinterErrors = DEFAULT_ERRORS): FitAnswer => {
@@ -89,6 +93,9 @@ describe('each kind of fit', () => {
     expect(answers('slide', side('bar', box(10, 8, 30, [0, 30, 0])), inSlot(0)[1])).toBe('out-of-reach');
     // 4 mm from both sides, and as far from the bottom of the slot.
     expect(answers('slide', side('bar', box(2, 4, 30, [4, 4, 0])), inSlot(0)[1])).toBe('out-of-reach');
+    // Under 3 mm it is in front, and too loose.
+    const apart = (gap: number) => answers('slide', side('a', box(16, 16, 16)), side('b', box(16, 16, 16, [16 + gap, 0, 0])));
+    expect([apart(2.95), apart(3.05)]).toEqual(['too-loose', 'out-of-reach']);
   });
 });
 
@@ -108,6 +115,14 @@ describe('parts that are in each other', () => {
     expect(answers('press', ...inSlot(-0.03))).toBe('good');
     expect(answers('press', ...inSlot(-0.1))).toBe('overlap');
     expect(answers('slide', ...inSlot(0.2, 0.5))).toBe('overlap');
+  });
+
+  it('may be so by what a press fit asks for, all around: a corner is no deeper than its two sides', () => {
+    const into = (gap: number) => answers('press', ...inFrame(12 + 2 * gap, 12 + 2 * gap));
+    expect([-0.03, -0.045, -0.05, -0.08].map(into)).toEqual(['good', 'good', 'good', 'overlap']);
+    // A corner that goes into a face has no side to go by: it is as deep as it is.
+    const corner = (deep: number) => box(8, 8, 8, [-4, -4, -4]).applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(1, 1, 1).normalize(), new Vector3(1, 0, 0))).translate((deep - 4 * Math.sqrt(3)) / 1000, 0, 0);
+    expect([0.04, 0.07].map((deep) => answers('touch', side('a', corner(deep)), side('b', box(4, 30, 30, [0, -15, -15]))))).toEqual(['good', 'overlap']);
   });
 
   it('are found when one is wholly inside of the other', () => {
@@ -204,11 +219,427 @@ describe('parts that are printed in place', () => {
   });
 });
 
-describe('a part with an open mesh', () => {
-  it('is not checked, and never good', () => {
+describe('a part that has no inside', () => {
+  it('is not checked, and never good: the reason is given', () => {
     const [bar, rail] = inSlot(0.2);
-    const answer = ask('slide', { ...bar, mesh: without(bar.mesh, 2) }, rail);
-    expect(answer).toMatchObject({ answer: 'unchecked', gapMm: null });
-    expect(answer.notice).toMatchObject({ code: 'unchecked-fit', level: 'unchecked' });
+    const why = (mesh: BufferGeometry) => {
+      const answer = ask('slide', { ...bar, mesh }, rail);
+      expect(answer).toMatchObject({ answer: 'unchecked', gapMm: null, notice: { code: 'unchecked-fit', level: 'unchecked' } });
+      return answer.notice!.message;
+    };
+    expect(why(without(bar.mesh, 2))).toMatch(/was not checked: the mesh of “bar” is not closed/);
+    expect(why(insideOut(bar.mesh))).toMatch(/“bar” is inside out/);
+    expect(why(together(bar.mesh, bar.mesh))).toMatch(/faces of “bar” are there twice/);
+    // All of its other checks stop there too.
+    expect(why(box(0.6, 0.6, 0.6, [0.2, 2, 0]))).toMatch(/“bar” is next to nothing/);
+    expect(why(crossed(10))).toMatch(/“bar” goes across itself, and a piece of it is inside out/);
+  });
+
+  it('is not checked either when it would touch right there: a piece that is inside out may be solid, or a hole', () => {
+    // Against the lobe, and 2 mm into it.
+    for (const x of [0, -2]) expect(ask('touch', side('a', crossed(10)), side('b', box(10, 6, 10, [x, 23, 0])))).toMatchObject({ answer: 'unchecked', notice: { level: 'unchecked' } });
+  });
+});
+
+describe('solids in the same place', () => {
+  const inEachOther = (a: BufferGeometry, b: BufferGeometry) => {
+    const answer = ask('touch', side('a', a), side('b', b));
+    expect(answer).toMatchObject({ answer: 'overlap', notice: { code: 'overlap', level: 'error' } });
+    return answer.overlapMm;
+  };
+
+  it('are in each other, also when their faces are the same, or nearly', () => {
+    const cube = box(16, 16, 16);
+    expect(inEachOther(cube, box(16, 16, 16))).toBeCloseTo(16, 1);
+    expect(inEachOther(cube, box(16, 16, 16, [0.02, 0, 0]))).toBeCloseTo(16, 1);
+    expect(inEachOther(cube, box(15.96, 15.96, 15.96, [0.02, 0.02, 0.02]))).toBeCloseTo(16, 1);
+    expect(inEachOther(cube, fine(16, 16, 16, [8, 8, 8], 9))).toBeCloseTo(16, 1);
+    // It is no less so for a hair more than what is left alone.
+    expect(inEachOther(cube, box(16, 16, 16, [0.1, 0, 0]))).toBeGreaterThan(15);
+  });
+
+  it('are found one by one: one of several bodies, a pin that both parts have, a thin sheet', () => {
+    const block = box(16, 16, 16);
+    const nut = box(5, 5, 5, [30, 0, 0]);
+    expect(inEachOther(together(block, nut), nut.clone())).toBeCloseTo(5, 1);
+    expect(inEachOther(block, together(box(8, 16, 16), box(8, 16, 16, [8, 0, 0])))).toBeGreaterThan(7.9);
+    const pinned = (y: number) => together(box(30, 5, 30, [0, y, 0]), pin(2, 10, [15, 5, 15]));
+    expect(inEachOther(pinned(0), pinned(15))).toBeGreaterThan(3.9);
+    expect(inEachOther(box(30, 0.3, 30), box(30, 0.3, 30))).toBeCloseTo(0.3, 2);
+  });
+
+  it('are not where they only meet: along a face, along an edge, in a hollow, or flush with each other', () => {
+    const cube = box(16, 16, 16);
+    for (const other of [box(16, 16, 16, [16, 0, 0]), box(16, 16, 16, [16, 16, 0]), box(16, 8, 30, [16, 4, -3]), fine(16, 16, 16, [24, 8, 8], 9)]) expect(answers('touch', side('a', cube), side('b', other))).toBe('good');
+    const hollow = (w: number) => together(box(30, 30, 30), insideOut(box(w, w, w, [15 - w / 2, 15 - w / 2, 15 - w / 2])));
+    expect(ask('touch', side('a', box(10, 10, 10, [10, 10, 10])), side('b', hollow(11.4)))).toMatchObject({ answer: 'out-of-reach', gapMm: 0.7 });
+    expect(ask('slide', side('a', box(10, 10, 10, [10, 10, 10])), side('b', hollow(10.4)))).toMatchObject({ answer: 'good', gapMm: 0.2 });
+    expect(answers('touch', side('a', box(10, 10, 10, [10, 10, 10])), side('b', hollow(10)))).toBe('good');
+  });
+
+  it('are found where two ridges cross, however little', () => {
+    const turned = (axis: Vector3) => new Quaternion().setFromAxisAngle(axis, Math.PI / 4);
+    const low = box(10, 10, 80, [-5, -5, -40]).applyQuaternion(turned(new Vector3(0, 0, 1))).translate(0, -0.005 * Math.SQRT2, 0);
+    const crossing = (deep: number) => [side('low', low), side('high', box(80, 10, 10, [-40, -5, -5]).applyQuaternion(turned(new Vector3(1, 0, 0))).translate(0.00331, 0.005 * Math.SQRT2 - deep / 1000, 0.00173))] as const;
+    expect(answers('touch', ...crossing(0))).toBe('good');
+    // Under the ridge by 0.12 mm, and so 0.12 sin 45° from both of its sides.
+    expect(ask('touch', ...crossing(0.12))).toMatchObject({ answer: 'overlap' });
+    expect(ask('touch', ...crossing(0.12)).overlapMm).toBeCloseTo(0.12 * Math.SQRT1_2, 2);
+    expect(ask('touch', ...crossing(-0.3)).gapMm).toBeCloseTo(0.3, 2);
+  });
+});
+
+/** A bar of 12 mm along Z through a frame. */
+const inFrame = (w: number, h: number, more: Partial<PairSide> = {}): [PairSide, PairSide] => [side('bar', box(12, 12, 25, [-6, -6, -12.5]), more), side('frame', cutThrough(square(26), [square(w, h)], 20, -10), more)];
+/** Its outsides come out 0.3 mm too wide, and its holes 0.2 mm too narrow. */
+const MEASURED: PrinterErrors = { outsideMm: 0.3, holeMm: -0.2, from: { outside: 'measured', hole: 'measured' } };
+
+describe('a part that is held in several ways', () => {
+  it('is judged by each of them, with what was measured for that way', () => {
+    // Printed upright: across X it needs 0.15 + 0.3 / 2, and along the height no more than 0.15.
+    for (const high of [12.33, 12.8]) {
+      const answer = ask('slide', ...inFrame(12.4, high), {}, MEASURED);
+      expect(answer).toMatchObject({ answer: 'too-tight', gapMm: 0.2, way: [1, 0, 0], measured: true, wantedMm: { from: 0.3, aim: 0.35, to: 0.425 } });
+      expect(answer.notice!.message).toMatch(/0\.2 mm on each side along x, where 0\.3 to 0\.425 mm are wanted/);
+    }
+    expect(ask('slide', ...inFrame(12.7, 12.33), {}, MEASURED)).toMatchObject({ answer: 'good' });
+  });
+
+  it('says that the coupon knows nothing of the height, also when it is good', () => {
+    const upright = ask('slide', ...inFrame(12.7, 12.33), {}, MEASURED);
+    expect(upright.remark).toMatch(/along the height of the print.*coupon/i);
+    // Also where another way leaves it less.
+    expect(ask('slide', ...inFrame(12.4, 12.5))).toMatchObject({ answer: 'good', way: [1, 0, 0], remark: expect.stringMatching(/^Along the height of the print it has 0\.25 mm on each side: /) });
+    // Lying down, both ways are across the plate.
+    const flat = ask('slide', ...inFrame(12.7, 12.7, { up: new Vector3(0, 0, 1) }), {}, MEASURED);
+    expect(flat).toMatchObject({ answer: 'good', measured: true, remark: null });
+  });
+
+  it('is measured right when its sides are not in front of each other, wherever it was drawn', () => {
+    for (const sides of [3, 5, 6, 7, 9]) {
+      for (const [x, y] of [[0, 0], [0.07, -0.04]] as const) {
+        const plate = side('plate', cutThrough(square(40), [regular(sides, 8.14)], 12));
+        const peg = side('peg', cutThrough(regular(sides, 8, [x, y]), [], 20, -4));
+        expect(Math.abs(ask('slide', peg, plate).gapMm! - 0.14), `${sides} sides`).toBeLessThan(0.003);
+        expect(answers('slide', peg, plate)).toBe('too-tight');
+      }
+    }
+  });
+
+  it('is stopped by its ridges as by its sides', () => {
+    // A square bar on its edge in a square tunnel, with more room at its ends.
+    const turned = box(10, 10, 30, [-5, -5, -15]).applyQuaternion(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), Math.PI / 4));
+    const tunnel = (gap: number) => together(box(40, 40, 60, [-20, -20, -30]), insideOut(box(10 * Math.SQRT2 + 2 * gap, 10 * Math.SQRT2 + 2 * gap, 30.5, [-5 * Math.SQRT2 - gap, -5 * Math.SQRT2 - gap, -15.25])));
+    expect(ask('slide', side('bar', turned), side('tunnel', tunnel(0.05)))).toMatchObject({ answer: 'too-tight', gapMm: 0.05 });
+    expect(ask('slide', side('bar', turned), side('tunnel', tunnel(0.2)))).toMatchObject({ answer: 'good', gapMm: 0.2 });
+  });
+
+  it('is stopped where two long edges cross, also among many others', () => {
+    // A bar on its edge: 0.2 mm from a wall on both sides, and 0.05 mm from a ridge across it over and under it. Both parts have 60 fins elsewhere.
+    const half = 5 * Math.SQRT2;
+    const onEdge = (long: number, axis: Vector3) => box(...((axis.x ? [long, 10, 10] : [10, 10, long]) as [number, number, number]), axis.x ? [-long / 2, -5, -5] : [-5, -5, -long / 2]).applyQuaternion(new Quaternion().setFromAxisAngle(axis, Math.PI / 4));
+    const fins = (y: number, z: number, h: number) => Array.from({ length: 60 }, (_, i) => box(60, h, 0.3, [-30, y, z + i / 2]));
+    const [x, z] = [5.6, 11.4];
+    const bar = side('bar', together(onEdge(80, new Vector3(0, 0, 1)).translate(x / 1000, 0, 0), ...fins(-20, -75, 40)));
+    const ridge = (y: number) => onEdge(80, new Vector3(1, 0, 0)).translate(0, y / 1000, z / 1000);
+    const frame = (gap: number) => side('frame', together(ridge(2 * half + gap), ridge(-2 * half - gap), box(2, 10, 40, [x + half + 0.2, -5, -10]), box(2, 10, 40, [x - half - 2.2, -5, -10]), ...fins(16, -40, 3)));
+    expect(ask('slide', bar, frame(0.05))).toMatchObject({ answer: 'too-tight', gapMm: 0.05, way: [0, 1, 0] });
+    expect(ask('slide', bar, frame(0.4))).toMatchObject({ answer: 'good', gapMm: 0.2, way: [1, 0, 0] });
+    // It makes no difference that it lies on the lower one.
+    const lying = side('bar', bar.mesh.clone().translate(0, -0.00005, 0));
+    expect(ask('slide', lying, frame(0.05))).toMatchObject({ answer: 'too-tight', gapMm: 0.05, way: [0, 1, 0] });
+  });
+
+  it('is not stopped by what it only slides along: a bar in the corner of a hole touches the rim of it, and can still go up', () => {
+    const [w, h] = [17.038, 19.583];
+    const lying = (right: number, over: number, long: number) => {
+      const [x, y] = [(w + 2 * right) / 2, (h + 2 * over) / 2];
+      const bar = side('bar', box(w, h, long, [-x, y - h, -long / 2]));
+      return [side('frame', cutThrough(square(36.332, 26.375), [square(2 * x, 2 * y)], 16.107, -8.053)), bar] as const;
+    };
+    // 0.92 mm and 0.27 mm on each side. It was held by the rim, with nothing on each side: good for a press fit.
+    for (const long of [17.862, 30]) {
+      const pair = lying(0.9183, 0.2723, long);
+      expect(ask('press', ...pair)).toMatchObject({ answer: 'too-loose', gapMm: expect.closeTo(0.272, 2), way: [0, 1, 0] });
+      expect(ask('press', pair[1], pair[0])).toMatchObject({ answer: 'too-loose', gapMm: expect.closeTo(0.272, 2), way: [0, 1, 0] });
+      expect(ask('slide', ...pair).answer).toBe('good');
+    }
+    // And by 0.0006 mm too wide, it is held by these two sides alone.
+    expect(ask('press', ...lying(0.0698, -0.0006, 28.956))).toMatchObject({ answer: 'good', gapMm: expect.closeTo(0, 2), way: [0, 1, 0] });
+  });
+
+  it('is stopped by its corners in a round hole, straight and not aslant', () => {
+    // Each corner is 0.016 mm from the middle of a flat.
+    const half = 7.411;
+    const sides = 64;
+    const hole = regular(sides, half * Math.SQRT2 + 0.016).map(([x, y]): [number, number] => [(x - y) * Math.SQRT1_2, (x + y) * Math.SQRT1_2]);
+    const turn = new Quaternion().setFromAxisAngle(new Vector3(0.4, -0.3, 0.9).normalize(), 1.1);
+    const pair = [side('bar', box(2 * half, 2 * half, 20, [0.0017 - half, -0.0008 - half, -10])), side('plate', cutThrough(square(40, 41), [hole], 12, -6))].map((one) => side(one.part.id, one.mesh.applyQuaternion(turn), { up: new Vector3(1, 0, 0).applyQuaternion(turn) })) as [PairSide, PairSide];
+    const reading = done(readPair(...pair, { kind: 'snug' }));
+    const near = reading.meetings!.filter(({ mm }) => mm < 0.1);
+    expect(near.length).toBeGreaterThan(3);
+    for (const { way, mm } of near) {
+      const [x, y] = way.clone().applyQuaternion(turn.clone().invert()).toArray().map(Math.abs) as [number, number];
+      // Or a side of the bar is in front of the wall, beside the corner. That is farther.
+      if (Math.max(x, y) > 0.999) expect(mm).toBeGreaterThan(0.02);
+      else expect([mm, x, y]).toEqual([expect.closeTo(0.016, 2), expect.closeTo(Math.SQRT1_2, 2), expect.closeTo(Math.SQRT1_2, 2)]);
+    }
+    expect(reading.isHeld).toBe(true);
+  });
+
+  it('may touch all around by its corners alone: that is no gap, and not nothing within reach', () => {
+    // Each corner of the bar is on the middle of a flat of the hole.
+    const corners = (sides: number, toCorner: number) => regular(sides, toCorner * Math.cos(Math.PI / sides));
+    for (const sides of [8, 16]) {
+      const bar = side('bar', extrude(corners(sides, 6), 20, -10));
+      const plate = side('plate', cutThrough(square(30, 31), [regular(64, 6).map(([x, y]): [number, number] => [x * Math.cos(Math.PI / sides) - y * Math.sin(Math.PI / sides), x * Math.sin(Math.PI / sides) + y * Math.cos(Math.PI / sides)])], 12, -6));
+      for (const pair of [[bar, plate], [plate, bar]] as const) {
+        expect([sides, ask('press', ...pair)]).toEqual([sides, expect.objectContaining({ answer: 'good', gapMm: expect.closeTo(0, 2), held: true })]);
+        expect([sides, ask('slide', ...pair)]).toEqual([sides, expect.objectContaining({ answer: 'too-tight', gapMm: expect.closeTo(0, 2), held: true })]);
+      }
+    }
+  });
+
+  it('may lie on the floor of a groove with leaning walls: it is measured from the middle of the three', () => {
+    // The walls lean over it by 45°. So much off them, and nothing off the floor: from there, each side has 1 / (1 + cos 45°) of that.
+    // Their gap is not one of the height of the print: at 45°, a wall is made of the outlines of its layers.
+    const tail = side('tail', extrude([[-10, 0], [10, 0], [5, 5], [5, 9], [-5, 9], [-5, 5]], 30, -15));
+    const groove = (off: number) => {
+      const k = off * Math.SQRT2;
+      return side('groove', extrude([[-20, -10], [20, -10], [20, 5], [5 + k, 5], [10 + k, 0], [-10 - k, 0], [-5 - k, 5], [-20, 5]], 30, -15));
+    };
+    for (const off of [0.2, 0.35]) {
+      const expected = { answer: off > 0.3 ? 'good' : 'too-tight', gapMm: expect.closeTo(off / (1 + Math.SQRT1_2), 2), held: true, remark: null };
+      expect(ask('slide', tail, groove(off))).toMatchObject(expected);
+      expect(ask('slide', groove(off), tail)).toMatchObject(expected);
+    }
+  });
+
+  it('is stopped by what is small, also among many faces', () => {
+    // 0.2 mm on each side, and a rib of 1 mm on one of them that leaves 0.05: it can move by 0.25 in all.
+    const slot = (...more: BufferGeometry[]) => together(fine(10, 30, 80, [-10, 10, 0], 24), fine(10, 30, 80, [10, 10, 0], 24), box(40, 4, 80, [-20, -8.5, -40]), ...more);
+    const bar = side('bar', fine(9.6, 20, 60, [0, 10, 0], 24));
+    expect(ask('slide', bar, side('slot', slot()))).toMatchObject({ answer: 'good', gapMm: 0.2 });
+    expect(ask('slide', bar, side('slot', slot(box(1, 1, 1, [4.85, 11.8, 7.2]))))).toMatchObject({ answer: 'too-tight', gapMm: 0.125 });
+  });
+});
+
+describe('a part between sides that lean', () => {
+  /** Two walls that lean, each so far away: the part is drawn so far beside the middle. */
+  const wedge = (leanDeg: number, gap: number, aside: number, floor = 4, lid = 4): [PairSide, PairSide] => {
+    const lean = (leanDeg * Math.PI) / 180;
+    const at = (y: number, more = 0) => 5 + y * Math.tan(lean) + more / Math.cos(lean);
+    const sides = (low: number, high: number, more: number): [number, number][] => [[-at(low, more), low], [at(low, more), low], [at(high, more), high], [-at(high, more), high]];
+    return [side('wedge', extrude(sides(0, 12, 0), 30, -15).translate(aside / 1000, 0, 0)), side('frame', cutThrough([[-24, -10], [24, -10], [24, 22], [-24, 22]], [sides(-floor, 12 + lid, gap)], 20, -10))];
+  };
+
+  it('has the same on each side, wherever it is drawn across, and the answer says which way it can go off', () => {
+    for (const leanDeg of [6.5, 15, 27]) {
+      for (const aside of [0, 0.15]) {
+        const answer = ask('slide', ...wedge(leanDeg, 0.2, aside));
+        expect([leanDeg, aside, answer]).toEqual([leanDeg, aside, expect.objectContaining({ answer: 'good', gapMm: expect.closeTo(0.2, 2), held: true })]);
+        expect(answer.remark).toBe('Nothing holds it along y: that way, it is taken as it is drawn.');
+      }
+      // From the nearer side only, it looked good.
+      expect([leanDeg, ask('slide', ...wedge(leanDeg, 0.45, 0.25))]).toEqual([leanDeg, expect.objectContaining({ answer: 'too-loose', gapMm: expect.closeTo(0.45, 2), held: true })]);
+    }
+  });
+
+  it('is held as between straight ones when they lean by less than 6°, and has no more room by going up a little', () => {
+    for (const leanDeg of [0.3, 2, 4.4, 5.6]) {
+      for (const aside of [0, 0.1, 0.19]) {
+        for (const floor of [0, 0.3, 4]) expect([leanDeg, aside, floor, ask('slide', ...wedge(leanDeg, 0.2, aside, floor))]).toEqual([leanDeg, aside, floor, expect.objectContaining({ answer: 'good', gapMm: expect.closeTo(0.2, 2), held: true, remark: null })]);
+      }
+      expect([leanDeg, answers('free', ...wedge(leanDeg, 0.262, 0.2))]).toEqual([leanDeg, 'too-tight']);
+    }
+  });
+
+  it('is held across when they hardly lean, though what is over it counts a little too', () => {
+    // It has the most room 0.1 mm higher up: as much over it as on each side.
+    for (const aside of [0, 0.1]) expect(ask('slide', ...wedge(2, 0.2, aside, 0.3, 0.3))).toMatchObject({ answer: 'good', gapMm: expect.closeTo(0.203, 2), held: true, way: [1, expect.closeTo(0, 1), 0] });
+  });
+
+  it('may stand on its floor, or a hair over it: it is free to leave it', () => {
+    for (const floor of [0, 0.03, 0.4]) for (const aside of [0, 0.15]) expect([floor, aside, ask('slide', ...wedge(15, 0.2, aside, floor))]).toEqual([floor, aside, expect.objectContaining({ answer: 'good', gapMm: expect.closeTo(0.2, 2), held: true, remark: 'Nothing holds it along y: that way, it is taken as it is drawn.' })]);
+    // Without sides, it counts.
+    expect(ask('slide', ...wedge(40, 0.2, 0, 0.03))).toMatchObject({ answer: 'too-tight', gapMm: 0.03, held: false, way: [0, 1, 0] });
+  });
+
+  it('is over its floor by what is straight under it: what its sides take more on this printer has the floor beside them, and not in front', () => {
+    const wide: PrinterErrors = { outsideMm: 0.34, holeMm: -0.38, from: { outside: 'measured', hole: 'measured' } };
+    for (const leanDeg of [35, 45]) {
+      for (const [floor, answer] of [[0.1, 'too-tight'], [0.2, 'good'], [0.3, 'too-loose'], [0.35, 'too-loose']] as const) {
+        for (const pair of [wedge(leanDeg, 1, 0.3, floor), wedge(leanDeg, 1, 0, floor).reverse()] as [PairSide, PairSide][]) {
+          expect([leanDeg, floor, ask('slide', ...pair, {}, wide)]).toEqual([leanDeg, floor, expect.objectContaining({ answer, gapMm: expect.closeTo(floor, 3), held: false, way: [0, 1, 0] })]);
+        }
+      }
+    }
+  });
+
+  it('does not stay there by force', () => {
+    const answer = ask('snug', ...wedge(15, 0.1, 0));
+    expect(answer).toMatchObject({ answer: 'unchecked', gapMm: 0.1 });
+    expect(answer.why).toBe('nothing holds one in the other along y, and a snug fit takes that to stay');
+    // Under 6° it does, as between straight walls.
+    expect(ask('snug', ...wedge(4, 0.1, 0))).toMatchObject({ answer: 'good', remark: null });
+  });
+
+  it('only lies on them when they lean a lot, as in the corner of two walls: that is as it is drawn', () => {
+    const cube = side('cube', box(10, 10, 10, [0, 0, 0]));
+    const corner = side('corner', extrude([[-5, -5], [20, -5], [20, -0.9], [-0.2, -0.9], [-0.2, 20], [-5, 20]], 10));
+    for (const pair of [[cube, corner], [corner, cube]] as const) {
+      const answer = ask('slide', ...pair);
+      expect(answer).toMatchObject({ answer: 'good', gapMm: 0.2, held: false });
+      expect(answer.remark).toBe('Nothing holds it from the other side: this is the gap as it is drawn.');
+    }
+  });
+});
+
+describe('a part that nothing holds from the other side', () => {
+  const faces = (gap: number): [PairSide, PairSide] => [side('a', box(16, 16, 16)), side('b', box(16, 16, 16, [16 + gap, 0, 0]))];
+
+  it('has the gap that is drawn, and the answer says so', () => {
+    const answer = ask('slide', ...faces(0.2));
+    expect(answer).toMatchObject({ answer: 'good', gapMm: 0.2, held: false, way: [1, 0, 0] });
+    expect(answer.remark).toMatch(/^Nothing holds it from the other side: this is the gap as it is drawn\.$/);
+    const over = [side('a', box(16, 16, 16)), side('b', box(16, 16, 16, [0, 16.2, 0]))] as const;
+    expect(ask('slide', ...over).remark).toMatch(/^Nothing holds it .* as it is drawn\. Along the height of the print it has 0\.2 mm: that comes out in steps/);
+    expect(ask('slide', ...inSlot(0.2))).toMatchObject({ held: true, remark: null });
+    // Around one place, no more is known than what is there.
+    expect(ask('slide', ...inSlot(0.2), { atM: [0, 0.006, 0.015] }).remark).toBeNull();
+    const wide = [side('bar', box(29.6, 8, 30, [0.2, 2, 0])), side('rail', extrude([[-10, -10], [40, -10], [40, 20], [30, 20], [30, 0], [0, 0], [0, 20], [-10, 20]], 30))] as const;
+    expect(ask('slide', ...wide, { atM: [0, 0.006, 0.015] }).remark).toMatch(/^Nothing holds it from the other side within 10 mm of the place that was given: /);
+  });
+
+  it('does not stay where it is pressed: a press or a snug fit takes two sides', () => {
+    for (const [kind, gap] of [['press', 0.05], ['snug', 0.1]] as const) {
+      const answer = ask(kind, ...faces(gap));
+      expect(answer).toMatchObject({ answer: 'unchecked', gapMm: gap, notice: { level: 'unchecked' } });
+      expect(answer.why).toMatch(/nothing holds one in the other/);
+      expect(ask(kind, ...inSlot(gap))).toMatchObject({ answer: 'good', held: true });
+      // Too far is too far all the same.
+      expect(ask(kind, ...faces(1)).answer).toBe('too-loose');
+    }
+  });
+});
+
+describe('what is shown of a fit that is not right', () => {
+  it('is the two sides of the gap, and nothing of what is behind them', () => {
+    // The walls of the rail are 2 mm thick: their outsides are near the bar too.
+    const { notice } = ask('slide', inSlot(0.11)[0], side('rail', extrude([[-2, -2], [12, -2], [12, 10], [10, 10], [10, 0], [0, 0], [0, 10], [-2, 10]], 30)));
+    const xOf = (i: number) => notice!.marks[i]!.points!.filter((_, k) => k % 3 === 0);
+    for (const x of xOf(0)) expect(Math.min(Math.abs(x - 0.11), Math.abs(x - 9.89))).toBeLessThan(0.01);
+    for (const x of xOf(1)) expect(Math.min(Math.abs(x), Math.abs(x - 10))).toBeLessThan(0.01);
+    for (const i of [0, 1]) expect(xOf(i).length).toBeGreaterThan(50);
+  });
+});
+
+/** Three pins of so many sides, a little turned, on a bar 2 mm over the plate that they are in. */
+function pinned(corners: number, gap: number): [PairSide, PairSide] {
+  const at = [[0, 0], [34.8, 1.37], [69.6, 0]] as const;
+  const [cos, sin] = [Math.cos(0.226), Math.sin(0.226)];
+  const outline = (toSide: number, [x, y]: readonly [number, number]) => regular(corners, toSide).map(([u, v]): [number, number] => [x + u * cos - v * sin, y + u * sin + v * cos]);
+  const pins = at.map((place) => extrude(outline(7.13, place), 9, 1));
+  return [side('pins', together(...pins, box(109, 30, 4, [-20, -15, 7.7]))), side('plate', cutThrough([[-30, -25], [100, -25], [100, 25.3], [-30, 25.1]], at.map((place) => outline(7.13 + gap, place)), 5.7))];
+}
+
+describe('which of the two goes around the other', () => {
+  it('is read on their shapes, and never on which one is named first', () => {
+    const [bar, rail] = inSlot(0.1);
+    // A bought rail has the slot that was drawn, and a bought bar the size.
+    for (const [a, b, answer] of [[bar, { ...rail, bought: true }, 'good'], [{ ...bar, bought: true }, rail, 'too-tight']] as const) expect([answers('slide', a, b), answers('slide', b, a)]).toEqual([answer, answer]);
+  });
+
+  it('is not checked when the shapes do not say, and it matters', () => {
+    // Two faces, 0.19 mm apart. If the bought one is around the printed one, that is too tight on this printer.
+    const printed = side('printed', box(16, 16, 16));
+    const bought = (x: number) => side('bought', box(16, 16, 16, [16 + x, 0, 0]), { bought: true });
+    const both = (x: number) => [ask('slide', printed, bought(x), {}, MEASURED), ask('slide', bought(x), printed, {}, MEASURED)];
+    for (const answer of both(0.19)) {
+      expect(answer).toMatchObject({ answer: 'unchecked', gapMm: 0.19, wantedMm: null, notice: { code: 'unchecked-fit', level: 'unchecked' } });
+      expect(answer.notice!.message).toMatch(/which of the two goes around the other/);
+    }
+    // Where it does not matter, there is an answer.
+    for (const answer of both(0.25)) expect(answer.answer).toBe('good');
+    for (const answer of both(0.05)) expect(answer.answer).toBe('too-tight');
+    // Two printed parts come out the same whichever is around the other.
+    expect(answers('slide', printed, side('other', box(16, 16, 16, [16.19, 0, 0])))).toBe('good');
+  });
+
+  it('is the one that has the other on more of its sides, when each is between two sides of the other', () => {
+    // Two pins of 10 mm in two holes, and only 4 mm between them.
+    const hole = (x: number, y: number, gap: number): [number, number][] => square(10 + 2 * gap).map(([u, v]) => [u + x, v + y]);
+    const plate = (gap: number, more: Partial<PairSide> = {}) => side('plate', cutThrough([[-10, -15], [35, -15], [35, 15.3], [-10, 15.1]], [hole(0, 0, gap), hole(14, 0.7, gap)], 6), more);
+    const pins = (more: Partial<PairSide> = {}) => side('pins', together(box(10, 10, 16, [-5, -5, -5]), box(10, 10, 16, [9, -4.3, -5]), box(26, 12, 4, [-6, -6, -8.9])), more);
+    const bought = { bought: true };
+    for (const [a, b, answer] of [[pins(), plate(0.1, bought), 'good'], [pins(bought), plate(0.1), 'too-tight'], [pins(bought), plate(0.2), 'good'], [pins(), plate(0.2, bought), 'too-loose']] as const) {
+      expect([answers('slide', a, b), answers('slide', b, a)]).toEqual([answer, answer]);
+    }
+    // A bought ring on a printed post, in a printed case: the case is around both of them, and far from the ring.
+    const cased = side('case', together(pin(3.9, 12, [0, 2, 0]), box(60, 2.1, 60, [-30, 0, -30]), box(2, 12, 60, [-32, 0, -30]), box(2, 12, 60, [30, 0, -30])));
+    const ring = (radius: number) => side('ring', holed(16, 5, 16, radius, 4), bought);
+    expect([answers('slide', cased, ring(4)), answers('slide', ring(4), cased)]).toEqual(['good', 'good']);
+    expect(answers('slide', cased, ring(4.2))).toBe('too-loose');
+  });
+
+  it('is read on the floor of a groove too: it is that of the leaning walls that hold the tail on it', () => {
+    // Each wall leans by 35°, and is 0.14 mm away. So is the floor, and over its middle the groove is open.
+    const lean = (35 * Math.PI) / 180;
+    const [own, over] = [6, 6 * Math.tan(lean)];
+    const [k, foot] = [0.14 / Math.cos(lean), 0.14 * Math.tan(lean)];
+    const mesh = { tail: extrude([[-9, 0], [9, 0], [9 - over, own], [7 - over, own], [7 - over, 11], [over - 7, 11], [over - 7, own], [over - 9, own]], 30, -15), groove: extrude([[-20, -6], [20, -6], [20, own], [9 - over + k, own], [9 + k + foot, -0.14], [-9 - k - foot, -0.14], [over - 9 - k, own], [-20, own]], 20, -10) };
+    const up = new Vector3(0, 0, 1);
+    for (const [tail, groove, answer] of [[true, false, 'good'], [false, true, 'too-loose']] as const) {
+      const pair = [side('tail', mesh.tail, { up, bought: tail }), side('groove', mesh.groove, { up, bought: groove })] as const;
+      expect([answers('snug', ...pair), answers('snug', pair[1], pair[0])]).toEqual([answer, answer]);
+    }
+    // One flat side each says nothing, however much larger one of them is.
+    const flat = [side('a', box(8, 8, 8, [0, 0, 0])), side('b', box(60, 10, 60, [-26, -10.1, -26]), { bought: true })] as const;
+    expect([answers('slide', ...flat), answers('slide', flat[1], flat[0])]).toEqual(['unchecked', 'unchecked']);
+  });
+
+  it('is the same from a corner as from the middle of a side, however it is turned', () => {
+    // Holes come out too small, and pins as they are: too loose in something bought, and good the other way around.
+    const TURNS = { 4: [0.15529009199648464, -0.39029550019984455, 0.035031180260024934, 0.9068225991124539], 3: [-0.1113745357377662, 0.07836640815973629, 0.04249483944443614, 0.9897719977257036] };
+    for (const corners of [4, 3] as const) {
+      const [pins, plate] = pinned(corners, 0.08);
+      const turned = ({ part, mesh, up }: PairSide, more: Partial<PairSide> = {}) => side(part.id, mesh.clone().applyQuaternion(new Quaternion(...TURNS[corners])), { up: up.clone().applyQuaternion(new Quaternion(...TURNS[corners])), ...more });
+      expect([corners, answers('snug', turned(plate, { bought: true }), turned(pins))]).toEqual([corners, 'too-loose']);
+      expect([corners, answers('snug', turned(plate), turned(pins, { bought: true }))]).toEqual([corners, 'good']);
+    }
+  });
+
+  it('holds also a pressed pin whose end is nearly flush with the other side of the plate', () => {
+    // In its corners, the sides of the pin are nearer to the underside of the plate than to the walls that press them.
+    for (const [corners, flush] of [[6, 0.042], [4, 0.052]] as const) {
+      const pin = side('pin', extrude(regular(corners, 5), 14, flush));
+      const plate = side('plate', cutThrough([[-12, -12], [12, -12], [12, 12.3], [-12, 12.1]], [regular(corners, 4.96)], 8.3));
+      expect([corners, ask('press', pin, plate)]).toEqual([corners, expect.objectContaining({ answer: 'good', gapMm: -0.04, held: true })]);
+    }
+  });
+
+  it('goes by what is near, and not by what passes over it farther away', () => {
+    // Three sides of a pin are pressed by 0.017, and its bar is 2 mm over the plate.
+    const [pins, plate] = pinned(3, -0.017);
+    expect([answers('snug', pins, side('plate', plate.mesh, { bought: true })), answers('snug', side('pins', pins.mesh, { bought: true }), plate)]).toEqual(['good', 'too-tight']);
+    expect([answers('press', pins, side('plate', plate.mesh, { bought: true })), answers('press', side('pins', pins.mesh, { bought: true }), plate)]).toEqual(['too-loose', 'good']);
+  });
+
+  it('is not checked where each goes around the other', () => {
+    // Two combs: 0.1 mm is enough in the slots of the bought one, and too little in those of the printed one.
+    const comb = (x: number, y: number, back: number) => together(...[0, 1, 2].map((i) => box(5, 10, 10, [x + i * 10.2, y, 0])), box(30, 4, 10, [x - 1, back, 0]));
+    const printed = side('printed', comb(0, 0, -3.9));
+    const other = (bought: boolean) => side('other', comb(5.1, 1.5, 11.4), { bought });
+    for (const pair of [[printed, other(true)], [other(true), printed]] as const) expect(ask('slide', ...pair)).toMatchObject({ answer: 'unchecked', notice: { code: 'unchecked-fit' } });
+    expect(ask('slide', printed, other(false))).toMatchObject({ answer: 'too-tight', gapMm: 0.1 });
+  });
+});
+
+describe('parts that are printed in place, and hardly in each other', () => {
+  it('may come out as one, until they are so far in each other that it is an error', () => {
+    const beside = (apart: number) => ask('touch', side('a', box(16, 16, 16)), side('b', box(16, 16, 16, [16 + apart, 0, 0])), { printedInPlace: true });
+    for (const apart of [0.03, 0, -0.03]) expect(beside(apart)).toMatchObject({ answer: 'good', fuses: { code: 'may-fuse', level: 'warn' } });
+    expect(beside(-0.08)).toMatchObject({ answer: 'overlap', fuses: null, notice: { level: 'error' } });
+    expect(ask('press', ...inSlot(-0.03), { printedInPlace: true }).fuses).not.toBeNull();
   });
 });
