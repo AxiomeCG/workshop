@@ -67,6 +67,40 @@ describe('the scenes of the repository', () => {
     scene.expect = scene.expect.filter(({ item }: any) => item !== 'lamp');
     expect((await tryScene(await folderOf(scene), libraryDir)).report).toMatchObject({ ok: true, atRest: true });
   });
+
+  /** An example with something changed, and its meshes next to it. */
+  const changed = async (example: string, change: (scene: any) => void) => {
+    const folder = await mkdtemp(join(root, 'scene-'));
+    await cp(`examples/${example}`, folder, { recursive: true });
+    const scene = JSON.parse(await readFile(join(folder, 'scene.json'), 'utf8'));
+    change(scene);
+    await writeFile(join(folder, 'scene.json'), JSON.stringify(scene));
+    return (await tryScene(folder, libraryDir)).report;
+  };
+  const statuses = ({ expected }: { expected: { status: string }[] }) => expected.map(({ status }) => status);
+  const joint = (scene: any, id: string) => scene.joints.find((one: any) => one.id === id);
+
+  it('has a machine that draws the star that was wanted, and lifts its pen in between', async () => {
+    const { report } = await tryScene('examples/star-machine', libraryDir);
+    expect(report).toMatchObject({ ok: true, traces: [{ id: 'drawing', lines: 4, full: false }] });
+    expect(report.traces![0]!.offM).toBeLessThan(1e-4);
+    // A pen that stays down draws the ways between its lines too, and a cam that is a little too small another star.
+    expect(statuses(await changed('star-machine', (scene) => (joint(scene, 'up-down').follows.cam = joint(scene, 'up-down').follows.cam.map(([deg, m]: number[], i: number) => [deg, i < 8 ? m : -0.008]).slice(0, -8))))).toEqual(['PASS', 'FAIL', 'FAIL']);
+    expect(statuses(await changed('star-machine', (scene) => (joint(scene, 'left-right').follows.cam = joint(scene, 'left-right').follows.cam.map(([deg, m]: number[]) => [deg, m! * 0.97]))))[1]).toBe('FAIL');
+  }, 30_000);
+
+  it('has a bee that rises and flaps its wings, unless its crank is too weak to lift it', async () => {
+    expect((await tryScene('examples/bee-toy', libraryDir)).report.ok).toBe(true);
+    expect(statuses(await changed('bee-toy', (scene) => (joint(scene, 'crank').motor.mostNm = 0.005)))).toEqual(['FAIL', 'FAIL', 'FAIL', 'FAIL']);
+  }, 30_000);
+
+  it('has two gears that a cube stops: their motor gives all it has, and only then', async () => {
+    const { report } = await tryScene('examples/two-gears', libraryDir);
+    expect(report.ok).toBe(true);
+    expect(report.joints).toMatchObject([{ motor: { effort: 0.15, speed: 0 } }, { follows: { joint: 'small' } }]);
+    expect(report.joints![1]!.end).toBeCloseTo(report.joints![0]!.end / 2, 1);
+    expect(statuses(await changed('two-gears', (scene) => (scene.events = [])))[0]).toBe('FAIL');
+  }, 30_000);
 });
 
 describe('docs/scenes.md', () => {

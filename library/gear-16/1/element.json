@@ -1,0 +1,153 @@
+{
+  "schemaVersion": "1.0",
+  "id": "gear-16",
+  "version": 1,
+  "name": "Gear, 16 teeth",
+  "description": "A flat gear with a peg to turn it by, 64 mm across its teeth where they meet. Its origin is the middle of its lower face, its axis is Y, and a tooth points to +X. Next to `gear-32`, 96 mm from axis to axis: let that one follow with a ratio of -0.5.",
+  "rights": "Workshop, MIT.",
+  "params": {
+    "massKg": {
+      "default": 0.03,
+      "min": 0.005,
+      "max": 5,
+      "unit": "kg"
+    },
+    "color": {
+      "default": "#E4674F",
+      "description": "The color of the gear."
+    },
+    "peg": {
+      "default": "#5E4434",
+      "description": "The color of its peg."
+    }
+  },
+  "item": {
+    "body": "free",
+    "massKg": "$massKg",
+    "note": "Its teeth do not touch those of another gear: the ratio of its joint says how they turn.",
+    "shapes": [
+      {
+        "cylinder": [
+          0.032,
+          0.01
+        ],
+        "atM": [
+          0,
+          0.005,
+          0
+        ],
+        "only": "touch"
+      },
+      {
+        "glb": "gear-16.glb",
+        "color": "$color",
+        "only": "seen"
+      },
+      {
+        "cylinder": [
+          0.0095,
+          0.004
+        ],
+        "atM": [
+          0,
+          0.0118,
+          0
+        ],
+        "color": "$color",
+        "only": "seen"
+      },
+      {
+        "cylinder": [
+          0.0055,
+          0.018
+        ],
+        "atM": [
+          -0.018,
+          0.019,
+          0
+        ],
+        "color": "$peg"
+      }
+    ]
+  },
+  "example": {
+    "items": [
+      {
+        "id": "plate",
+        "name": "Plate",
+        "body": "fixed",
+        "shapes": [
+          {
+            "box": [
+              0.12,
+              0.01,
+              0.12
+            ],
+            "atM": [
+              0,
+              0.005,
+              0
+            ],
+            "roundM": 0.003,
+            "color": "#8A6246"
+          },
+          {
+            "cylinder": [
+              0.004,
+              0.018
+            ],
+            "atM": [
+              0,
+              0.019,
+              0
+            ],
+            "color": "#C9CDD3"
+          }
+        ]
+      },
+      {
+        "id": "gear",
+        "use": "gear-16",
+        "atM": [
+          0,
+          0.013,
+          0
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "id": "turn",
+        "pivot": "gear",
+        "on": "plate",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "frictionNm": 0.002,
+        "motor": {
+          "mostNm": 0.05
+        },
+        "byHand": true
+      }
+    ],
+    "events": [
+      {
+        "atS": 0.2,
+        "drive": "turn",
+        "speedDegS": 180,
+        "forS": 2
+      }
+    ],
+    "expect": [
+      {
+        "joint": "turn",
+        "measure": "endDeg",
+        "least": 359,
+        "most": 361,
+        "label": "It makes one turn, and stays there"
+      }
+    ]
+  }
+}

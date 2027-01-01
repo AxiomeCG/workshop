@@ -1,0 +1,200 @@
+{
+  "schemaVersion": "1.0",
+  "id": "gear-32",
+  "version": 1,
+  "name": "Gear, 32 teeth",
+  "description": "A flat gear with six windows and a peg, 128 mm across its teeth where they meet. Its origin is the middle of its lower face, its axis is Y, and a tooth points to +X: turn it by 5.625° for its teeth to go between those of a gear to its left or to its right. Next to `gear-16`, 96 mm from axis to axis, it turns half as fast, the other way.",
+  "rights": "Workshop, MIT.",
+  "params": {
+    "massKg": {
+      "default": 0.1,
+      "min": 0.01,
+      "max": 10,
+      "unit": "kg"
+    },
+    "color": {
+      "default": "#E6CDA6",
+      "description": "The color of the gear."
+    },
+    "peg": {
+      "default": "#2F8F8B",
+      "description": "The color of its peg."
+    }
+  },
+  "item": {
+    "body": "free",
+    "massKg": "$massKg",
+    "note": "Its teeth do not touch those of another gear: the ratio of its joint says how they turn. Its windows are only seen: what falls on them does not go through.",
+    "shapes": [
+      {
+        "cylinder": [
+          0.064,
+          0.01
+        ],
+        "atM": [
+          0,
+          0.005,
+          0
+        ],
+        "only": "touch"
+      },
+      {
+        "glb": "gear-32.glb",
+        "color": "$color",
+        "only": "seen"
+      },
+      {
+        "cylinder": [
+          0.013,
+          0.004
+        ],
+        "atM": [
+          0,
+          0.0118,
+          0
+        ],
+        "color": "$color",
+        "only": "seen"
+      },
+      {
+        "cylinder": [
+          0.0045,
+          0.018
+        ],
+        "atM": [
+          0.05,
+          0.019,
+          0
+        ],
+        "color": "$peg"
+      }
+    ]
+  },
+  "example": {
+    "items": [
+      {
+        "id": "plate",
+        "name": "Plate",
+        "body": "fixed",
+        "shapes": [
+          {
+            "box": [
+              0.24,
+              0.01,
+              0.15
+            ],
+            "atM": [
+              0,
+              0.005,
+              0
+            ],
+            "roundM": 0.003,
+            "color": "#8A6246"
+          },
+          {
+            "cylinder": [
+              0.004,
+              0.018
+            ],
+            "atM": [
+              -0.064,
+              0.019,
+              0
+            ],
+            "color": "#C9CDD3"
+          },
+          {
+            "cylinder": [
+              0.004,
+              0.018
+            ],
+            "atM": [
+              0.032,
+              0.019,
+              0
+            ],
+            "color": "#C9CDD3"
+          }
+        ]
+      },
+      {
+        "id": "small",
+        "use": "gear-16@1",
+        "atM": [
+          -0.064,
+          0.013,
+          0
+        ]
+      },
+      {
+        "id": "large",
+        "use": "gear-32",
+        "atM": [
+          0.032,
+          0.013,
+          0
+        ],
+        "turnDeg": [
+          0,
+          5.625,
+          0
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "id": "small",
+        "pivot": "small",
+        "on": "plate",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "motor": {
+          "mostNm": 0.1
+        },
+        "byHand": true
+      },
+      {
+        "id": "large",
+        "pivot": "large",
+        "on": "plate",
+        "axis": [
+          0,
+          1,
+          0
+        ],
+        "frictionNm": 0.005,
+        "follows": {
+          "joint": "small",
+          "ratio": -0.5
+        }
+      }
+    ],
+    "events": [
+      {
+        "atS": 0.2,
+        "drive": "small",
+        "speedDegS": 180,
+        "forS": 2
+      }
+    ],
+    "expect": [
+      {
+        "joint": "small",
+        "measure": "endDeg",
+        "least": 359,
+        "most": 361,
+        "label": "The small one makes one turn"
+      },
+      {
+        "joint": "large",
+        "measure": "endDeg",
+        "least": -180.5,
+        "most": -179.5,
+        "label": "The large one makes half a turn, the other way"
+      }
+    ]
+  }
+}
