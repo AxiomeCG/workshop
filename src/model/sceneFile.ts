@@ -17,6 +17,7 @@ export const LIMITS = {
   lastEventS: 60, moveS: 20,
   farM: 20, sideM: 20, thinM: 0.0005,
   kg: [0.0001, 2000], impulseNs: 5000, overM: 5,
+  joints: 24, camPoints: 360, traces: 4, traceM: 50, wantedPoints: 400,
 } as const;
 
 /** One of these says what it is; every length is in meters. */
@@ -108,17 +109,80 @@ export type SceneEvent = { atS: number } & (
   | { /** Lets go of what is `held`. */ drop: string }
   | { push: string; impulseNs: Vec3; /** Where, from the origin of the item; without it, in its middle. */ atM?: Vec3 }
   | { /** Throws it so that its origin comes down there, `overM` above the higher of both ends on its way. */ launch: string; toM: Vec3; overM: number }
+  | { /** Gives the motor of a joint another speed. After `forS` it stops, and holds; without it, it goes on. */ drive: string; speedDegS?: number; speedMS?: number; forS?: number }
   | { camera: SceneCamera; forS?: number }
 );
-export const VERBS = ['move', 'drop', 'push', 'launch', 'camera'] as const;
+export const VERBS = ['move', 'drop', 'push', 'launch', 'drive', 'camera'] as const;
 
 export const CHECKS = ['stays-upright', 'tips-over', 'stays-on', 'ends-on'] as const;
 export const MEASURES = { tiltDeg: 'degrees', movedM: 'meters' } as const;
 export type SceneMeasure = keyof typeof MEASURES;
-export type Expected = { item: string; label?: string } & (
+type Within = { most?: number; least?: number };
+export type ExpectedOfItem = { item: string; label?: string } & (
   | { check: (typeof CHECKS)[number]; on?: string }
-  | { /** The most it was during the whole play. */ measure: SceneMeasure; most?: number; least?: number }
+  | ({ /** The most it was during the whole play. */ measure: SceneMeasure } & Within)
 );
+/** Where a joint is at the end, from where it started, and how far apart the two ends of its way were: by kind of joint. */
+export const JOINT_MEASURES = { endDeg: 'pivot', travelDeg: 'pivot', endM: 'slide', travelM: 'slide' } as const;
+export type JointMeasure = keyof typeof JOINT_MEASURES;
+/** `stalls`: at the end, its motor gives all it has, and it does not move. */
+export type ExpectedOfJoint = { joint: string; label?: string } & ({ check: 'stalls' } | ({ measure: JointMeasure } & Within));
+/** How long all its lines are, and how far they are from the ones that were wanted. */
+export const TRACE_MEASURES = ['lengthM', 'offM'] as const;
+export type ExpectedOfTrace = { trace: string; label?: string; measure: (typeof TRACE_MEASURES)[number] } & Within;
+export type Expected = ExpectedOfItem | ExpectedOfJoint | ExpectedOfTrace;
+
+/** Over one turn of the joint that is followed: at how many degrees, and where the follower is then, in degrees or meters. It starts with [0, 0], and comes back there. */
+export type Cam = [number, number][];
+/** One of these says how far it goes: `ratio` for two joints of the same kind, `perTurnM` for a slide that follows a pivot, `cam` for what follows a pivot along a curve. */
+export type Follows = { joint: string; ratio?: number; perTurnM?: number; cam?: Cam };
+type OnJoint = {
+  id: string;
+  /** What holds it: an item, or without it the room, which never moves. */
+  on?: string;
+  /** Which way is positive, from the item that it moves and turned with it. About it, as a right hand closes around it. */
+  axis: Vec3;
+  /** The user may take it and move it. */
+  byHand?: boolean;
+  /** Another joint sets where it is, and feels what holds it back. */
+  follows?: Follows;
+};
+type Spring = { /** 0: it swings for ever; 1: it does not swing. */ damping?: number };
+/** Lets an item turn about an axis, and nothing else. */
+export type Pivot = OnJoint & {
+  pivot: string;
+  /** A point of the axis, from the origin of the item. */
+  atM?: Vec3;
+  limitsDeg?: [number, number];
+  frictionNm?: number;
+  spring?: Spring & { nmPerDeg: number; restDeg?: number };
+  /** `mostNm` is the most it gives; without a speed, it holds still. */
+  motor?: { mostNm: number; speedDegS?: number };
+};
+/** Lets an item go along an axis, and nothing else. */
+export type Slide = OnJoint & { slide: string; limitsM?: [number, number]; frictionN?: number; spring?: Spring & { nPerM: number; restM?: number }; motor?: { mostN: number; speedMS?: number } };
+/** Everything is at 0 where the file puts the items. */
+export type SceneJoint = Pivot | Slide;
+export const JOINT_KINDS = ['pivot', 'slide'] as const;
+export const kindOf = (joint: SceneJoint): (typeof JOINT_KINDS)[number] => ('pivot' in joint ? 'pivot' : 'slide');
+/** The item that a joint moves. */
+export const movedBy = (joint: SceneJoint): string => ('pivot' in joint ? joint.pivot : joint.slide);
+
+/** A line that a point of an item leaves on another one wherever it touches it. */
+export type SceneTrace = {
+  id: string;
+  by: string;
+  /** The point, from the origin of `by`. */
+  atM?: Vec3;
+  /** An item, or the `floor`. */
+  on: string;
+  color?: string;
+  widthM?: number;
+  /** After this length, it leaves no more. */
+  mostM?: number;
+  /** The lines it should leave, each through its points, from the origin of `on`: what `offM` is measured from. */
+  wanted?: Vec3[][];
+};
 
 export type Param = { default: number; min: number; max: number; unit?: string; description?: string } | { default: string; description?: string };
 /** Something to use again. In `item`, `"$name"` stands for the value of a param. */
@@ -134,7 +198,7 @@ export type ElementDef = {
   /** For a way of a hand to take hold, instead of an `item`. Only in the library. */
   grip?: Grip;
   /** A small scene that uses it by its name, and says what is expected: its test. */
-  example?: Pick<SceneFile, 'room' | 'items' | 'events' | 'expect' | 'camera' | 'durationS'>;
+  example?: Pick<SceneFile, 'room' | 'items' | 'joints' | 'traces' | 'events' | 'expect' | 'camera' | 'durationS'>;
 };
 /** As it is in the library. */
 export type LibraryElement = ElementDef & { schemaVersion: '1.0'; id: string; version: number };
@@ -151,6 +215,8 @@ export type SceneFile = {
   /** The drafts of this scene, by name. */
   elements?: Record<string, ElementDef>;
   items: SceneItem[];
+  joints?: SceneJoint[];
+  traces?: SceneTrace[];
   lights?: SceneLight[];
   events?: SceneEvent[];
   expect?: Expected[];
@@ -402,7 +468,149 @@ function checkCamera(read: Reader, value: unknown, path: string) {
   if (Math.hypot(...from.map((value, i) => value - to[i]!)) < 0.05) read.say(path, 'must look at something that is not where it stands.');
 }
 
-const EVENT_FIELDS = { move: ['toM', 'turnDeg', 'forS'], drop: [], push: ['impulseNs', 'atM'], launch: ['toM', 'overM'], camera: ['forS'] } as const;
+/** The same things have other units for each kind of joint, and other limits: the farthest stop, the fastest motor, the most effort, the softest and the stiffest spring. */
+const UNITS = {
+  pivot: { limits: 'limitsDeg', friction: 'frictionNm', stiffness: 'nmPerDeg', rest: 'restDeg', speed: 'speedDegS', most: 'mostNm', far: 170, fastest: 3600, effort: 1000, stiff: [1e-6, 1000] },
+  slide: { limits: 'limitsM', friction: 'frictionN', stiffness: 'nPerM', rest: 'restM', speed: 'speedMS', most: 'mostN', far: LIMITS.farM, fastest: 10, effort: 10_000, stiff: [0.01, 1e6] },
+} as const;
+/** How far a follower may go for 1 of the joint that it follows, or for a turn of it. */
+const RATIO = [0.01, 100] as const;
+const PER_TURN_M = [1e-5, 10] as const;
+/** The steepest a cam may be, for each degree: in degrees for a pivot, in meters for a slide. */
+const STEEPEST = { pivot: 15, slide: 0.01 } as const;
+
+/** What moves an item: each joint by its name, once their forms are right. */
+function checkJoints(read: Reader, value: unknown, path: string, ids: ReadonlySet<unknown>): Map<unknown, SceneJoint> {
+  const before = read.problems.length;
+  const joints = new Map<unknown, SceneJoint>();
+  const list = read.list(value, path, LIMITS.joints);
+  list.forEach((one, i) => {
+    const at = `${path}[${i}]`;
+    const kind = JOINT_KINDS.find((name) => typeof one === 'object' && one !== null && name in one) ?? 'pivot';
+    const unit = UNITS[kind];
+    const joint = read.object(one, at, ['id', ...JOINT_KINDS, 'on', 'axis', ...(kind === 'pivot' ? ['atM'] : []), unit.limits, unit.friction, 'spring', 'motor', 'byHand', 'follows']);
+    if (!joint || !read.only(joint, at, JOINT_KINDS, 'the item that turns about the axis or slides along it')) return;
+    read.name(joint.id, `${at}.id`);
+    if (joints.has(joint.id)) read.say(`${at}.id`, `${quoted(joint.id)} is used twice.`);
+    joints.set(joint.id, joint as unknown as SceneJoint);
+    known(read, ids, joint[kind], `${at}.${kind}`);
+    if (joint.on !== undefined) known(read, ids, joint.on, `${at}.on`);
+    if (joint.on === joint[kind]) read.say(`${at}.on`, 'must be another item, or left out for the room.');
+    if (read.vector(joint.axis, `${at}.axis`, 1000) && Math.hypot(...(joint.axis as Vec3)) < 1e-6) read.say(`${at}.axis`, 'must point somewhere, as [0, 1, 0] for up.');
+    read.maybeVector(joint.atM, `${at}.atM`);
+    if (joint.byHand !== undefined && typeof joint.byHand !== 'boolean') read.say(`${at}.byHand`, 'must be true or false.');
+    read.maybe(joint[unit.friction], `${at}.${unit.friction}`, 0, unit.effort);
+    const limits = joint[unit.limits];
+    if (limits !== undefined && read.numbers(limits, `${at}.${unit.limits}`, 'lowest, highest', -unit.far, unit.far)) {
+      const [low, high] = limits as [number, number];
+      if (!(low <= 0 && high >= 0 && low < high)) read.say(`${at}.${unit.limits}`, 'must go from 0 or less to 0 or more: 0 is where it starts.');
+    }
+    if (joint.spring !== undefined) {
+      const spring = read.object(joint.spring, `${at}.spring`, [unit.stiffness, unit.rest, 'damping']);
+      if (spring) {
+        read.number(spring[unit.stiffness], `${at}.spring.${unit.stiffness}`, unit.stiff[0], unit.stiff[1]);
+        read.maybe(spring[unit.rest], `${at}.spring.${unit.rest}`, -unit.far, unit.far);
+        read.maybe(spring.damping, `${at}.spring.damping`, 0, 2);
+      }
+      if (kind === 'pivot' && limits === undefined) read.say(`${at}.spring`, 'goes with limitsDeg: after half a turn, it would pull the other way.');
+    }
+    if (joint.motor !== undefined) {
+      const motor = read.object(joint.motor, `${at}.motor`, [unit.most, unit.speed]);
+      if (motor) {
+        read.number(motor[unit.most], `${at}.motor.${unit.most}`, 1e-6, unit.effort);
+        read.maybe(motor[unit.speed], `${at}.motor.${unit.speed}`, -unit.fastest, unit.fastest);
+      }
+      if (joint.follows !== undefined) read.say(`${at}.motor`, 'must be left out: it follows another joint, and that one has the motor.');
+    }
+    if (joint.follows !== undefined) checkFollows(read, joint.follows, `${at}.follows`, kind);
+  });
+  if (read.problems.length > before) return joints;
+
+  const all = [...joints.values()];
+  /** The joint that each item hangs on: its first one. Another one closes a loop. */
+  const hangs = new Map<string, SceneJoint>();
+  for (const joint of all) if (!hangs.has(movedBy(joint))) hangs.set(movedBy(joint), joint);
+  const loops = (from: SceneJoint, next: (joint: SceneJoint) => SceneJoint | undefined): boolean => {
+    let now = next(from);
+    for (let k = 0; now && now !== from && k < all.length; k++) now = next(now);
+    return now === from;
+  };
+  all.forEach((joint, i) => {
+    const at = `${path}[${i}]`;
+    if (hangs.get(movedBy(joint)) === joint && loops(joint, ({ on }) => (on === undefined ? undefined : hangs.get(on)))) read.say(`${at}.on`, `goes round in a ring: "${movedBy(joint)}" holds itself. One of the ring must be on the room, or on an item that no joint moves.`);
+    const { follows } = joint;
+    if (!follows) return;
+    const other = joints.get(follows.joint);
+    if (!other || other === joint) return known(read, new Set([...joints.keys()].filter((id) => id !== joint.id)), follows.joint, `${at}.follows.joint`, 'another joint');
+    if (loops(joint, (one) => (one.follows ? joints.get(one.follows.joint) : undefined))) read.say(`${at}.follows.joint`, `goes round in a ring: "${joint.id}" follows itself.`);
+    for (const one of [joint, other]) if (hangs.get(movedBy(one)) !== one) read.say(`${at}.follows`, `cannot be: "${movedBy(one)}" hangs on the joint "${hangs.get(movedBy(one))!.id}", and "${one.id}" only closes a loop. Link that one, or put it first.`);
+    const [kind, led] = [kindOf(joint), kindOf(other)];
+    if (follows.ratio !== undefined && kind !== led) read.say(`${at}.follows.ratio`, `goes with two joints of the same kind, and "${other.id}" is a ${led}. ${kind === 'slide' ? 'Use `perTurnM`: how far it slides for a turn.' : `Let "${other.id}" follow "${joint.id}" with \`perTurnM\`: the force goes both ways.`}`);
+    if (follows.ratio === undefined && led !== 'pivot') read.say(`${at}.follows.${follows.cam ? 'cam' : 'perTurnM'}`, `goes with a pivot to follow, and "${other.id}" is a slide.`);
+  });
+  return joints;
+}
+
+function checkFollows(read: Reader, value: unknown, path: string, kind: keyof typeof UNITS) {
+  const follows = read.object(value, path, ['joint', 'ratio', 'perTurnM', 'cam']);
+  if (!follows) return;
+  if (typeof follows.joint !== 'string') read.say(`${path}.joint`, 'must be the id of the joint that it follows.');
+  const how = read.only(follows, path, ['ratio', 'perTurnM', 'cam'], 'which says how far it goes');
+  if (how === 'ratio' || how === 'perTurnM') {
+    const [least, most] = how === 'ratio' ? RATIO : PER_TURN_M;
+    if (read.number(follows[how], `${path}.${how}`, -most, most) && Math.abs(follows[how] as number) < least) read.say(`${path}.${how}`, `must be ${least} or more, or ${-least} or less to go the other way.`);
+    if (how === 'perTurnM' && kind === 'pivot') read.say(`${path}.perTurnM`, 'is for a slide: use `ratio` for a pivot.');
+  }
+  if (how !== 'cam') return;
+  const points = read.list(follows.cam, `${path}.cam`, LIMITS.camPoints);
+  const unit = kind === 'pivot' ? 'degrees' : 'meters';
+  const most = kind === 'pivot' ? 3600 : LIMITS.farM;
+  if (!points.map((one, i) => read.numbers(one, `${path}.cam[${i}]`, `degrees, ${unit}`, -most, Math.max(most, 360))).every(Boolean)) return;
+  const cam = points as Cam;
+  if (cam.length < 2 || cam[0]![0] !== 0 || cam[0]![1] !== 0) return read.say(`${path}.cam`, `must start with [0, 0], and have another point: at the start, the follower is where the file puts it.`);
+  const last = cam.at(-1)!;
+  if (last[0] > 360 || (last[0] === 360 && last[1] !== 0)) return read.say(`${path}.cam[${cam.length - 1}]`, 'must be before 360, or [360, 0]: after a turn, the follower is back where it started.');
+  const round = last[0] === 360 ? cam : [...cam, [360, 0] as [number, number]];
+  for (let i = 1; i < round.length; i++) {
+    const [[from, low], [to, high]] = [round[i - 1]!, round[i]!];
+    const at = `${path}.cam[${Math.min(i, cam.length - 1)}]`;
+    if (to <= from) return read.say(at, `must come after ${from}°, and is at ${to}°.`);
+    const steep = Math.abs(high - low) / (to - from);
+    if (steep > STEEPEST[kind]) return read.say(at, `is too steep: ${Number(Math.abs(high - low).toPrecision(3))} ${unit} from ${from}° to ${to}°, and ${STEEPEST[kind]} for each degree is the most. Spread it over more degrees.`);
+  }
+}
+
+function checkTraces(read: Reader, value: unknown, path: string, ids: ReadonlySet<unknown>): Map<unknown, SceneTrace> {
+  const traces = new Map<unknown, SceneTrace>();
+  read.list(value, path, LIMITS.traces).forEach((one, i) => {
+    const at = `${path}[${i}]`;
+    const trace = read.object(one, at, ['id', 'by', 'atM', 'on', 'color', 'widthM', 'mostM', 'wanted']);
+    if (!trace) return;
+    read.name(trace.id, `${at}.id`);
+    if (traces.has(trace.id)) read.say(`${at}.id`, `${quoted(trace.id)} is used twice.`);
+    traces.set(trace.id, trace as unknown as SceneTrace);
+    known(read, ids, trace.by, `${at}.by`);
+    if (trace.on !== 'floor') known(read, ids, trace.on, `${at}.on`);
+    if (trace.on === trace.by) read.say(`${at}.on`, 'must be another item, or "floor".');
+    read.maybeVector(trace.atM, `${at}.atM`);
+    if (trace.color !== undefined) read.color(trace.color, `${at}.color`);
+    read.maybe(trace.widthM, `${at}.widthM`, 0.0001, 0.5);
+    read.maybe(trace.mostM, `${at}.mostM`, 0.001, LIMITS.traceM);
+    if (trace.wanted === undefined) return;
+    const lines = read.list(trace.wanted, `${at}.wanted`, LIMITS.wantedPoints);
+    const points = lines.reduce<number>((sum, line, k) => {
+      const list = read.list(line, `${at}.wanted[${k}]`, LIMITS.wantedPoints);
+      if (list.length < 2) read.say(`${at}.wanted[${k}]`, 'must be a line of two points or more, as [[0, 0, 0], [0.1, 0, 0]].');
+      list.forEach((point, n) => read.vector(point, `${at}.wanted[${k}][${n}]`));
+      return sum + list.length;
+    }, 0);
+    if (lines.length === 0) read.say(`${at}.wanted`, 'must have at least one line.');
+    if (points > LIMITS.wantedPoints) read.say(`${at}.wanted`, `has ${points} points, and ${LIMITS.wantedPoints} is the most.`);
+  });
+  return traces;
+}
+
+const EVENT_FIELDS = { move: ['toM', 'turnDeg', 'forS'], drop: [], push: ['impulseNs', 'atM'], launch: ['toM', 'overM'], drive: ['speedDegS', 'speedMS', 'forS'], camera: ['forS'] } as const;
 
 /** Everything of a scene but its name and its drafts. A place has `ids` from the start: those of what is tried. */
 function checkPlay(read: Reader, scene: Obj, path: string, ids = new Set<unknown>()) {
@@ -439,20 +647,23 @@ function checkPlay(read: Reader, scene: Obj, path: string, ids = new Set<unknown
     read.number(light.lumens, `${at}.lumens`, 0, 20000);
   });
 
-  checkScript(read, scene, path, ids);
+  // A place has none: its fields were read already.
+  const joints = checkJoints(read, isPlace ? undefined : scene.joints, `${path}joints`, ids);
+  const traces = checkTraces(read, isPlace ? undefined : scene.traces, `${path}traces`, ids);
+  checkScript(read, scene, path, ids, joints, traces);
   if (scene.room !== undefined) checkRoom(read, scene.room, `${path}room`);
   if (scene.camera !== undefined) checkCamera(read, scene.camera, `${path}camera`);
   read.maybe(scene.daylight, `${path}daylight`, 0, 1);
   read.maybe(scene.durationS, `${path}durationS`, 0.5, LIMITS.lastEventS);
 }
 
-function known(read: Reader, ids: ReadonlySet<unknown>, value: unknown, at: string) {
+function known(read: Reader, ids: ReadonlySet<unknown>, value: unknown, at: string, what = 'an item') {
   if (ids.has(value) && typeof value === 'string') return;
-  read.say(at, `${quoted(value)} is not the id of an item. They are ${[...ids].map(String).slice(0, 20).join(', ').slice(0, 300)}.`);
+  read.say(at, `${quoted(value)} is not the id of ${what}. ${ids.size > 0 ? `They are ${[...ids].map(String).slice(0, 20).join(', ').slice(0, 300)}` : 'There is none here'}.`);
 }
 
 /** What happens and what is expected, with these items. */
-function checkScript(read: Reader, script: Obj, path: string, ids: ReadonlySet<unknown>) {
+function checkScript(read: Reader, script: Obj, path: string, ids: ReadonlySet<unknown>, joints: ReadonlyMap<unknown, SceneJoint> = new Map(), traces: ReadonlyMap<unknown, SceneTrace> = new Map()) {
   read.list(script.events, `${path}events`, LIMITS.events).forEach((one, i) => {
     const at = `${path}events[${i}]`;
     const verb = VERBS.find((name) => typeof one === 'object' && one !== null && name in one);
@@ -465,6 +676,7 @@ function checkScript(read: Reader, script: Obj, path: string, ids: ReadonlySet<u
       checkCamera(read, event.camera, `${at}.camera`);
       return read.maybe(event.forS, `${at}.forS`, 0, LIMITS.moveS);
     }
+    if (only === 'drive') return checkDrive(read, event, at, joints);
     known(read, ids, event[only], `${at}.${only}`);
     if (only === 'move') {
       read.vector(event.toM, `${at}.toM`);
@@ -484,6 +696,8 @@ function checkScript(read: Reader, script: Obj, path: string, ids: ReadonlySet<u
   read.list(script.expect, `${path}expect`, LIMITS.expect).forEach((one, i) => {
     const at = `${path}expect[${i}]`;
     const measured = typeof one === 'object' && one !== null && 'measure' in one;
+    const of = (['joint', 'trace'] as const).find((name) => typeof one === 'object' && one !== null && name in one);
+    if (of) return checkExpectedOf(read, one, at, of === 'joint' ? { of, known: joints } : { of, known: traces });
     const wanted = read.object(one, at, measured ? ['item', 'label', 'measure', 'most', 'least'] : ['item', 'label', 'check', 'on']);
     if (!wanted) return;
     known(read, ids, wanted.item, `${at}.item`);
@@ -502,6 +716,41 @@ function checkScript(read: Reader, script: Obj, path: string, ids: ReadonlySet<u
     } else if (wanted.on !== undefined) read.say(`${at}.on`, `goes with stays-on and ends-on, not with ${wanted.check as string}.`);
     if (place && wanted.on === wanted.item) read.say(`${at}.on`, 'must be another item.');
   });
+}
+
+function checkDrive(read: Reader, event: Obj, at: string, joints: ReadonlyMap<unknown, SceneJoint>) {
+  known(read, new Set(joints.keys()), event.drive, `${at}.drive`, 'a joint');
+  read.maybe(event.forS, `${at}.forS`, 0.05, LIMITS.lastEventS);
+  const joint = joints.get(event.drive);
+  if (!joint) return;
+  const { speed, fastest, most } = UNITS[kindOf(joint)];
+  const other = speed === 'speedMS' ? 'speedDegS' : 'speedMS';
+  if (event[other] !== undefined) read.say(`${at}.${other}`, `must be \`${speed}\`: "${joint.id}" is a ${kindOf(joint)}.`);
+  else read.number(event[speed], `${at}.${speed}`, -fastest, fastest);
+  if (joint.follows) read.say(`${at}.drive`, `"${joint.id}" follows "${joint.follows.joint}": drive that one.`);
+  else if (!joint.motor) read.say(`${at}.drive`, `"${joint.id}" has no motor. Give it one, with the most it gives: "motor": { "${most}": 0.5 }.`);
+}
+
+/** What is expected of a joint or of a trace. */
+function checkExpectedOf(read: Reader, one: unknown, at: string, { of, known: all }: { of: 'joint'; known: ReadonlyMap<unknown, SceneJoint> } | { of: 'trace'; known: ReadonlyMap<unknown, SceneTrace> }) {
+  const measured = of === 'trace' || (one as Obj).check === undefined;
+  const wanted = read.object(one, at, [of, 'label', ...(measured ? ['measure', 'most', 'least'] : ['check'])]);
+  if (!wanted) return;
+  known(read, new Set(all.keys()), wanted[of], `${at}.${of}`, `a ${of}`);
+  read.maybeText(wanted.label, `${at}.label`, 120);
+  const found = all.get(wanted[of]);
+  if (!measured) {
+    if (read.oneOf(wanted.check, `${at}.check`, ['stalls']) && found && !(found as SceneJoint).motor) read.say(`${at}.check`, `goes with a joint that has a motor, and "${found.id}" has none.`);
+    return;
+  }
+  const kind = found && of === 'joint' ? kindOf(found as SceneJoint) : null;
+  const names = of === 'trace' ? TRACE_MEASURES : Object.keys(JOINT_MEASURES).filter((name) => !kind || JOINT_MEASURES[name as JointMeasure] === kind);
+  read.oneOf(wanted.measure, `${at}.measure`, names);
+  if (wanted.measure === 'offM' && found && !(found as SceneTrace).wanted) read.say(`${at}.measure`, `needs the lines to compare with: give "${found.id}" its \`wanted\`.`);
+  if (wanted.most === undefined && wanted.least === undefined) read.say(at, 'must have `most` or `least`.');
+  const far = of === 'trace' ? 0 : 1e6;
+  read.maybe(wanted.most, `${at}.most`, -far, 1e6);
+  read.maybe(wanted.least, `${at}.least`, -far, 1e6);
 }
 
 /** Where what is tried stands, in a place or over that of the library. */
@@ -559,7 +808,7 @@ export function checkPlace(value: unknown, path: string): void {
 }
 
 const ELEMENT_FIELDS = ['name', 'description', 'rights', 'params', 'item', 'place', 'example'];
-const EXAMPLE_FIELDS = ['room', 'items', 'events', 'expect', 'camera', 'durationS'];
+const EXAMPLE_FIELDS = ['room', 'items', 'joints', 'traces', 'events', 'expect', 'camera', 'durationS'];
 
 function checkParams(read: Reader, value: unknown, path: string) {
   if (value === undefined) return;
@@ -645,7 +894,7 @@ function placeOf(error: unknown, text: string): string {
 /** Checks the form of a `scene.json`, and throws a `SceneError` with all that is wrong. */
 export function parseScene(text: string): SceneFile {
   const read = new Reader();
-  const scene = read.object(fromJson(text, SCENE_FILE), 'the scene', ['schemaVersion', 'id', 'name', 'description', 'room', 'daylight', 'camera', 'elements', 'items', 'lights', 'events', 'expect', 'durationS']);
+  const scene = read.object(fromJson(text, SCENE_FILE), 'the scene', ['schemaVersion', 'id', 'name', 'description', 'room', 'daylight', 'camera', 'elements', 'items', 'joints', 'traces', 'lights', 'events', 'expect', 'durationS']);
   if (scene) {
     read.oneOf(scene.schemaVersion, 'schemaVersion', ['1.0']);
     read.name(scene.id, 'id');
@@ -679,11 +928,11 @@ export const refsOf = ({ items }: Pick<SceneFile, 'items'>): string[] => [...new
 /** Where an item came from. */
 export type Origin = { use: string; name: string; /** Null for a draft. */ version: number | null; values: { name: string; value: ParamValue; unit?: string }[] };
 export type ResolvedItem = Thing & { id: string; name: string; atM: Vec3; turnDeg: Vec3; /** Where its files are, from the scene. */ folder: string; from?: Origin };
-export type ResolvedScene = Omit<SceneFile, 'items' | 'elements'> & { items: ResolvedItem[]; lights: SceneLight[]; events: SceneEvent[]; expect: Expected[] };
+export type ResolvedScene = Omit<SceneFile, 'items' | 'elements'> & { items: ResolvedItem[]; joints: SceneJoint[]; traces: SceneTrace[]; lights: SceneLight[]; events: SceneEvent[]; expect: Expected[] };
 
 export const elementFolder = ({ id, version }: { id: string; version: number }): string => `${LIBRARY}${id}/${version}/`;
 
-const nameFrom = (id: string) => id.charAt(0).toUpperCase() + id.slice(1).replaceAll(/[-_]/g, ' ');
+export const nameFrom = (id: string) => id.charAt(0).toUpperCase() + id.slice(1).replaceAll(/[-_]/g, ' ');
 
 /** The values given to the params of an element. */
 function valuesOf(read: Reader, params: Record<string, Param>, given: unknown, path: string): Record<string, ParamValue> {
@@ -763,15 +1012,27 @@ export function resolveScene(scene: SceneFile, library: ReadonlyMap<string, Libr
   if (read.problems.length === 0) checkMeaning(read, scene, items);
   read.finish();
   const { elements: _drafts, ...rest } = scene;
-  return { ...rest, items, lights: scene.lights ?? [], events: inOrder(scene.events ?? []), expect: scene.expect ?? [] };
+  return { ...rest, items, joints: scene.joints ?? [], traces: scene.traces ?? [], lights: scene.lights ?? [], events: inOrder(scene.events ?? []), expect: scene.expect ?? [] };
 }
 
-function checkMeaning(read: Reader, { events = [], expect = [] }: Pick<SceneFile, 'events' | 'expect'>, items: ResolvedItem[]) {
+function checkMeaning(read: Reader, { joints = [], traces = [], events = [], expect = [] }: Pick<SceneFile, 'joints' | 'traces' | 'events' | 'expect'>, items: ResolvedItem[]) {
   const shapes = items.reduce((sum, item) => sum + (item.shapes?.length ?? 0), 0);
   if (shapes > LIMITS.allShapes) read.say('items', `have ${shapes} shapes together, and ${LIMITS.allShapes} is the most.`);
   const files = new Set(items.flatMap(({ folder, shapes = [], model }) => [...shapes.flatMap(({ glb }) => (glb ? [folder + glb] : [])), ...(model ? [folder + model] : [])]));
   if (files.size > LIMITS.meshFiles) read.say('items', `use ${files.size} files, and ${LIMITS.meshFiles} is the most.`);
   const bodyOf = (id: string): BodyKind => items.find((item) => item.id === id)!.body;
+  const onJoint = new Map(joints.map((joint) => [movedBy(joint), joint.id]));
+  joints.forEach((joint, i) => {
+    const at = `joints[${i}]`;
+    const id = movedBy(joint);
+    if (bodyOf(id) !== 'free') read.say(`${at}.${kindOf(joint)}`, `"${id}" is ${bodyOf(id)}: only what is "free" can be moved by a joint.`);
+    else if (items.find((item) => item.id === id)!.upright) read.say(`${at}.${kindOf(joint)}`, `"${id}" is \`upright\`: leave that out, the joint holds it.`);
+    if (joint.on !== undefined && bodyOf(joint.on) === 'ghost') read.say(`${at}.on`, `"${joint.on}" is a ghost: nothing can hang on it.`);
+  });
+  traces.forEach(({ by, on }, i) => {
+    if (bodyOf(by) === 'ghost') read.say(`traces[${i}].by`, `"${by}" is a ghost: it touches nothing.`);
+    if (on !== 'floor' && bodyOf(on) === 'ghost') read.say(`traces[${i}].on`, `"${on}" is a ghost: nothing touches it.`);
+  });
   const droppedAt = new Map<string, number>();
   for (const event of events) if ('drop' in event) droppedAt.set(event.drop, Math.min(event.atS, droppedAt.get(event.drop) ?? Infinity));
   events.forEach((event, i) => {
@@ -787,9 +1048,11 @@ function checkMeaning(read: Reader, { events = [], expect = [] }: Pick<SceneFile
     const id = 'push' in event ? event.push : 'launch' in event ? event.launch : '';
     const body = bodyOf(id);
     if (body === 'fixed' || body === 'ghost') read.say(`${at}.${verb}`, `"${id}" is ${body}: only what is "free" can be pushed.`);
+    if (verb === 'launch' && onJoint.has(id)) read.say(`${at}.launch`, `"${id}" is held by the joint "${onJoint.get(id)}": it cannot fly. Use push, or drive for a motor.`);
     if (body === 'held' && event.atS < (droppedAt.get(id) ?? Infinity)) read.say(`${at}.${verb}`, `"${id}" is still held at ${event.atS} s: drop it first.`);
   });
   expect.forEach((one, i) => {
+    if (!('item' in one)) return;
     const body = bodyOf(one.item);
     if (body === 'fixed' || body === 'ghost') read.say(`expect[${i}].item`, `"${one.item}" is ${body}: it does not fall or tip, so there is nothing to expect of it.`);
     if ('on' in one && one.on !== undefined && one.on !== 'floor' && bodyOf(one.on) === 'ghost') read.say(`expect[${i}].on`, `"${one.on}" is a ghost: nothing can stand on it.`);

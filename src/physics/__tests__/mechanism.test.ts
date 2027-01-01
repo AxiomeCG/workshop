@@ -1,0 +1,356 @@
+// @vitest-environment node
+import { describe, expect, it, vi } from 'vitest';
+import { Quaternion, Vector3 } from 'three';
+import { camCurve } from '../../model/camCurve';
+import { buildScene } from '../../model/loadScene';
+import { parseScene, type Cam, type Follows, type SceneJoint } from '../../model/sceneFile';
+import { loadBox3D } from '../box3dWorld';
+import { JOINTED } from '../mechanism';
+import { createScenePlay, runScene, type ScenePlay } from '../scenePlay';
+
+const G = 9.81;
+const RAD = Math.PI / 180;
+type Scene = Record<string, unknown>;
+const nothing = async (path: string): Promise<ArrayBuffer> => {
+  throw new Error(`${path} is not there.`);
+};
+const make = (scene: Scene) => buildScene(parseScene(JSON.stringify({ schemaVersion: '1.0', id: 'test', name: 'Test', durationS: 20, ...scene })), nothing);
+const play = async (scene: Scene) => createScenePlay(await loadBox3D(), await make(scene));
+const run = async (scene: Scene) => runScene(await loadBox3D(), await make(scene));
+const until = (now: ScenePlay, seconds: number, each?: () => void) => {
+  while (now.nowS() < seconds - 1e-9) {
+    now.step();
+    each?.();
+  }
+  return now;
+};
+const jointOf = (now: ScenePlay, id: string) => now.report().joints!.find((one) => one.id === id)!;
+
+const wheel = (id: string, atM: number[], radiusM: number, massKg: number) => ({ id, body: 'free', massKg, atM, turnDeg: [90, 0, 0], shapes: [{ cylinder: [radiusM, 0.01] }] });
+const box = (id: string, sizeM: number[], atM: number[], more: object = {}) => ({ id, body: 'free', massKg: 0.05, atM, shapes: [{ box: sizeM }], ...more });
+/** Up by so much and down again, so many times a turn. */
+const lift = (topM: number, times = 1): Cam => Array.from({ length: 36 }, (_, i) => [i * 10, Number(((topM / 2) * (1 - Math.cos(times * i * 10 * RAD))).toFixed(8))]);
+const crank = (motor?: object) => ({ id: 'turn', pivot: 'crank', axis: [0, 1, 0], ...(motor && { motor }) });
+
+describe('joints', () => {
+  it('swing and hang as the formulas say, and for as long', async () => {
+    const lengthM = 0.3;
+    const pendulum = await play({ items: [box('arm', [lengthM, 0.01, 0.01], [0, 1, 0], { turnDeg: [0, 0, -85], shapes: [{ box: [lengthM, 0.01, 0.01], atM: [lengthM / 2, 0, 0] }] })], joints: [{ id: 'hook', pivot: 'arm', axis: [0, 0, 1] }] });
+    const passes: number[] = [];
+    let last = 0;
+    let wide = 0;
+    until(pendulum, 7, () => {
+      // It starts at 5° from straight down.
+      const off = pendulum.jointValue('hook') / RAD + 5;
+      if (off * last < 0) passes.push(pendulum.nowS() - (1 / 60) * (Math.abs(off) / (Math.abs(off) + Math.abs(last))));
+      last = off;
+      if (pendulum.nowS() > 6) wide = Math.max(wide, Math.abs(off));
+    });
+    pendulum.destroy();
+    const inertia = lengthM ** 2 / 3 + 0.01 ** 2 / 12;
+    expect((2 * (passes.at(-1)! - passes[0]!)) / (passes.length - 1)).toBeCloseTo(2 * Math.PI * Math.sqrt(inertia / (G * (lengthM / 2))) * (1 + (5 * RAD) ** 2 / 16), 3);
+    expect(wide).toBeCloseTo(5, 1);
+
+    const hung = await play({ items: [box('weight', [0.05, 0.05, 0.05], [0, 1, 0], { massKg: 0.5 })], joints: [{ id: 'rail', slide: 'weight', axis: [0, 1, 0], spring: { nPerM: 200, damping: 1 } }] });
+    until(hung, 2);
+    expect(hung.jointValue('rail')).toBeCloseTo(-(0.5 * G) / 200, 4);
+    hung.destroy();
+  });
+
+  it('give what is needed and no more, hold by friction what it can hold, and stop at their stops', async () => {
+    const arm = (joint: object) => ({ items: [box('arm', [0.2, 0.01, 0.01], [0, 1, 0], { massKg: 0.3, turnDeg: [0, 0, -90], shapes: [{ box: [0.2, 0.01, 0.01], atM: [0.1, 0, 0] }] })], joints: [{ id: 'arm', pivot: 'arm', axis: [0, 0, 1], ...joint }] });
+    // Level after 4.5 s at 20° a second: that is where its weight pulls the most.
+    const level = until(await play(arm({ motor: { mostNm: 2, speedDegS: 20 } })), 4.5);
+    expect(jointOf(level, 'arm').end).toBeCloseTo(90, 1);
+    expect(jointOf(level, 'arm').motor!.effort).toBeCloseTo(0.3 * G * 0.1, 3);
+    level.destroy();
+
+    const atStop = await run({ ...arm({ motor: { mostNm: 2, speedDegS: 90 }, limitsDeg: [0, 60] }), durationS: 2, expect: [{ joint: 'arm', check: 'stalls' }, { joint: 'arm', measure: 'endDeg', least: 60, most: 60 }, { joint: 'arm', measure: 'travelDeg', most: 59.99 }] });
+    expect(atStop.expected.map(({ status }) => status)).toEqual(['PASS', 'PASS', 'FAIL']);
+
+    const fallsBy = async (frictionN: number) => {
+      const now = until(await play({ items: [box('weight', [0.05, 0.05, 0.05], [0, 1, 0], { massKg: 0.5 })], joints: [{ id: 'rail', slide: 'weight', axis: [0, 1, 0], frictionN }] }), 1);
+      const by = -now.jointValue('rail');
+      now.destroy();
+      return by;
+    };
+    expect(await fallsBy(0.5 * G + 0.1)).toBeCloseTo(0, 9);
+    expect(await fallsBy(0.5 * G - 0.2)).toBeCloseTo(0.2, 2);
+  });
+
+  it('go round in a loop: a crank, its rod and its piston', async () => {
+    const [crankM, rodM] = [0.02, 0.08];
+    const engine = await play({
+      items: [box('crank', [0.04, 0.008, 0.006], [0, 1, 0]), box('rod', [rodM, 0.006, 0.004], [crankM, 1, 0.01], { shapes: [{ box: [rodM, 0.006, 0.004], atM: [rodM / 2, 0, 0] }] }), box('piston', [0.02, 0.02, 0.02], [crankM + rodM, 1, 0.03], { massKg: 0.5 })],
+      joints: [
+        { id: 'turn', pivot: 'crank', axis: [0, 0, 1], motor: { mostNm: 2, speedDegS: 360 } }, { id: 'pin', pivot: 'rod', on: 'crank', axis: [0, 0, 1] },
+        { id: 'bore', slide: 'piston', axis: [1, 0, 0] }, { id: 'wrist', pivot: 'rod', on: 'piston', axis: [0, 0, 1], atM: [rodM, 0, 0] },
+      ],
+    });
+    until(engine, 1.5, () => {
+      const angle = engine.jointValue('turn');
+      const wanted = crankM * Math.cos(angle) + Math.sqrt(rodM ** 2 - (crankM * Math.sin(angle)) ** 2) - crankM - rodM;
+      expect(Math.abs(engine.jointValue('bore') - wanted)).toBeLessThan(2e-6);
+    });
+    expect(jointOf(engine, 'turn').end).toBeCloseTo(540, 0);
+    expect(jointOf(engine, 'wrist').apartM).toBeLessThan(1e-6);
+    engine.destroy();
+  });
+});
+
+describe('links', () => {
+  it('put each follower where they say, and pass on what it weighs', async () => {
+    // An arm on a wheel three times as slow as the one that drives it.
+    const geared = until(await play({
+      items: [wheel('crank', [0, 1, 0], 0.02, 0.05), box('arm', [0.2, 0.01, 0.01], [0.08, 1, 0], { massKg: 0.3, turnDeg: [0, 0, -90], shapes: [{ box: [0.2, 0.01, 0.01], atM: [0.1, 0, 0] }] })],
+      joints: [crank({ mostNm: 1, speedDegS: -60 }), { id: 'arm', pivot: 'arm', axis: [0, 0, 1], follows: { joint: 'turn', ratio: -1 / 3 } }],
+    }), 4.5);
+    expect(jointOf(geared, 'arm').end).toBeCloseTo(90, 1);
+    expect(jointOf(geared, 'arm').follows!.effort).toBeCloseTo(0.3 * G * 0.1, 2);
+    expect(jointOf(geared, 'turn').motor!.effort).toBeCloseTo((0.3 * G * 0.1) / 3, 3);
+    geared.destroy();
+
+    // A cam lifts a rod, and a weight that only lies on it.
+    const lifting = await play({
+      items: [wheel('crank', [0.1, 0.5, 0], 0.03, 0.05), box('rod', [0.06, 0.01, 0.06], [0, 0.5, 0], { massKg: 0.02 }), box('load', [0.05, 0.05, 0.05], [0, 0.53, 0], { massKg: 1 })],
+      joints: [crank({ mostNm: 0.5, speedDegS: 45 }), { id: 'up', slide: 'rod', axis: [0, 1, 0], follows: { joint: 'turn', cam: lift(0.02) } }],
+    });
+    until(lifting, 2);
+    expect(jointOf(lifting, 'turn').motor!.effort).toBeCloseTo(1.02 * G * 0.01, 2);
+    expect(jointOf(lifting, 'up').follows!.effort).toBeCloseTo(1.02 * G, 0);
+    until(lifting, 4);
+    expect(lifting.pose('load').position.y).toBeCloseTo(0.55, 4);
+    lifting.destroy();
+  });
+
+  it('feel a follower that something pushes, without any motor', async () => {
+    // A weight on a rack turns a flywheel: it falls slower, by what the wheel weighs for it.
+    const [radiusM, wheelKg, pinionM] = [0.05, 0.2, 0.02];
+    const now = until(await play({
+      items: [wheel('crank', [0.2, 1, 0], radiusM, wheelKg), box('rack', [0.06, 0.01, 0.06], [0, 1, 0]), box('load', [0.05, 0.05, 0.05], [0, 1.03, 0], { massKg: 0.5 })],
+      joints: [crank(), { id: 'down', slide: 'rack', axis: [0, 1, 0], follows: { joint: 'turn', perTurnM: 2 * Math.PI * pinionM } }],
+    }), 0.25);
+    const asMuchAs = (0.5 * wheelKg * radiusM ** 2) / pinionM ** 2;
+    const falls = (0.5 * ((0.55 * G) / (0.55 + asMuchAs))) * 0.25 ** 2;
+    expect(-now.jointValue('down') / falls).toBeCloseTo(1, 1);
+    now.destroy();
+  });
+
+  it.each([0.05, 0.5, 3])('stop the crank when something blocks a follower, at all that the motor gives: %d N·m', async (mostNm) => {
+    const blocked = await play({
+      items: [wheel('crank', [0, 0.5, 0], 0.03, 0.06), box('rod', [0.008, 0.06, 0.008], [0, 0.57, 0], { massKg: 0.08 }), { id: 'block', body: 'fixed', atM: [0, 0.616, 0], shapes: [{ box: [0.06, 0.02, 0.06] }] }],
+      joints: [crank({ mostNm, speedDegS: 180 }), { id: 'up', slide: 'rod', axis: [0, 1, 0], follows: { joint: 'turn', cam: lift(0.012, 2) } }],
+      expect: [{ joint: 'turn', check: 'stalls' }],
+    });
+    // The rod has 6 mm to go, which is at 45° of the crank. It stays there, and does not shake.
+    until(blocked, 1);
+    until(blocked, 1.5, () => expect(Math.abs(jointOf(blocked, 'turn').end - 45)).toBeLessThan(0.3));
+    const before = blocked.jointValue('turn');
+    until(blocked, 2);
+    expect(Math.abs(blocked.jointValue('turn') - before) / RAD).toBeLessThan(0.02);
+    expect(blocked.report().expected[0]).toMatchObject({ status: 'PASS' });
+    expect(jointOf(blocked, 'turn').motor!.effort).toBeCloseTo(mostNm, 3);
+    blocked.destroy();
+  });
+
+  it('push what stands on a floor with what it takes, and no faster than they are told', async () => {
+    const ram = async (mostN: number) => {
+      const now = until(await play({
+        room: { sizeM: [4, 2.5, 4], floor: '#888888', walls: { back: '#ffffff' }, friction: 0.5 },
+        items: [box('ram', [0.04, 0.02, 0.02], [0, 0.03, 0]), box('crate', [0.1, 0.1, 0.1], [0.08, 0.05, 0], { massKg: 2, friction: 0.5 })], joints: [{ id: 'ram', slide: 'ram', axis: [1, 0, 0], motor: { mostN, speedMS: 0.1 } }],
+      }), 1.5);
+      const { motor } = jointOf(now, 'ram');
+      now.destroy();
+      return motor!;
+    };
+    const strong = await ram(50);
+    expect(strong.speed).toBeCloseTo(0.1, 3);
+    expect(strong.effort).toBeCloseTo(0.5 * 2 * G, 1);
+    expect(await ram(8)).toMatchObject({ speed: 0, effort: 8 });
+  });
+
+  it('run inside something that only stands on the floor, and it stays there', async () => {
+    const toy = await play({
+      items: [box('base', [0, 0, 0], [0, 0, 0], { massKg: 0.3, shapes: [{ box: [0.12, 0.02, 0.08], atM: [0, 0.01, 0] }, { box: [0.01, 0.1, 0.01], atM: [-0.05, 0.07, 0] }] }), wheel('crank', [0, 0.08, 0.03], 0.02, 0.03), box('bird', [0.02, 0.04, 0.02], [0, 0.15, 0])],
+      joints: [{ ...crank({ mostNm: 0.05, speedDegS: 180 }), on: 'base' }, { id: 'fly', slide: 'bird', on: 'base', axis: [0, 1, 0], follows: { joint: 'turn', cam: lift(0.02) } }],
+    });
+    until(toy, 4, () => expect(Math.abs(toy.pose('base').position.y)).toBeLessThan(5e-5));
+    expect(toy.report().items.find(({ id }) => id === 'base')).toMatchObject({ maxTiltDeg: 0, endsOn: 'floor' });
+    expect(jointOf(toy, 'turn').end).toBeCloseTo(720, 0);
+    toy.destroy();
+  });
+});
+
+describe('whatever is put together', () => {
+  /** Where a joint is, out of where its two items are seen and nothing else. */
+  const seenAt = (now: ScenePlay, joint: SceneJoint, start: Map<string, ReturnType<ScenePlay['pose']>>): { value: number; apartM: number } => {
+    const placed = ({ position, rotation: { x, y, z, w } }: ReturnType<ScenePlay['pose']>) => ({ at: new Vector3().copy(position), turn: new Quaternion(x, y, z, w) });
+    const item = 'pivot' in joint ? joint.pivot : joint.slide;
+    const [a, b, a0, b0] = [placed(now.pose(joint.on!)), placed(now.pose(item)), placed(start.get(joint.on!)!), placed(start.get(item)!)];
+    const axis = new Vector3(...joint.axis).normalize().applyQuaternion(b0.turn).applyQuaternion(a0.turn.clone().invert());
+    const from = b0.at.clone().sub(a0.at).applyQuaternion(a0.turn.clone().invert());
+    const gone = b.at.clone().sub(a.at).applyQuaternion(a.turn.clone().invert()).sub(from);
+    if ('slide' in joint) return { value: gone.dot(axis), apartM: gone.addScaledVector(axis, -gone.dot(axis)).length() };
+    const turned = a.turn.clone().invert().multiply(b.turn).multiply(a0.turn.clone().invert().multiply(b0.turn).invert());
+    return { value: 2 * Math.atan2(turned.x * axis.x + turned.y * axis.y + turned.z * axis.z, turned.w), apartM: gone.length() };
+  };
+
+  /** A mechanism of 6 joints at random: each one hangs on the frame or on another one, up to 250 times as heavy or as light. */
+  const atRandom = (seed: number, { apartM, sizeM, mostNm }: { apartM: number; sizeM: [number, number]; mostNm: number }) => {
+    let state = seed * 7919;
+    const random = () => {
+      state = (state + 0x6d2b79f5) | 0;
+      let t = Math.imul(state ^ (state >>> 15), 1 | state);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const between = (low: number, high: number) => low + (high - low) * random();
+    /** As often between 1 and 2 as between 10 and 20. */
+    const spread = (low: number, high: number) => Math.exp(between(Math.log(low), Math.log(high)));
+    const pick = <T,>(all: readonly T[]): T => all[Math.floor(random() * all.length)]!;
+    const speedDegS = Math.round(pick([-1, 1]) * spread(20, 720));
+    const items: object[] = [{ id: 'frame', body: 'fixed', atM: [0, 9, 0], shapes: [{ box: [0.05, 0.05, 0.05] }] }];
+    const joints: SceneJoint[] = [];
+    for (let k = 0; k < 6; k++) {
+      const id = `part${k}`;
+      const size = [spread(...sizeM), spread(...sizeM), spread(...sizeM)];
+      items.push({ id, body: 'free', massKg: spread(0.002, 0.5), atM: [k * apartM, 3 + between(-0.05, 0.05), 0], shapes: [{ box: size, atM: [between(0, 0.4) * size[0]!, 0, 0] }] });
+      const on = k === 0 || random() < 0.5 ? 'frame' : `part${Math.floor(random() * k)}`;
+      const leader = joints[Math.floor(random() * k)];
+      const slides = k > 0 && ('slide' in leader! || random() < 0.5);
+      const follows: Follows | undefined = !leader ? undefined : 'slide' in leader || (!slides && random() < 0.4) ? { joint: leader.id, ratio: pick([-1, 1]) * spread(0.2, 2) } : { joint: leader.id, cam: lift(slides ? spread(0.002, 0.03) : spread(2, 60), pick([1, 2])) };
+      const common = { id: `joint${k}`, on, axis: pick<[number, number, number]>([[1, 0, 0], [0, 1, 0], [0.6, 0, 0.8], [1, 1, 1]]), ...(follows && { follows }) };
+      joints.push(slides ? { ...common, slide: id } : { ...common, pivot: id, ...(k === 0 && { motor: { mostNm, speedDegS } }) });
+    }
+    return { items, joints, speedDegS };
+  };
+
+  it('holds together, each follower in its place and the crank at its speed', async () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const { items, joints, speedDegS } = atRandom(seed, { apartM: 0.5, sizeM: [0.005, 0.02], mostNm: 1000 });
+      const now = await play({ items, joints });
+      const start = new Map([...joints.map((_, k) => `part${k}`), 'frame'].map((id) => [id, now.pose(id)]));
+      until(now, 1.5, () => {
+        for (const joint of joints) {
+          const { value, apartM } = seenAt(now, joint, start);
+          expect(apartM).toBeLessThan(2e-6);
+          const { follows } = joint;
+          const led = follows && now.jointValue(follows.joint);
+          const wanted = !follows ? speedDegS * now.nowS() * RAD : follows.cam ? camCurve(follows.cam).at(led! / RAD) * ('pivot' in joint ? RAD : 1) : led! * follows.ratio!;
+          // A whole turn more or less looks the same.
+          expect('pivot' in joint ? Math.abs(Math.sin((value - wanted) / 2)) : Math.abs(value - wanted)).toBeLessThan(2e-6);
+        }
+      });
+      now.destroy();
+    }
+  }, 30_000);
+
+  it('does not run away when its parts are in each other, and in the way of each other', async () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const { items, joints, speedDegS } = atRandom(seed, { apartM: 0.06, sizeM: [0.01, 0.08], mostNm: 2 });
+      const now = await play({ items, joints });
+      until(now, 1);
+      // 0.3 m from the crank at most, and never ten times as fast as it was told.
+      for (const { id, highest, lowest } of now.report().joints!) if (id === 'joint0') expect(highest - lowest).toBeLessThan(10 * Math.abs(speedDegS));
+      for (const { endsAtM, massKg } of now.report().items) {
+        expect(endsAtM.every(Number.isFinite)).toBe(true);
+        expect(Math.hypot(endsAtM[0], endsAtM[1] - 3, endsAtM[2])).toBeLessThan(1 + massKg);
+      }
+      now.destroy();
+    }
+  }, 30_000);
+});
+
+describe('a play with joints', () => {
+  const turning = (more: object = {}) => ({ items: [wheel('crank', [0, 1, 0], 0.03, 0.05)], joints: [{ ...crank({ mostNm: 0.1 }), byHand: true }], ...more });
+
+  it('drives a motor when it is told, for as long as it is told, and then holds', async () => {
+    const { joints, expected } = await run(turning({ events: [{ atS: 0.5, drive: 'turn', speedDegS: 90, forS: 1 }, { atS: 2, drive: 'turn', speedDegS: -45, forS: 1 }], durationS: 4, expect: [{ joint: 'turn', measure: 'endDeg', least: 44.9, most: 45.1 }, { joint: 'turn', measure: 'travelDeg', least: 89.9, most: 90.1 }, { joint: 'turn', measure: 'travelDeg', most: 80 }] }));
+    expect(expected.map(({ status }) => status)).toEqual(['PASS', 'PASS', 'FAIL']);
+    expect(joints).toMatchObject([{ id: 'turn', item: 'crank', unit: 'degrees', motor: { most: 0.1, told: 0, speed: 0 }, source: 'physics' }]);
+  });
+
+  it('lets the user turn a crank, feels what is in the way, and says that it was not the scene alone', async () => {
+    const now = await play(turning({ items: [box('crank', [0.1, 0.01, 0.01], [0, 1, 0], { shapes: [{ box: [0.1, 0.01, 0.01], atM: [0.05, 0, 0] }] }), { id: 'block', body: 'fixed', atM: [-0.05, 1, 0], shapes: [{ box: [0.05, 0.05, 0.05] }] }], joints: [{ id: 'turn', pivot: 'crank', axis: [0, 1, 0], byHand: true }] }));
+    now.hold('turn', 90 * RAD, 0.05);
+    until(now, 1);
+    expect(now.jointValue('turn') / RAD).toBeCloseTo(90, 1);
+    // Half a turn would be through the block.
+    now.hold('turn', 180 * RAD, 0.05);
+    until(now, 2);
+    expect(now.jointValue('turn') / RAD).toBeGreaterThan(120);
+    expect(now.jointValue('turn') / RAD).toBeLessThan(155);
+    expect(now.busy()).toBe(true);
+    now.letGo('turn');
+    expect(now.report().byHand).toEqual(['turn']);
+    now.destroy();
+  });
+
+  it('is the same again each time, and only a scene with joints has its steps cut', async () => {
+    const b3 = await loadBox3D();
+    const step = vi.spyOn(b3.World.prototype, 'step');
+    const scene = turning({ joints: [crank({ mostNm: 0.1, speedDegS: 100 })], durationS: 0.5 });
+    const first = await run(scene);
+    expect(step.mock.calls[0]).toEqual([1 / 60 / JOINTED.parts, JOINTED.subSteps]);
+    expect(await run(scene)).toEqual(first);
+    step.mockClear();
+    await run({ items: [wheel('crank', [0, 1, 0], 0.03, 0.05)], durationS: 0.5 });
+    expect(step.mock.calls).toEqual(Array(30).fill([1 / 60, 8]));
+    step.mockRestore();
+  });
+
+  it('carries a mechanism along with what holds it, and lets it fall as one', async () => {
+    const now = await play({
+      items: [{ id: 'base', body: 'held', massKg: 0.3, atM: [0, 1, 0], shapes: [{ box: [0.1, 0.02, 0.1] }] }, wheel('crank', [0, 1.05, 0.03], 0.02, 0.03), box('bird', [0.02, 0.04, 0.02], [0, 1.1, 0], { massKg: 0.06 })],
+      events: [{ atS: 0.2, move: 'base', toM: [0.4, 1.3, 0], turnDeg: [0, 90, 0], forS: 1 }, { atS: 1.5, drop: 'base' }],
+      joints: [{ ...crank({ mostNm: 0.5, speedDegS: 360 }), on: 'base' }, { id: 'fly', slide: 'bird', on: 'base', axis: [0, 1, 0], follows: { joint: 'turn', cam: lift(0.02) } }],
+    });
+    until(now, 1.5);
+    const fly = now.jointValue('fly');
+    expect(now.pose('bird').position.y).toBeCloseTo(1.4 + fly, 5);
+    expect(now.pose('bird').position.x).toBeCloseTo(0.4, 5);
+    const middle = () => 0.3 * now.pose('base').position.y + 0.03 * now.pose('crank').position.y + 0.06 * now.pose('bird').position.y;
+    const from = middle();
+    until(now, 1.8);
+    expect((from - middle()) / 0.39).toBeCloseTo((G * 0.3 ** 2) / 2, 1);
+    expect(jointOf(now, 'turn').end).toBeCloseTo(360 * 1.8, 0);
+    now.destroy();
+  });
+});
+
+describe('a trace', () => {
+  const pen = (trace: object, joints: object[], more: object = {}) => ({
+    items: [{ id: 'paper', body: 'fixed', shapes: [{ box: [0.4, 0.01, 0.4], atM: [0, 0.005, 0] }] }, box('carriage', [0.02, 0.02, 0.02], [-0.1, 0.1, 0]), box('pen', [0.004, 0.06, 0.004], [-0.1, 0.0401, 0], { massKg: 0.01 })],
+    joints: [{ id: 'along', slide: 'carriage', axis: [1, 0, 0], motor: { mostN: 5, speedMS: 0.1 } }, ...joints], traces: [{ id: 'line', by: 'pen', atM: [0, -0.03, 0], on: 'paper', ...trace }], ...more,
+  });
+  const stays = [{ id: 'nib', slide: 'pen', on: 'carriage', axis: [0, 1, 0], motor: { mostN: 5 } }];
+
+  it('is as long as the way of its point, and as far off as it is from what was wanted', async () => {
+    const { traces, expected } = await run(pen({ wanted: [[[-0.1, 0.01, 0], [0.1, 0.01, 0]]] }, stays, { durationS: 2, expect: [{ trace: 'line', measure: 'lengthM', least: 0.199, most: 0.201 }, { trace: 'line', measure: 'offM', most: 0.0005 }] }));
+    expect(expected.map(({ status }) => status)).toEqual(['PASS', 'PASS']);
+    expect(traces).toMatchObject([{ id: 'line', lines: 1, full: false, source: 'physics' }]);
+    const aside = await run(pen({ wanted: [[[-0.1, 0.01, 0.02], [0.1, 0.01, 0.02]]] }, stays, { durationS: 2 }));
+    expect(aside.traces![0]!.offM).toBeCloseTo(0.02, 4);
+  });
+
+  it('is only where the point touches, and never longer than it may be', async () => {
+    // The pen goes up and down twice a turn, and the crank turns once.
+    const lifted = pen({}, [{ ...crank({ mostNm: 1, speedDegS: 180 }) }, { id: 'nib', slide: 'pen', on: 'carriage', axis: [0, 1, 0], follows: { joint: 'turn', cam: [[0, 0], [90, 0], [100, 0.01], [170, 0.01], [180, 0], [270, 0], [280, 0.01], [350, 0.01]] } }], { durationS: 2 });
+    (lifted.items as object[]).push(wheel('crank', [0, 0.3, 0], 0.03, 0.05));
+    const { traces: [dashes] } = (await run(lifted)) as Required<Awaited<ReturnType<typeof run>>>;
+    expect(dashes!.lines).toBeGreaterThanOrEqual(2);
+    expect(dashes!.lengthM).toBeGreaterThan(0.1);
+    expect(dashes!.lengthM).toBeLessThan(0.115);
+
+    const now = await play(pen({ mostM: 0.05 }, stays));
+    until(now, 2);
+    expect(now.report().traces).toMatchObject([{ full: true }]);
+    expect(now.report().traces![0]!.lengthM).toBeCloseTo(0.05, 2);
+    expect(now.ink('line')[0]).toMatchObject({ starts: true });
+    now.destroy();
+    // Again from the start, and nothing is left of it.
+    const again = await play(pen({ mostM: 0.05 }, stays));
+    expect(again.ink('line')).toHaveLength(0);
+    again.destroy();
+  });
+});

@@ -89,6 +89,76 @@ describe('a scene file', () => {
   });
 });
 
+describe('the joints of a scene', () => {
+  const items = [
+    { id: 'base', body: 'fixed', shapes: [BOX] }, { id: 'held', body: 'held', massKg: 1, shapes: [BOX] }, { id: 'ghost', body: 'ghost', shapes: [BOX] }, { id: 'tall', body: 'free', massKg: 1, upright: true, shapes: [BOX] },
+    ...['crank', 'rod', 'wheel'].map((id) => ({ id, body: 'free', massKg: 1, shapes: [BOX] })),
+  ];
+  const turn = { id: 'turn', pivot: 'crank', on: 'base', axis: [0, 1, 0] };
+  const up = { id: 'up', slide: 'rod', axis: [0, 1, 0] };
+  const cam = [[0, 0], [90, 0.01], [180, 0]];
+  const said = (change: Record<string, unknown>) => problemsOf(() => resolve({ items, ...change }));
+  const following = (follows: object) => said({ joints: [turn, { ...up, follows: { joint: 'turn', ...follows } }] });
+
+  it('take a pivot with a motor, what follows it, what is drawn, and what is expected of all that', () => {
+    const joints = [{ ...turn, atM: [0, 0.1, 0], limitsDeg: [-90, 90], frictionNm: 0.01, spring: { nmPerDeg: 0.1, restDeg: 5, damping: 0.5 }, motor: { mostNm: 1, speedDegS: 30 }, byHand: true }, { ...up, follows: { joint: 'turn', cam } }, { id: 'round', pivot: 'wheel', axis: [0, 0, 1], follows: { joint: 'turn', ratio: -0.5 } }];
+    const traces = [{ id: 'line', by: 'rod', atM: [0, -0.05, 0], on: 'floor', color: '#223344', widthM: 0.002, mostM: 2, wanted: [[[0, 0, 0], [0.1, 0, 0]]] }];
+    const events = [{ atS: 1, drive: 'turn', speedDegS: 0 }];
+    const expected = [{ joint: 'turn', check: 'stalls' }, { joint: 'up', measure: 'travelM', least: 0.01, most: 0.02 }, { joint: 'round', measure: 'endDeg', most: -10 }, { trace: 'line', measure: 'offM', most: 0.001 }, { trace: 'line', measure: 'lengthM', least: 0.1 }];
+    expect(resolve({ items, joints, traces, events, expect: expected })).toMatchObject({ joints, traces, events, expect: expected });
+    expect(resolve({ items })).toMatchObject({ joints: [], traces: [] });
+  });
+
+  it.each([
+    [{ joints: [{ id: 'a', axis: [0, 1, 0] }] }, 'joints[0]: must have one of pivot, slide'],
+    [{ joints: [{ ...turn, pivot: 'krank' }] }, 'joints[0].pivot: "krank" is not the id of an item. They are base, held, ghost, tall, crank, rod, wheel.'],
+    [{ joints: [{ ...turn, axis: [0, 0, 0] }] }, 'joints[0].axis: must point somewhere, as [0, 1, 0] for up.'],
+    [{ joints: [{ ...turn, limitsDeg: [10, 90] }] }, 'joints[0].limitsDeg: must go from 0 or less to 0 or more: 0 is where it starts.'],
+    [{ joints: [{ ...up, limitsDeg: [0, 1] }] }, 'joints[0].limitsDeg: is not known here. The fields are id, pivot, slide, on, axis, limitsM,'],
+    [{ joints: [{ ...turn, motor: { speedDegS: 30 } }] }, 'joints[0].motor.mostNm: must be a number from 0.000001 to 1000, and is nothing.'],
+    [{ joints: [{ ...turn, spring: { nmPerDeg: 1 } }] }, 'joints[0].spring: goes with limitsDeg'],
+    [{ joints: [{ ...turn, on: 'rod' }, { ...up, on: 'crank' }] }, 'joints[0].on: goes round in a ring: "crank" holds itself.'],
+    [{ joints: [{ ...turn, pivot: 'held' }] }, 'joints[0].pivot: "held" is held: only what is "free" can be moved by a joint.'],
+    [{ joints: [{ ...turn, pivot: 'tall' }] }, 'joints[0].pivot: "tall" is `upright`: leave that out'],
+    [{ joints: [{ ...turn, on: 'ghost' }] }, 'joints[0].on: "ghost" is a ghost: nothing can hang on it.'],
+    [{ joints: [turn], events: [{ atS: 1, launch: 'crank', toM: [1, 0, 0], overM: 0.1 }] }, 'events[0].launch: "crank" is held by the joint "turn": it cannot fly.'],
+  ])('say what is wrong with a joint, where, and what to write: %#', (change, text) => {
+    expect(said(change as Record<string, unknown>)).toContainEqual(expect.stringContaining(text));
+  });
+
+  it.each([
+    [{ ratio: 2 }, 'ratio: goes with two joints of the same kind, and "turn" is a pivot. Use `perTurnM`'],
+    [{}, ': must have one of ratio, perTurnM, cam, which says how far it goes.'],
+    [{ perTurnM: 0.1, cam }, '; it has perTurnM and cam.'],
+    [{ cam: [[0, 0.1], [90, 0]] }, 'cam: must start with [0, 0]'],
+    [{ cam: [[0, 0], [90, 0.01], [80, 0]] }, 'cam[2]: must come after 90°, and is at 80°.'],
+    [{ cam: [[0, 0], [90, 0.01], [91, 0.05]] }, 'cam[2]: is too steep: 0.04 meters from 90° to 91°, and 0.01 for each degree is the most.'],
+    [{ cam: [[0, 0], [90, 0.01], [360, 0.01]] }, 'cam[2]: must be before 360, or [360, 0]'],
+  ])('say what is wrong with a link: %#', (follows, text) => {
+    const [problem] = following(follows);
+    expect(problem).toMatch(/^joints\[1\]\.follows/);
+    expect(problem).toContain(text);
+  });
+
+  it('let nothing follow itself, have a motor of its own, or follow what only closes a loop', () => {
+    expect(said({ joints: [{ ...turn, follows: { joint: 'round', ratio: 1 } }, { id: 'round', pivot: 'wheel', axis: [0, 0, 1], follows: { joint: 'turn', ratio: 1 } }] })).toContain('joints[0].follows.joint: goes round in a ring: "turn" follows itself.');
+    expect(said({ joints: [turn, { ...up, motor: { mostN: 1 }, follows: { joint: 'turn', perTurnM: 1 } }] })[0]).toMatch(/^joints\[1\]\.motor: must be left out: it follows another joint/);
+    expect(said({ joints: [turn, { ...turn, id: 'again', on: 'rod' }, { ...up, follows: { joint: 'again', perTurnM: 1 } }] })[0]).toMatch(/^joints\[2\]\.follows: cannot be: "crank" hangs on the joint "turn", and "again" only closes a loop/);
+  });
+
+  it('say what to drive and what to expect', () => {
+    const joints = [turn, { ...up, follows: { joint: 'turn', perTurnM: 1 } }, { id: 'round', pivot: 'wheel', axis: [0, 0, 1], motor: { mostNm: 1 } }];
+    expect(said({ joints, events: [{ atS: 1, drive: 'turn', speedDegS: 1 }, { atS: 1, drive: 'up', speedMS: 1 }, { atS: 1, drive: 'round', speedMS: 1 }, { atS: 1, drive: 'nope', speedMS: 1 }] })).toEqual([
+      'events[0].drive: "turn" has no motor. Give it one, with the most it gives: "motor": { "mostNm": 0.5 }.', 'events[1].drive: "up" follows "turn": drive that one.', 'events[2].speedMS: must be `speedDegS`: "round" is a pivot.', 'events[3].drive: "nope" is not the id of a joint. They are turn, up, round.',
+    ]);
+    const traces = [{ id: 'line', by: 'rod', on: 'floor' }];
+    expect(said({ joints, traces, expect: [{ joint: 'turn', check: 'stalls' }, { joint: 'turn', measure: 'endM', most: 1 }, { joint: 'up', measure: 'endM' }, { trace: 'line', measure: 'offM', most: 1 }] })).toEqual([
+      'expect[0].check: goes with a joint that has a motor, and "turn" has none.', 'expect[1].measure: must be one of endDeg, travelDeg, and is "endM".', 'expect[2]: must have `most` or `least`.', 'expect[3].measure: needs the lines to compare with: give "line" its `wanted`.',
+    ]);
+    expect(said({ traces: [{ id: 'line', by: 'rod', on: 'rod', mostM: 1000 }, { id: 'other', by: 'ghost', on: 'floor' }] })).toEqual(['traces[0].on: must be another item, or "floor".', `traces[0].mostM: must be a number from 0.001 to ${LIMITS.traceM}, and is 1000.`]);
+  });
+});
+
 describe('something to use again', () => {
   const library = new Map([['lantern@2', { ...DRAFT, schemaVersion: '1.0', id: 'lantern', version: 2 } as LibraryElement]]);
   const use = (item: object, elements?: unknown) => resolve({ items: [{ id: 'one', ...item }], ...(elements !== undefined && { elements }) }, library);
