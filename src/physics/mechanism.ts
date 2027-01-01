@@ -17,13 +17,13 @@ import { movedBy, type SceneJoint } from '../model/sceneFile';
 import { createAxle, createPart, goes, knock, middleOf, ofOne, weigh, type Axle, type Found, type Part } from './axle';
 import { GRAVITY } from './beamStress';
 import type { Pose } from './box3dWorld';
-import { at, AXES, dot, inverse, motionOf, NONE, placeOf, plus, product, RAD, sum, times, together, transposed, turnBetween, turnBy, vec, type Motion } from './motion';
+import { at, AXES, balanced, dot, inverse, motionOf, NONE, placeOf, plus, product, RAD, sum, times, together, transposed, turnBetween, turnBy, vec, type Motion } from './motion';
 
 /** With joints, a step is cut in so many parts of so many sub-steps. Contacts are as stiff as Box3D takes them then: they give way as the parts are light, and those of a mechanism are. */
 export const JOINTED = { parts: 4, subSteps: 8, contactHertz: 1000 };
 /** Of a speed that a force gives to a body over a part of a step, the share that already counts for how far it goes in it: Box3D changes the speed first, then the place, in each sub-step. */
 const COUNTS = (JOINTED.subSteps + 1) / (2 * JOINTED.subSteps);
-/** What pushes along the joints answers each other this many times at most, until no speed changes. */
+/** What pushes along the joints answers each other this many times at most, until no speed changes. What would take turns for longer, as a motor and the stop that it is at, is solved at once then. */
 const ROUNDS = 60;
 const SETTLED = 1e-9;
 /** At the top of a cam, nothing that pushes on the follower moves it. For Box3D, it is so many times heavier then, and held by this much. */
@@ -66,6 +66,8 @@ type Aim = { goal: number; least: number; most: number };
 /** Brings a joint to a speed, with an impulse for each part of a step that stays between two limits. `by`: what it gives. */
 type Push = { axle: Axle; stops: boolean; aim: (seconds: number) => Aim; by: number } & Aim;
 type Linked = { follower: Axle; leader: Axle; at: (value: number) => number; slope: (value: number) => number };
+/** `among`: how many springs feel each other. `gives`: its knock in this part of a step. `holds`: how much heavier it makes what it pushes, for all that pushes too. `swings`: how often in a second, when that was too fast to be followed. */
+type Spring = { axle: Axle; among: number; gives: number; holds: number; swings: number };
 
 export type JointResult = {
   id: string;
@@ -154,6 +156,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   ]);
   const near = together(moving, [...axles.flatMap(({ item, on }) => (on ? [[item, on] as const] : [])), ...axles.flatMap((axle) => [...tied.get(axle)!].map((one) => [axle.item, one.item] as const))]);
 
+  const sprung = axles.filter(({ joint }) => joint.spring);
+  const springs = sprung.map((axle): Spring => ({ axle, among: sprung.filter(({ item }) => near.get(axle.item)!.has(item)).length, gives: 0, holds: 0, swings: 0 }));
   const pushes = axles.flatMap(pushesOf);
   const motorOf = (axle: Axle) => pushes.find((push) => push.axle === axle)!;
   const leading = tree.filter(({ joint }) => !joint.follows).map((axle): Free & { axle: Axle } => ({ part: axle.item, axle }));
@@ -163,12 +167,15 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   /** How fast each free way goes, and how fast it will at the end of this part of a step if nothing is met. */
   let speeds: Float64Array = new Float64Array(0);
   let end = speeds;
-  /** What each free way has to move, with each other one, and how fast each one gets for a knock along each other one. */
+  /** What each free way has to move, with each other one, and how fast each one gets for a knock along each other one. Then the same over a part of a step, in which stiff springs hold back. */
   let masses = speeds;
   let answers = speeds;
+  let gains = speeds;
   /** What brings back together the halves of joints that close a loop, out of how far apart they are, and how fast they go apart for 1 of each free way. */
   let loops: { back: Float64Array; rows: Float64Array; apart: Float64Array } | null = null;
   let partS = 1;
+  /** How often what pushes could not be balanced. */
+  let unbalanced = 0;
   /** What touches something, and all that feels it. */
   let touching: Part[] = [];
   let touched = new Set<Part>();
@@ -242,10 +249,40 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       answers = plus(answers, times(back, transposed(give, count, all), all), -1);
       loops = { back, rows, apart: Float64Array.from(apart) };
     }
+    gains = answers;
+    answer();
+  };
+  const answer = () => {
     for (const axle of axles) {
-      axle.answer = times(answers, axle.row, count);
+      axle.answer = times(gains, axle.row, free.length);
       axle.eases = product(axle.row, axle.answer);
     }
+  };
+  /**
+   * What a spring gives in a part of a step comes from where it is at its start, as long as that is no more than what stops the part that
+   * it pushes: more would throw it back and forth, farther each time. What is over that is worked out with where the part gets to, and
+   * for all that pushes, the part is so much heavier then. So it comes to rest where it should, however stiff the spring is.
+   */
+  const stretch = (seconds: number) => {
+    for (const spring of springs) {
+      const { axle, among } = spring;
+      const { stiff, drag, force } = springOf(axle);
+      const own = 1 / (axle.eases * among);
+      // What slows it down is half of it from before and half from after, or it would slow down more than it should.
+      const over = { stiff: Math.max(0, stiff - own / seconds ** 2), drag: Math.max(drag / 2, drag - own / seconds) };
+      const gives = axle.eases > 0;
+      spring.gives = gives ? (force - over.stiff * seconds * axle.speed) * seconds : 0;
+      spring.holds = gives ? (over.drag + over.stiff * seconds) * seconds : 0;
+      if (gives && over.stiff > 0 && (axle.joint.spring!.damping ?? SPRING_DAMPING) < 1) spring.swings = Math.max(spring.swings, Math.sqrt(stiff * axle.eases) / (2 * Math.PI));
+    }
+    const count = free.length;
+    for (const { axle: { row }, holds } of springs) {
+      if (holds === 0) continue;
+      const by = times(gains, row, count);
+      const share = 1 / (1 / holds + product(row, by));
+      gains = gains.map((one, k) => one - by[Math.floor(k / count)]! * by[k % count]! * share);
+    }
+    if (gains !== answers) answer();
   };
   const goOn = (by: Float64Array) => {
     leading.forEach(({ axle }, i) => (axle.value += by[i]!));
@@ -316,7 +353,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     const ones = tree.map((axle) => ({ axle, by: [...axle.parts].reduce((by, part) => by + dot(goes(axle, part), knocks.get(part) ?? NONE), 0) }));
     const through = () => ones.reduce((all, { axle, by }) => plus(all, axle.row, by), new Float64Array(free.length));
     // What hits all that hangs on something loose moves that, and its joints with it.
-    const drifts = adrift.size > 0 ? times(answers, plus(felt((part) => knocks.get(part) ?? NONE), through(), -1), free.length) : null;
+    const drifts = adrift.size > 0 ? times(gains, plus(felt((part) => knocks.get(part) ?? NONE), through(), -1), free.length) : null;
     for (const group of new Set(tied.values())) {
       if (group.size < 2) continue;
       const among = ones.filter(({ axle }) => group.has(axle));
@@ -326,7 +363,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       const taken = shares.reduce((a, b) => a + b, 0);
       if (taken > most) for (const one of among) one.by *= most / taken;
     }
-    const gets = times(answers, through(), free.length);
+    const gets = times(gains, through(), free.length);
     // What held goes on as it was told, also while the others are thrown back, as far as what is left of what it was lent allows.
     const rests = ones.filter(({ axle, by }) => held(axle, by)).map(({ axle }) => ((rest) => ({ axle, by: 0, goal: 0, least: -rest, most: rest }))(Math.max(0, axle.spare - Math.abs(axle.lent())) * partS * share));
     return answered(rests, drifts ? plus(gets, drifts) : gets);
@@ -342,20 +379,28 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   };
   /** Lets all that pushes act on how the free ways go, each one answering the others until none changes any more. */
   const answered = (all: readonly (Aim & { axle: Axle; by: number })[], from: Float64Array): Float64Array => {
+    // While a cam keeps its follower still, nothing that pushes on that one moves anything.
+    const acting = all.filter(({ axle }) => moves(axle));
     let now = from;
-    for (let round = 0, changed = Infinity; round < ROUNDS && changed > SETTLED; round++) {
-      changed = 0;
-      for (const push of all) {
+    for (let round = 0; round < ROUNDS; round++) {
+      let changed = 0;
+      for (const push of acting) {
         const { row, answer, eases } = push.axle;
-        // While a cam keeps its follower still, nothing that pushes on that one moves anything.
-        if (!moves(push.axle)) continue;
         const more = within(push.by + (push.goal - product(row, now)) / eases, push.least, push.most) - push.by;
         push.by += more;
         changed = Math.max(changed, Math.abs(more) * eases);
         now = plus(now, answer, more);
       }
+      if (changed <= SETTLED) return now;
     }
-    return now;
+    const each = (of: (push: (typeof acting)[number]) => number) => Float64Array.from(acting, of);
+    const gets = Float64Array.from({ length: acting.length ** 2 }, (_, k) => product(acting[Math.floor(k / acting.length)]!.axle.row, acting[k % acting.length]!.axle.answer));
+    const found = balanced(gets, each(({ axle, goal }) => goal - product(axle.row, from)), each(({ least }) => least), each(({ most }) => most), each(({ by }) => by));
+    if (!found) {
+      unbalanced++;
+      return now;
+    }
+    return acting.reduce((sum, push, i) => plus(sum, push.axle.answer, (push.by = found[i]!)), from);
   };
   /** Nothing goes past a stop, whatever it met. Out of how far the free ways go, or how fast they do once they are as far as `gone`. */
   const stopped = (from: Float64Array, { gone, seconds }: { gone?: Float64Array; seconds: number }): Float64Array =>
@@ -371,7 +416,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     if (!on) return most;
     // What holds it takes it along: that way, it is to weigh no more than all that goes there.
     const arm = item.middle.clone().sub(on.middle);
-    const taken = on.ways.reduce((all, way, i) => ((along) => all + dot(along, knock(item, along)) * answers[i * free.length + i]!)(at(way, arm)), 0);
+    const taken = on.ways.reduce((all, way, i) => ((along) => all + dot(along, knock(item, along)) * gains[i * free.length + i]!)(at(way, arm)), 0);
     return Math.min(most, 1 + 1 / taken);
   };
 
@@ -396,9 +441,10 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       }
 
       // How fast all goes at the end of this part: with the weights and the springs, then with all that pushes.
+      stretch(seconds);
       const given = felt(({ massKg }) => ({ go: new Vector3(0, -GRAVITY * massKg * seconds, 0), spin: new Vector3() }));
-      for (const axle of axles) axle.row.forEach((one, i) => (given[i]! += one * springOf(axle, seconds)));
-      end = plus(speeds, times(answers, given, free.length));
+      for (const { axle, gives } of springs) axle.row.forEach((one, i) => (given[i]! += one * gives));
+      end = plus(speeds, times(gains, given, free.length));
       for (const push of pushes) Object.assign(push, push.aim(seconds), { by: 0 });
       end = answered(pushes, end);
 
@@ -556,7 +602,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       // From the last follower up to what leads them all.
       const through = new Map<Axle, number>();
       for (const { follower } of [...links].reverse()) {
-        const own = [...follower.parts].reduce((all, part) => all + dot(goes(follower, part), part.takes), 0) - springOf(follower, partS) - pushes.reduce((all, { axle, by }) => all + (axle === follower ? by : 0), 0);
+        const own = [...follower.parts].reduce((all, part) => all + dot(goes(follower, part), part.takes), 0) - springOf(follower).force * partS - pushes.reduce((all, { axle, by }) => all + (axle === follower ? by : 0), 0);
         const led = links.reduce((all, one) => all + (one.leader === follower ? one.slope(follower.value) * through.get(one.follower)! : 0), 0);
         through.set(follower, own + led + follower.lent() * partS);
       }
@@ -598,14 +644,12 @@ function pushesOf(axle: Axle): Push[] {
   ];
 }
 
-/** What the spring of a joint gives in a part of a step. */
-function springOf({ joint, value, speed, eases }: Axle, seconds: number): number {
-  if (!joint.spring || eases === 0) return 0;
+/** What the spring of a joint gives for each radian or meter, for each of them in a second, and now. */
+function springOf({ joint, value, speed, eases }: Axle): { stiff: number; drag: number; force: number } {
+  if (!joint.spring || eases === 0) return { stiff: 0, drag: 0, force: 0 };
   const [stiff, rest] = 'pivot' in joint ? [joint.spring!.nmPerDeg / RAD, (joint.spring!.restDeg ?? 0) * RAD] : [joint.spring!.nPerM, joint.spring!.restM ?? 0];
-  // No stiffer than can be followed from one part to the next.
-  const held = Math.min(stiff, 1 / (eases * seconds ** 2));
-  const drag = Math.min(2 * (joint.spring.damping ?? SPRING_DAMPING) * Math.sqrt(held / eases), 1 / (eases * seconds));
-  return -(held * (value - rest) + drag * speed) * seconds;
+  const drag = 2 * (joint.spring.damping ?? SPRING_DAMPING) * Math.sqrt(stiff / eases);
+  return { stiff, drag, force: -(stiff * (value - rest) + drag * speed) };
 }
 
 /** Where a follower is for each place of what it follows, and how fast that changes, in radians and meters. */

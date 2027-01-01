@@ -66,6 +66,37 @@ export function times(a: Float64Array, b: Float64Array, inner: number): Float64A
 }
 export const transposed = (matrix: Float64Array, rows: number, columns: number) => Float64Array.from(matrix, (_, k) => matrix[(k % rows) * columns + Math.floor(k / rows)]!);
 
+/** Pushes that hold the same thing share it, each of them giving way by this much. */
+const SHARES = 1e-8;
+/**
+ * How hard each of some pushes is when all act at once: as hard as it takes to get what it wants, or all that it may give. `gets`:
+ * how much each one gets for 1 of each other one. As long as one is wrong, the first of them changes sides, from what it is now to
+ * all that it may give or back: with such a matrix, that comes to an end. Null when it takes too long.
+ */
+export function balanced(gets: Float64Array, wants: Float64Array, least: Float64Array, most: Float64Array, from: Float64Array): Float64Array | null {
+  const count = wants.length;
+  // All on one scale, for what is light and what is heavy.
+  const unit = wants.map((_, i) => 1 / Math.sqrt(gets[i * count + i]!));
+  const even = gets.map((one, k) => one * unit[Math.floor(k / count)]! * unit[k % count]!);
+  const [low, high] = [least, most].map((end) => end.map((one, i) => one / unit[i]!)) as [Float64Array, Float64Array];
+  const by = from.map((one, i) => one / unit[i]!);
+  const side = Array.from(by, (one, i) => (one <= low[i]! ? -1 : one >= high[i]! ? 1 : 0));
+  const lacks = (i: number) => by.reduce((all, one, k) => all - even[i * count + k]! * one, wants[i]! * unit[i]!);
+  for (let turn = 0; turn < 20 + 10 * count; turn++) {
+    const free = side.flatMap((one, i) => (one === 0 ? [i] : []));
+    side.forEach((one, i) => (by[i] = one === 0 ? 0 : one < 0 ? low[i]! : high[i]!));
+    const back = inverse(Float64Array.from({ length: free.length ** 2 }, (_, k) => even[free[Math.floor(k / free.length)]! * count + free[k % free.length]!]! + (k % (free.length + 1) === 0 ? SHARES : 0)), free.length);
+    // Once more and again, for what sharing left open.
+    for (let again = 0; again < 3; again++) times(back, Float64Array.from(free, lacks), free.length).forEach((more, k) => (by[free[k]!]! += more));
+    const digits = 1e-11 * by.reduce((all, one) => Math.max(all, Math.abs(one)), 0);
+    const over = (i: number) => (side[i] === 0 ? Math.max(low[i]! - by[i]!, by[i]! - high[i]!) : -side[i]! * lacks(i));
+    const wrong = side.findIndex((_, i) => over(i) > 1e-9 * unit[i]! + digits);
+    if (wrong < 0) return by.map((one, i) => Math.min(most[i]!, Math.max(least[i]!, one * unit[i]!)));
+    side[wrong] = side[wrong] !== 0 ? 0 : by[wrong]! < low[wrong]! ? -1 : 1;
+  }
+  return null;
+}
+
 /** Of a symmetric matrix that is positive: no row needs to change its place. */
 export function inverse(matrix: Float64Array, count: number): Float64Array {
   const left = Float64Array.from(matrix);
