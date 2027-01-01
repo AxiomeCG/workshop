@@ -10,6 +10,7 @@ import { LEVELS, mesh, mm, round, usual, written, type Mark, type Notice } from 
 import { checkPart, type Plastic } from './partChecks';
 import type { PrinterErrors } from './profile';
 
+export type PrintModel = Pick<Assembly, 'manifest' | 'geometries'>;
 /** By the meshes: between two usual settings of a slicer, and as if it were all solid. */
 export type Grams = { low: number; high: number; solid: number };
 export type PrintedPart = { part: Part; /** From how it is assembled to how it is printed. */ turn: Quaternion; /** As it lies: along X, up, and along Z. */ sizeMm: Vec3; /** Null when its mesh has no inside. */ grams: Grams | null };
@@ -35,7 +36,7 @@ const ROOM_MM = 1;
 const MOST_NAMED = 4;
 
 /** Takes a second or more: `judgePrint` then says what it means for a printer, at once. */
-export function* readPrint({ manifest, geometries }: Pick<Assembly, 'manifest' | 'geometries'>, { plates, left, tooLarge }: PrintPlan): Generator<void, PrintReading, void> {
+export function* readPrint({ manifest, geometries }: PrintModel, { plates, left, tooLarge }: PrintPlan): Generator<void, PrintReading, void> {
   const { layerHeightMm: layerMm, supports, filament, grams } = manifest.printSpec!;
   const lying = new Map([...plates.flatMap(({ parts }) => parts), ...left].map((one) => [one.part.id, one]));
   const notices = left.map(({ part, sizeMm }, i) => noPlate(part, sizeMm, tooLarge[i]!, manifest));
@@ -138,7 +139,7 @@ function weight(parts: PrintedPart[], says: number, supports: boolean): Notice[]
       code: 'mass', level: over ? 'warn' : 'note', partIds: parts.map(({ part }) => part.id),
       message: over
         ? `The file says ${says} g, more than it would weigh if it were all solid: ${solid} g by the meshes${counted}.`
-        : `The file says ${says} g, and by the meshes it takes ${low} to ${high} g${counted}.`,
+        : `The file says ${says} g, and by the meshes it takes ${low} to ${high} g${counted}${says > high ? `, or ${solid} g if it is all solid` : ''}.`,
       fix: over ? 'Look at the scale of the meshes, at `densityKgM3`, and at `printSpec.grams`.' : 'Put what your slicer says in `printSpec.grams`. The range is for 2 to 3 walls and 10 to 20 % of infill.',
       evidence: [written('The file says', says, 'g'), mesh('At least', low, 'g'), mesh('At most', high, 'g'), mesh('All solid', solid, 'g')],
       marks: [],

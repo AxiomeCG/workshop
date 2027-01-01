@@ -1,11 +1,13 @@
 /** A small piece cut out of a part, to print before the whole of it: closed again where it was cut, and lying as the part does. */
 
 import { Box3, Quaternion, Vector3, type BufferGeometry } from 'three';
-import type { Vec3 } from '../model/assemblySchema';
+import type { Part, Vec3 } from '../model/assemblySchema';
+import type { PlacedPart } from '../model/printPlates';
 import { cutClosed, toGeometry } from './cut';
 import { round, type Notice } from './notices';
 import { checkPart, type PartName, type PartSetting, type Plastic } from './partChecks';
 import { clustersOf, piecesOf } from './pieces';
+import type { PrintModel } from './printability';
 import { gridsOf, isIn, layDown, solidOf, type Solid } from './solid';
 
 /** A cube: its middle, in the assembled model, and how long its sides are. */
@@ -29,6 +31,15 @@ export const PIECE_MM = { least: 5, usual: 30, most: 100 } as const;
 /** For the name of a file. */
 export const slugOf = (name: string): string => name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'part';
 export const fileOfPiece = (modelId: string, partId: string): string => `${[...new Set([slugOf(modelId), slugOf(partId)])].join('-')}-test-piece.stl`;
+
+export type PieceOfPart = { part: Part; piece: TestPiece | Refusal };
+/** The same cube out of several parts. What is not among those that lie on a plate is bought, and not cut. */
+export function* cutTestPieces({ manifest, geometries }: PrintModel, lying: Pick<PlacedPart, 'part' | 'turn'>[], { partIds, ...place }: Place & { partIds: string[] }): Generator<void, PieceOfPart[], void> {
+  const { layerHeightMm: layerMm, supports, filament } = manifest.printSpec!;
+  const pieces: PieceOfPart[] = [];
+  for (const { part, turn } of partIds.flatMap((id) => lying.filter((one) => one.part.id === id))) pieces.push({ part, piece: yield* cutTestPiece(part, geometries.get(part.id)!, turn, place, { layerMm, supports, filament }) });
+  return pieces;
+}
 
 const AS_IT_LIES = new Quaternion();
 

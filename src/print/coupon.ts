@@ -2,6 +2,7 @@
 
 import { ExtrudeGeometry, Path, Shape, Vector2, type BufferGeometry } from 'three';
 
+export const COUPON_FILE = 'workshop-coupon.stl';
 /** As it is drawn. */
 export const COUPON_MM = { outside: 20, hole: 10 } as const;
 const LONG_MM = 34;

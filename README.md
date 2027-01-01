@@ -54,6 +54,21 @@ The parts go on as many plates as it takes, 5 mm from each other and from the ed
 - Printers: `bambu-a1` (also P1, P2S and X1, 256 × 256 × 256 mm), `bambu-x2d` and `bambu-p3c` (256 × 256 × 260 mm), `prusa-mk4` (250 × 210 × 220 mm), `prusa-core-one` (250 × 220 × 270 mm), `prusa-mini` (180 × 180 × 180 mm).
 - The layout is a proposal: the supports, the brim and the purge tower of your slicer may need more room.
 
+**Before you print**, Workshop reads the meshes and lists what may go wrong: a mesh with a hole, a face with nothing under it, a wall thinner than the nozzle, and above all parts that do not go together. Each notice shows its place on the part, says what to do, and where each number comes from. What two parts are meant to do is for you to say:
+
+```json
+"fits": [
+  { "id": "tube-in-case", "partIds": ["tube", "case"], "kind": "free" },
+  { "id": "lever-on-latch", "partIds": ["lever", "latch"], "kind": "touch" }
+],
+"space": { "name": "Cutlery drawer", "sizeMm": { "width": 300, "depth": 450, "height": 62 } }
+```
+
+- `kind` is `press`, `snug`, `slide`, `free` or `touch`. The answer is `overlap`, `too-tight`, `good`, `too-loose` or `out-of-reach`. Two parts that are near each other without a fit are named as not checked.
+- The gaps hang on the printer. Print the coupon, measure it, and type what you read: the answers follow.
+- A test piece is a small cube out of a part, or out of both parts of a fit, closed again and ready to print: try the clip before the whole box.
+- It reads shapes, and never says that a print will come out well. [`docs/print-checks.md`](docs/print-checks.md) has every check with its limit, and what it does not see.
+
 A whole model of one printed part, ready to publish. `parts/egg-cup.glb` is in meters, Y up, as the part stands: 5 cm wide, with its foot at Y = 0.
 
 ```json
@@ -256,6 +271,7 @@ pnpm workshop:mcp                   # in another terminal, with the same two var
 - `workshop_publish` `{ sourceDir, slug }` checks a model that has [its place](docs/places.md), copies it to `WORKSHOP_BUILDS_DIR/<slug>` (default: `builds/`) and gives its address, `http://127.0.0.1:9099/?build=<slug>`.
 - `workshop_check` `{ manifestPath }` runs the scenarios in Box3D, says how deep a `hand` is in what it touches, and names the printed parts that fit on no plate and the lamps whose light does not get out.
 - `workshop_light` `{ manifestPath, wallsMm? }` compares filaments and walls for a model with `lights`: the light that comes out, how evenly, and the source of each number.
+- `workshop_printability` `{ path, printer?, filament?, layerMm?, supports?, measured?, testPiece?, coupon?, outDir? }` says [what may go wrong with a print](docs/print-checks.md), of an `assembly.json` or of an `.stl` as it lies on the plate, and whether its parts go together. It writes a test piece or the coupon to `outDir`, as STL files.
 - `workshop_place` `{ slug, environment, scenario?, scenarios?, sourceDir? }` puts a published model in [another place](docs/places.md) for **Try it**, and gives what its scenarios say there.
 - `workshop_scene` `{ sourceDir, slug? }` checks and plays a [free scene](docs/scenes.md), gives its measures, and publishes it when it has a `slug`. `workshop_library` `{ query? }` finds things to use again, and `workshop_keep` `{ element, sourceDir, newVersion?, retire? }` adds one to `WORKSHOP_LIBRARY_DIR` (default: `library/`).
 - `workshop_list` lists the builds.

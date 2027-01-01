@@ -3,19 +3,18 @@
 import { Vector3, type BufferGeometry } from 'three';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { isPrinted, parseManifest, PRINTER_IDS, type Manifest, type PrintSpec, type Vec3 } from '../model/assemblySchema';
-import type { Assembly } from '../model/loadAssembly';
 import { PRINTERS } from '../model/printing';
 import { planPlates } from '../model/printPlates';
 import { atOnce } from '../model/rayGrid';
 import { geometryToStl } from '../model/stlExport';
-import { couponGeometry } from '../print/coupon';
+import { COUPON_FILE, couponGeometry } from '../print/coupon';
 import { LEVELS, NOT_SEEN, round, type Notice } from '../print/notices';
 import { kindOf, NOZZLE_MM } from '../print/partChecks';
-import { judgePrint, readPrint, type PrintReport } from '../print/printability';
+import { judgePrint, readPrint, type PrintModel, type PrintReport } from '../print/printability';
 import { DRAWN_MM, errorsOf, problemWithMeasure, type Measures } from '../print/profile';
-import { cutTestPiece, describePiece, fileOfPiece, PIECE_MM, slugOf } from '../print/testPiece';
+import { cutTestPieces, describePiece, fileOfPiece, PIECE_MM, slugOf } from '../print/testPiece';
 
-export type PrintModel = Pick<Assembly, 'manifest' | 'geometries'> & { /** Its places are those of the file: Z up. */ stl?: boolean };
+export type ModelRead = PrintModel & { /** Its places are those of the file: Z up. */ stl?: boolean };
 type Cut = { partId?: string; fitId?: string; atMm?: Vec3; sizeMm?: number };
 export type PrintAsked = Partial<Pick<PrintSpec, 'printer' | 'filament' | 'supports'>> & { layerMm?: number; measured?: Measures; testPiece?: Cut };
 
@@ -75,7 +74,7 @@ function parseStl(data: ArrayBuffer): BufferGeometry {
 }
 
 /** One part, as it lies in the file. */
-export function modelOfStl(data: ArrayBuffer, name: string, { filament = 'PLA', printer = 'bambu-a1', layerMm = 0.2, supports = false }: PrintAsked): PrintModel {
+export function modelOfStl(data: ArrayBuffer, name: string, { filament = 'PLA', printer = 'bambu-a1', layerMm = 0.2, supports = false }: PrintAsked): ModelRead {
   const geometry = parseStl(data);
   geometry.computeBoundingBox();
   const [x, y, z] = geometry.boundingBox!.getSize(new Vector3()).multiplyScalar(1000).toArray().map((side) => Math.max(side, 1e-6)) as Vec3;
@@ -95,11 +94,11 @@ export function modelOfStl(data: ArrayBuffer, name: string, { filament = 'PLA', 
 }
 
 /** What the page has for the screen stays out. */
-const forAgent = ({ stl }: PrintModel) => ({ marks: _, atMm, ...notice }: Notice) => ({ ...notice, ...(atMm && { atMm: stl ? toFile(atMm) : atMm }) });
+const forAgent = ({ stl }: ModelRead) => ({ marks: _, atMm, ...notice }: Notice) => ({ ...notice, ...(atMm && { atMm: stl ? toFile(atMm) : atMm }) });
 const inGrams = (value: number) => round(value, 1);
 
 /** `files` are to be written where the agent wants them. */
-export function reportPrint(model: PrintModel, { printer, filament, supports, layerMm, measured = {}, testPiece }: PrintAsked): { report: object; files: Map<string, ArrayBuffer> } {
+export function reportPrint(model: ModelRead, { printer, filament, supports, layerMm, measured = {}, testPiece }: PrintAsked): { report: object; files: Map<string, ArrayBuffer> } {
   if (!isPrinted(model.manifest)) throw new Error('This model is not printed: its `manufacturing` is not `fdm-print`.');
   const own = model.manifest.printSpec!;
   const printSpec: PrintSpec = { ...own, printer: printer ?? own.printer, filament: filament ?? own.filament, supports: supports ?? own.supports, layerHeightMm: layerMm ?? own.layerHeightMm };
@@ -130,27 +129,24 @@ export function reportPrint(model: PrintModel, { printer, filament, supports, la
 
 type Piece = { partId: string } & ({ refused: string } | { file: string; says: string; notices: Notice[] });
 
-function cutPieces({ manifest, geometries, stl }: PrintModel, { parts, fits }: PrintReport, { partId, fitId, atMm, sizeMm = PIECE_MM.usual }: Cut, files: Map<string, ArrayBuffer>): Piece[] {
+function cutPieces({ manifest, geometries, stl }: ModelRead, { parts, fits }: PrintReport, { partId, fitId, atMm, sizeMm = PIECE_MM.usual }: Cut, files: Map<string, ArrayBuffer>): Piece[] {
   const fit = fits.find(({ id }) => id === fitId);
   if (fitId !== undefined && !fit) throw new Error(`testPiece.fitId: there is no fit “${fitId}”.`);
   const at = atMm ? (stl ? fromFile(atMm) : atMm) : fit!.atMm;
   if (!at) throw new Error(`testPiece: the two parts of “${fitId}” are not near each other. Give a place, \`atMm\`.`);
   // What is bought is not printed, whole or not.
   const ids = fit ? fit.partIds.filter((id) => parts.some(({ part }) => part.id === id)) : [partId ?? (parts.length === 1 ? parts[0]!.part.id : '')];
-  const { layerHeightMm: layerMm, supports, filament } = manifest.printSpec!;
-  return ids.map((id): Piece => {
-    const own = parts.find(({ part }) => part.id === id);
-    if (!own) throw new Error(id ? `testPiece.partId: “${id}” is no printed part. They are ${parts.map(({ part }) => part.id).join(', ')}.` : 'testPiece.partId: say which part, there are several.');
-    const piece = atOnce(cutTestPiece(own.part, geometries.get(id)!, own.turn, { atMm: at, sizeMm }, { layerMm, supports, filament }));
-    if ('refused' in piece) return { partId: id, refused: piece.refused };
-    const file = fileOfPiece(manifest.id, id);
+  const wrong = ids.find((id) => !parts.some(({ part }) => part.id === id));
+  if (wrong !== undefined) throw new Error(wrong ? `testPiece.partId: “${wrong}” is no printed part. They are ${parts.map(({ part }) => part.id).join(', ')}.` : 'testPiece.partId: say which part, there are several.');
+  return atOnce(cutTestPieces({ manifest, geometries }, parts, { partIds: ids, atMm: at, sizeMm })).map(({ part, piece }): Piece => {
+    if ('refused' in piece) return { partId: part.id, refused: piece.refused };
+    const file = fileOfPiece(manifest.id, part.id);
     files.set(file, geometryToStl(piece.geometry));
-    return { partId: id, file, says: describePiece(piece, manifest.materials[own.part.materialId]!.densityKgM3), notices: piece.notices };
+    return { partId: part.id, file, says: describePiece(piece, manifest.materials[part.materialId]!.densityKgM3), notices: piece.notices };
   });
 }
 
 /** The plate to print once for each plastic, and what it should measure. */
-export const COUPON_FILE = 'workshop-coupon.stl';
 export const makeCoupon = (): { report: object; files: Map<string, ArrayBuffer> } => ({
   report: { coupon: { file: COUPON_FILE, drawnMm: DRAWN_MM, says: 'Print it with your usual settings. Measure its narrow side away from the plate, and the hole from flat to flat. Then give both as `measured`.' } },
   files: new Map([[COUPON_FILE, geometryToStl(couponGeometry())]]),

@@ -20,6 +20,7 @@ import { turnOf, valueFor } from '../../scene/HardwareItems';
 import { crystalHolder } from '../crystalHolder';
 import { laserBox } from '../laserBox';
 import { workshopStool } from '../workshopStool';
+import { reportOf } from '../../print/__tests__/model';
 
 const demo = (id: string) => DEMOS.find((one) => one.id === id)!;
 
@@ -233,6 +234,15 @@ describe('the crystal holder', () => {
     expect(part('tube').dimensionsMm).toEqual({ x: 22.5, y: 76, z: 22.5 });
     expect(manifest.materials[part('case').materialId]!.name).toBe('PLA Crystal');
     expect(manifest.printSpec).toEqual({ printer: 'bambu-a1', filament: 'PLA Crystal', grams: 18, printMinutes: 52, layerHeightMm: 0.2, supports: false });
+    expect(manifest.fits).toEqual([{ id: 'tube-in-case', partIds: ['tube', 'case'], kind: 'free' }]);
+  });
+
+  it('has room around its tube, and two high sides that bend across their layers', async () => {
+    const { notices, fits } = reportOf((await demo('crystal-holder').load()) as Assembly);
+    expect(fits).toMatchObject([{ id: 'tube-in-case', answer: 'good', gapMm: 0.35 }]);
+    // Its 18 g are those of a case printed solid, which is the clearest.
+    expect(notices.map(({ code, level }) => [code, level])).toEqual([['tongue', 'warn'], ['mass', 'note']]);
+    expect(notices[1]!.message).toMatch(/18 g if it is all solid/);
   });
 
   it('leaves the tube a little room, and never lets it out by itself', async () => {

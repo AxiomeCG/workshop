@@ -14,6 +14,17 @@ export type Code =
 
 export type Evidence = { name: string; value: number | string; unit?: string; from: From };
 
+/** In words, for a page or a request. */
+export const TITLES: Record<Code, string> = {
+  'open-mesh': 'Open mesh', 'inside-out': 'Inside out', 'no-volume': 'No volume', 'loose-piece': 'Loose piece', 'too-large': 'Too large', 'small-base': 'Small base',
+  tall: 'Tall and narrow', 'off-balance': 'Off balance', overhang: 'Overhang', 'thin-wall': 'Thin wall', warp: 'May lift off the plate', tongue: 'Bends across its layers',
+  mass: 'Weight', overlap: 'Overlap', 'too-tight': 'Too tight', 'too-loose': 'Too loose', 'out-of-reach': 'Out of reach', 'may-fuse': 'May fuse',
+  'unchecked-fit': 'Fit not checked', 'no-room': 'No room',
+};
+export const LEVEL_NAMES: Record<Level, string> = { error: 'Error', warn: 'Warning', unchecked: 'Not checked', note: 'Note' };
+export const FROM_NAMES: Record<From, string> = { mesh: 'from the mesh', measured: 'measured', default: 'usual value, not measured', written: 'from the file' };
+export const amountOf = ({ value, unit }: Pick<Evidence, 'value' | 'unit'>): string => `${value}${unit ? `${unit === '°' ? '' : ' '}${unit}` : ''}`;
+
 /** What to show on a part: numbers by three, in the assembled model, in millimeters. */
 export type Mark = {
   partId: string;

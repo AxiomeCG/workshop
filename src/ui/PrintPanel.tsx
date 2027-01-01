@@ -4,6 +4,8 @@ import { PHASE_LABEL } from '../model/buildTimeline';
 import type { Plate, PrintPlan } from '../model/printPlates';
 import { PRINTERS } from '../model/printing';
 import { Choice, Range } from './controls';
+import { ChecksSummary, PrintChecks } from './PrintChecks';
+import type { PrintChecks as Checks } from './usePrintChecks';
 
 export type PrintControls = {
   spec: PrintSpec;
@@ -19,14 +21,16 @@ export type PrintControls = {
   onLayer: (layer: number) => void;
   /** The files of the parts of a plate, or of all of them. */
   onDownload: (plate?: Plate) => void;
+  checks: Checks;
 };
 
 /** The plate and the layers: what the slicer says, and the files for it. */
 export function PrintSheet({ stage, print }: { stage: TimelineStage; print: PrintControls }) {
-  const { spec, printer, onPrinter, plan, onPlate, layer, total, onLayer, onDownload } = print;
+  const { spec, printer, onPrinter, plan, onPlate, layer, total, onLayer, onDownload, checks } = print;
   const { widthMm, depthMm, heightMm } = PRINTERS[printer];
   const { plate } = stage;
   const parts = plate?.parts ?? [];
+  const onBed = stage.phase === 'print-bed';
   const inAll = plan.plates.length > 1 ? ' in all' : '';
   const facts = [
     ['Plate', `${widthMm} × ${depthMm} mm, ${heightMm} mm high`],
@@ -56,14 +60,18 @@ export function PrintSheet({ stage, print }: { stage: TimelineStage; print: Prin
           />
         )}
         {stage.phase === 'print-layers' && <Range label="Layer" max={total} value={layer} display={`${layer} / ${total}`} onChange={onLayer} />}
-        <Choice
-          label="Printer"
-          options={Object.entries(PRINTERS).map(([id, { label }]) => ({ value: id as PrinterId, label }))}
-          value={printer}
-          onChange={onPrinter}
-        />
+        <div className="printers">
+          <Choice
+            label="Printer"
+            options={Object.entries(PRINTERS).map(([id, { label }]) => ({ value: id as PrinterId, label }))}
+            value={printer}
+            onChange={onPrinter}
+          />
+        </div>
+        <ChecksSummary checks={checks} plate={onBed ? undefined : plate?.number} />
         <DownloadStl files={parts.length} onDownload={() => onDownload(plate)} />
       </section>
+      {onBed && <PrintChecks checks={checks} />}
       {parts.length > 0 && (
         <section className="panel-section" aria-label="On this plate">
           <h2>On this plate</h2>

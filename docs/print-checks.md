@@ -2,7 +2,7 @@
 
 Workshop reads the meshes of a printed model before a slicer does, and says what may go wrong: a mesh with a hole, a shelf with nothing under it, a base that is too small, and above all parts that do not go together. It is a check of the shape. It never says that a part will come out well.
 
-- **In the page**: `Before you print`, under the plate. A click on a notice shows the place on the part, and copies a request to fix it.
+- **In the page**: `Before you print`, next to the plate. A touch on a notice shows its place on the part, what to do, and the numbers. `Copy this request` has all of it in words, for whoever draws the part.
 - **For an agent**: `workshop_printability`, the same report as JSON, for an `assembly.json` or for an STL as it lies on the plate.
 
 ## What a notice has

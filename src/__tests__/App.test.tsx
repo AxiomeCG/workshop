@@ -309,6 +309,43 @@ describe('What is printed', () => {
     expect(onPlate()).toEqual(left);
   });
 
+  const list = () => screen.queryByRole('region', { name: 'Before you print' });
+
+  it('is checked before it is printed: a touch shows the place on the part, and the camera comes along', async () => {
+    await open();
+    const notice = await within(list()!).findByRole('button', { name: /Bends across its layers/ }, { timeout: 4000 });
+    expect(stage().print!.shown).toBeNull();
+    // Also when the user had moved it.
+    act(() => scene.props.onCameraMoved(true));
+    const before = scene.props.viewResetKey;
+    fireEvent.click(notice);
+    expect(stage().print!.shown).toMatchObject({ title: 'Bends across its layers', marks: [{ partId: 'case' }] });
+    expect(scene.props.viewResetKey).toBe(before + 1);
+    expect(screen.queryByRole('button', { name: 'Reset view' })).toBeNull();
+  });
+
+  it('has one line of it while the layers go up, that leads back to the same plate', async () => {
+    await openLamp();
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '2' }));
+    expect(list()).not.toBeNull();
+    click('Next stage');
+    expect(heading()).toBe('Print plate 1 of 2');
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '2' }));
+    expect(heading()).toBe('Print plate 2 of 2');
+    expect(list()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Before you print: / }));
+    expect(heading()).toBe('Plate 2 of 2');
+    expect(list()).not.toBeNull();
+  });
+
+  it('gives a test piece of the part that is touched', async () => {
+    await open();
+    act(() => stage().print!.onPick!('case', [0, 2, 0]));
+    expect(stage().print!.cube).toEqual({ partIds: ['case'], atMm: [0, 2, 0], sizeMm: 30 });
+    const piece = within(screen.getByRole('region', { name: 'Test piece' }));
+    expect(await piece.findByText(/g by its mesh|cube of 30 mm|closed/, {}, { timeout: 4000 })).toBeTruthy();
+  });
+
   it('is tried with the hand on the tube', async () => {
     await open();
     openTab('Try it');

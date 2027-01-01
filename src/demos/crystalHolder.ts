@@ -198,6 +198,8 @@ const manifest: Manifest = {
   source: { engine: 'built-in' },
   manufacturing: 'fdm-print',
   printSpec: { printer: 'bambu-a1', filament: 'PLA Crystal', grams: 18, printMinutes: 52, layerHeightMm: 0.2, supports: false },
+  // Two fingers take it out.
+  fits: [{ id: 'tube-in-case', partIds: ['tube', 'case'], kind: 'free' }],
   units: { mesh: 'meters-yup', dimensions: 'mm' },
   boundsMm: { width: 2 * CASE.halfX, depth: 2 * CASE.halfZ, height: CASE.height },
   materials,

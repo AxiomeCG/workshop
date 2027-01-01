@@ -136,7 +136,8 @@ describe('the weight', () => {
   it('is compared with what the file says', () => {
     expect(said(20)).toEqual([]);
     for (const grams of [10, 40]) expect(said(grams)).toMatchObject([{ level: 'note', evidence: expect.arrayContaining([{ name: 'The file says', value: grams, unit: 'g', from: 'written' }]) }]);
-    expect(said(40)[0]!.message).toMatch(/The file says 40 g, and by the meshes it takes 17 to 28 g/);
+    expect(said(40)[0]!.message).toBe('The file says 40 g, and by the meshes it takes 17 to 28 g, or 79 g if it is all solid.');
+    expect(said(10)[0]!.message).toBe('The file says 10 g, and by the meshes it takes 17 to 28 g.');
     // More than solid plastic.
     expect(said(90)).toMatchObject([{ level: 'warn' }]);
   });

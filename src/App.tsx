@@ -42,6 +42,7 @@ import type { LaserControls } from './ui/LaserPanel';
 import { Logo } from './ui/Logo';
 import { PrepCutsPanel } from './ui/PrepCutsPanel';
 import type { PrintControls } from './ui/PrintPanel';
+import { usePrintChecks } from './ui/usePrintChecks';
 import { PlaceCard } from './ui/PlaceCard';
 import { ProjectPicker } from './ui/ProjectPicker';
 import { SceneWorkspace } from './ui/SceneWorkspace';
@@ -352,12 +353,19 @@ function Workspace({ assembly: drawn, demoId, firstTab, onTab, onScene, onDemo, 
     const stages = resolveTimeline(manifest, plan, planPlates(drawn, next));
     setStage(stages.findLastIndex(({ phase, plate }) => phase === stage?.phase && (plate?.number ?? 0) <= (stage.plate?.number ?? 0)), stages.length);
   };
-  const print: PrintControls | undefined = prints
+  const printChecks = usePrintChecks(drawn, prints, printer, tab === 'build', (number) => {
+    goToStage(timeline.findIndex(({ phase, plate }) => phase === 'print-bed' && plate?.number === number));
+    // Also when the user had moved the camera.
+    setViewResetKey((key) => key + 1);
+    setCameraMoved(false);
+  });
+  const print: PrintControls | undefined = prints && printChecks
     ? {
         spec: printSpec!,
         printer,
         onPrinter: changePrinter,
         plan: prints,
+        checks: printChecks.panel,
         onPlate: (number) => goToStage(timeline.findIndex(({ phase, plate }) => phase === stage?.phase && plate?.number === number)),
         layer,
         total: layers,
@@ -755,7 +763,7 @@ function Workspace({ assembly: drawn, demoId, firstTab, onTab, onScene, onDemo, 
 
   // Prep & Cuts shows the boards once the timeline is there, and the finished piece otherwise.
   const onBench = stage?.phase === 'stock' || stage?.phase === 'cut';
-  const stageView = stage && { timeline, index: stageIndex, plan, system: store.system, clock: stageClock, heldS, seek, onGroup: setGroup, print: printed ? { printer, onLayer: setLayer } : undefined, laser: lasered ? { machine, onProgress: setProgress } : undefined, onWallProgress: setWallShare };
+  const stageView = stage && { timeline, index: stageIndex, plan, system: store.system, clock: stageClock, heldS, seek, onGroup: setGroup, print: printed ? { printer, onLayer: setLayer, ...printChecks?.scene } : undefined, laser: lasered ? { machine, onProgress: setProgress } : undefined, onWallProgress: setWallShare };
   const showTimeline = tab === 'build' && buildView !== 'bom' && !live && stage !== undefined && schedule !== undefined;
 
   const view: SceneView = live

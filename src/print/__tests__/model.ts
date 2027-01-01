@@ -34,5 +34,10 @@ export function modelOf(pieces: Record<string, BufferGeometry | Piece>, { fits, 
 
 export const reportOf = (model: Model, errors: PrinterErrors = DEFAULT_ERRORS): PrintReport =>
   judgePrint(done(readPrint(model, planPlates(model, model.manifest.printSpec!.printer))), errors);
+/** The same model, with a weight in its file that the meshes agree with. */
+export function weighed(model: Model): Model {
+  const { low, high } = reportOf(model).grams!;
+  return { ...model, manifest: { ...model.manifest, printSpec: { ...model.manifest.printSpec!, grams: (low + high) / 2 } } };
+}
 /** What is said, without the weight, which has its own tests. */
 export const saidOf = (model: Model, errors?: PrinterErrors): string[] => reportOf(model, errors).notices.filter(({ code }) => code !== 'mass').map(({ level, code, partIds }) => `${level} ${code}: ${partIds.join(', ')}`);
