@@ -41,14 +41,16 @@ export type Axle = {
   placed: (on: Place, apart: Motion) => Place;
   /** The most its two halves came apart, in meters. */
   apart: number;
+  /** Whether its halves go together in Box3D whatever that takes. Only what pushes on something needs it: what is solved one after the other slowly goes astray. */
+  hold: (firm: boolean) => void;
   /** Gives the joint of Box3D a speed to keep with some effort, and a way to go until it stops. Or takes them back. */
   lend: (what?: { speed: number; most: number; room: [number, number] }) => void;
   /** Whether it has some effort to give there, the effort that took, all that its group could spare, and the share of it that it took. */
   lends: boolean; lent: () => number; spare: number; used: number;
   /** How fast it goes, when what holds it and its item go so. */
   along: (on: Motion, item: Motion) => number;
-  /** How fast it goes in Box3D, how fast it is to go there at the end of this part of a step, how far off that it was then, and whether it takes some effort. */
-  goes: () => number; due: number; off: number; needs: boolean;
+  /** How fast it goes in Box3D, how fast it is to go there at the end of this part of a step, how far off that it was then, and would have been without what it was lent, and whether it takes some effort. */
+  goes: () => number; due: number; off: number; pushed: number; needs: boolean;
   /** What its motor was last told. */
   told: number; effort: number; peak: number;
   /** Where it was and what its motor gave, for a little while up to now. */
@@ -60,6 +62,9 @@ export type Found = {
   /** Without it, it never moves. `held`: something else moves it. `weigh`: makes it so many times heavier. `alone`: it goes its own way, whatever hangs on it. */
   moves?: { massKg: number; upright: boolean; held: () => boolean; weigh: (times: number) => void } | 'alone';
 };
+
+/** What keeps the two halves of a joint together gives this at most, or next to nothing: with 0, Box3D would go on with what it gave last. It holds them across from so far that it does not push along a slide. */
+const HOLDS = { on: 1e6, off: 1e-9, fromM: 100 };
 
 const matrixOf = (turn: Quaternion) => new Matrix3().setFromMatrix4(new Matrix4().makeRotationFromQuaternion(turn));
 
@@ -102,6 +107,9 @@ function inertiaOf(body: Body, carried: boolean): Matrix3 {
   return turn.clone().transpose().multiply(inWorld).multiply(turn);
 }
 
+/** How far from its middle most of a part is. */
+const sizeOf = ({ massKg, inertia: { elements } }: Part): number => Math.sqrt((elements[0]! + elements[4]! + elements[8]!) / (2 * massKg));
+
 /** The knock that makes a part go so. */
 export const knock = ({ massKg, turning }: Part, { go, spin }: Motion): Motion => ({ go: go.clone().multiplyScalar(massKg), spin: spin.clone().applyMatrix3(turning) });
 /** How a part goes for 1 of a joint that moves it. */
@@ -134,6 +142,18 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
           : world.createPrismaticJoint(a, b, { ...frames, enableLimit: false, lowerTranslation: 0, upperTranslation: 0, enableMotor: true, motorSpeed: 0, maxMotorForce: 0 }),
       );
   if (closes) keep(world.createFilterJoint(a, b, {}));
+  const holds: ((by: number) => void)[] = [];
+  if (!closes) {
+    // The joints of Box3D are springs, as weak as what they hold is light. So how fast the halves go where the joint does not let them can be held too, whatever that takes.
+    const both = keep(world.createMotorJoint(a, b, { localFrameA: { position: vec(inA.at) }, localFrameB: { position: vec(inB.at) } }));
+    holds.push((by) => (turns ? both.setMaxVelocityForce(by) : both.setMaxVelocityTorque(by)));
+    // What is left is two ways across: of a point further along the axis of a pivot, that does not lean then, or of the middle of what slides. Held twice, a way would be pushed more and more from both ends.
+    const point = ({ at: place, turn }: Place, way: Vector3, m: number) => ({ position: vec(main.clone().multiplyScalar(turns ? sizeOf(item) : 0).addScaledVector(way, m).applyQuaternion(turn).add(place)) });
+    for (const way of AXES.filter((one) => one !== main)) {
+      const across = keep(world.createDistanceJoint(a, b, { localFrameA: point(inA, way, HOLDS.fromM), localFrameB: point(inB, way, 0), length: HOLDS.fromM, enableSpring: true, hertz: 0, enableMotor: true, motorSpeed: 0, maxMotorForce: HOLDS.off }));
+      holds.push((by) => across.setMaxMotorForce(by));
+    }
+  }
 
   const host = () => on ?? fixed;
   const wayFrom = ({ turn }: Place) => main.clone().applyQuaternion(inA.turn).applyQuaternion(turn);
@@ -157,8 +177,9 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
   };
   let most = 0;
   let limited = false;
+  let firm = false;
   const axle: Axle = {
-    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, due: 0, off: 0, lends: false, needs: false, effort: 0, peak: 0, held: null,
+    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, due: 0, off: 0, pushed: 0, lends: false, needs: false, effort: 0, peak: 0, held: null,
     told: 'pivot' in joint ? (joint.motor?.speedDegS ?? 0) * RAD : (joint.motor?.speedMS ?? 0),
     seat() {
       reach();
@@ -180,6 +201,10 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
     gives: () => between(placeOf(a), placeOf(b)).apart,
     along: (from, to) => (turns ? axle.axis.dot(to.spin) - axle.axis.dot(from.spin) : axle.axis.dot(to.go) - axle.axis.dot(on ? at(from, item.middle.clone().sub(on.middle)).go : from.go)),
     goes: () => axle.along(on ? motionOf(a) : NONE, motionOf(b)),
+    hold(all) {
+      if (all !== firm) for (const by of holds) by(all ? HOLDS.on : HOLDS.off);
+      firm = all;
+    },
     lend({ speed, most: effort, room: [low, high] } = { speed: 0, most: 0, room: [-Infinity, Infinity] }) {
       if (!box3d || (effort === 0 && most === 0 && low === -Infinity && high === Infinity && !limited)) return;
       most = effort;

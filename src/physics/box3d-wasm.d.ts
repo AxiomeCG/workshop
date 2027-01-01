@@ -78,7 +78,8 @@ declare module 'box3d-wasm/standard' {
   };
 
   /** Pulls body B to body A with springs of limited force. */
-  export type MotorJoint = Link & { setMaxSpringForce(newtons: number): void; setMaxSpringTorque(newtonMeters: number): void };
+  export type MotorJoint = Link & { setMaxSpringForce(newtons: number): void; setMaxSpringTorque(newtonMeters: number): void; setMaxVelocityForce(newtons: number): void; setMaxVelocityTorque(newtonMeters: number): void };
+  export type DistanceJoint = Link & { setMaxMotorForce(newtons: number): void };
 
   export type World = Handle & {
     destroy(): void;
@@ -125,8 +126,12 @@ declare module 'box3d-wasm/standard' {
     createFilterJoint(bodyA: Body, bodyB: Body, options: Record<string, never>): Link;
     /** Both points stay together, and the bodies turn freely about them. */
     createSphericalJoint(bodyA: Body, bodyB: Body, options: { localFrameA: { position: Vec }; localFrameB: { position: Vec } }): Link;
-    /** Both points stay this far apart. */
-    createDistanceJoint(bodyA: Body, bodyB: Body, options: { localFrameA: { position: Vec }; localFrameB: { position: Vec }; length: number }): Link;
+    /** Both points stay this far apart. With a spring of 0 Hz and a motor, only how fast that changes is held, by so much at most. */
+    createDistanceJoint(
+      bodyA: Body,
+      bodyB: Body,
+      options: { localFrameA: { position: Vec }; localFrameB: { position: Vec }; length: number; enableSpring?: boolean; hertz?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorForce?: number },
+    ): DistanceJoint;
     /** Body B turns about the Z axis of `localFrameA`, through its position. Angles are in radians. */
     createRevoluteJoint(
       bodyA: Body,
@@ -146,10 +151,11 @@ declare module 'box3d-wasm/standard' {
         maxMotorTorque?: number;
       },
     ): RevoluteJoint;
+    /** Springs bring the two frames together. How fast they go apart, and turn from each other, is held without any give, by so much at most. */
     createMotorJoint(
       bodyA: Body,
       bodyB: Body,
-      options: { linearHertz: number; linearDampingRatio: number; maxSpringForce: number; angularHertz: number; angularDampingRatio: number; maxSpringTorque: number },
+      options: { localFrameA?: { position: Vec }; localFrameB?: { position: Vec }; linearHertz?: number; linearDampingRatio?: number; maxSpringForce?: number; angularHertz?: number; angularDampingRatio?: number; maxSpringTorque?: number; maxVelocityForce?: number; maxVelocityTorque?: number },
     ): MotorJoint;
   };
 

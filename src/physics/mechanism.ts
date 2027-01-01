@@ -28,8 +28,12 @@ const ROUNDS = 60;
 const SETTLED = 1e-9;
 /** At the top of a cam, nothing that pushes on the follower moves it. For Box3D, it is so many times heavier then, and held by this much. */
 const IMMOVABLE = { times: 1e4, effort: 1e6 };
-/** The joints of Box3D are like hard springs. What they give way under a load is left to them, and moves nothing by more than this. */
-const GIVES_M = 0.002;
+/** In Box3D, joints give way until they bear a new load. This much is left to them, and they keep this share of it from one part of a step to the next: were it all taken back at once, what stands on them would hop. */
+const GIVES = { m: 0.002, keeps: 0.96 };
+/** Of all that a joint moves, its own item is at least this share in Box3D. It solves one joint after the other, and what is lighter would not get to move the rest. */
+const LIGHTEST = 0.25;
+/** A joint is at its stop this near to it, in radians or meters. */
+const AT_STOP = 1e-4;
 /** In Box3D, a joint that is this near to its speed, as a share of it, goes as it was told. */
 const AS_TOLD = 0.01;
 /** Something really meets what it is near when that changes how the mechanism goes by this share. Less comes from how Box3D counts. */
@@ -279,12 +283,11 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     // Box3D would never come back from a place that is not a number, and the page would freeze.
     const wild = speeds.findIndex((one) => !(Math.abs(one) < WILD));
     if (wild >= 0) throw new Error(`"${hangs.get(free[wild]!.part)?.joint.id ?? free[wild]!.part.id}" goes faster and faster, and cannot be worked out. Give its motor less effort, or its parts more weight.`);
-    // Its joints give a little under what they bear. Were that taken back each time, what is squeezed would tremble.
     const gives = tree.map((axle) => {
       if (!touched.has(axle.item) || !axle.item.loose()) return NONE;
       const { go, spin } = axle.gives();
       const arm = Math.max(...[axle.item, axle.on].map((end) => (end ? end.middle.distanceTo(axle.point) : 0)));
-      return { go: go.clampLength(0, GIVES_M), spin: spin.clampLength(0, GIVES_M / Math.max(arm, GIVES_M)) };
+      return { go: go.multiplyScalar(GIVES.keeps).clampLength(0, GIVES.m), spin: spin.multiplyScalar(GIVES.keeps).clampLength(0, GIVES.m / Math.max(arm, GIVES.m)) };
     });
     for (const root of roots) root.put = { at: root.at, turn: root.turn };
     tree.forEach((axle, i) => (axle.item.put = axle.placed(axle.on?.put ?? axle.fixed, gives[i]!)));
@@ -303,23 +306,17 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   stand();
   write();
 
-  /** In Box3D, this joint goes as it was told, or comes short of it while it is pushed on: what it was lent held against all that it met. */
-  const held = ({ lends, off, due, speed }: Axle, by: number): boolean => lends && !(by * off > 0 && Math.abs(off) > AS_TOLD * (Math.abs(due) + Math.abs(due - speed)));
+  /** In Box3D, this joint goes as it was told, or comes short of it while it is pushed on: what it was lent held against all that it met. A stop always does. */
+  const held = ({ lends, spare, off, due, speed }: Axle, by: number): boolean => lends && (spare === IMMOVABLE.effort || !(by * off > 0 && Math.abs(off) > AS_TOLD * (Math.abs(due) + Math.abs(due - speed))));
   /**
-   * How fast the free ways get for what the parts met. What stands behind a follower counts for each one that meets something: together they
-   * may stop what goes, and not throw it back.
+   * How fast the free ways get for what the parts met, or how far with what moved them. What stands behind a follower counts for each one that
+   * meets something: together they may stop what goes, and not throw it back. `share`: how much of a speed counts.
    */
-  const takenBack = (knocks: ReadonlyMap<Part, Motion>, goal: Float64Array): Float64Array => {
+  const takenBack = (knocks: ReadonlyMap<Part, Motion>, goal: Float64Array, share: number): Float64Array => {
     const ones = tree.map((axle) => ({ axle, by: [...axle.parts].reduce((by, part) => by + dot(goes(axle, part), knocks.get(part) ?? NONE), 0) }));
     const through = () => ones.reduce((all, { axle, by }) => plus(all, axle.row, by), new Float64Array(free.length));
     // What hits all that hangs on something loose moves that, and its joints with it.
-    let drifts = adrift.size > 0 ? times(answers, plus(felt((part) => knocks.get(part) ?? NONE), through(), -1), free.length) : null;
-    for (const one of ones) {
-      if (!held(one.axle, one.by)) continue;
-      // Some of what it was lent only moved what is heavier in Box3D than it really is, and is not to push the others.
-      one.by = 0;
-      if (drifts && moves(one.axle)) drifts = plus(drifts, one.axle.answer, -product(one.axle.row, drifts) / one.axle.eases);
-    }
+    const drifts = adrift.size > 0 ? times(answers, plus(felt((part) => knocks.get(part) ?? NONE), through(), -1), free.length) : null;
     for (const group of new Set(tied.values())) {
       if (group.size < 2) continue;
       const among = ones.filter(({ axle }) => group.has(axle));
@@ -330,10 +327,21 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       if (taken > most) for (const one of among) one.by *= most / taken;
     }
     const gets = times(answers, through(), free.length);
-    return drifts ? plus(gets, drifts) : gets;
+    // What held goes on as it was told, also while the others are thrown back, as far as what is left of what it was lent allows.
+    const rests = ones.filter(({ axle, by }) => held(axle, by)).map(({ axle }) => ((rest) => ({ axle, by: 0, goal: 0, least: -rest, most: rest }))(Math.max(0, axle.spare - Math.abs(axle.lent())) * partS * share));
+    return answered(rests, drifts ? plus(gets, drifts) : gets);
+  };
+  /** How much slower parts that are heavier in Box3D than they really are make all go there, out of what each of them lacks to go along with what carries it. */
+  const lagging = (lacks: ReadonlyMap<Part, Motion>): Motion[] => {
+    const ways = [...tree.map((axle) => moving.map((part) => (axle.parts.has(part) ? goes(axle, part) : NONE))), ...free.flatMap(({ motion }, i) => (motion ? [moving.map((part) => part.ways[i]!)] : []))];
+    const heavy = ways.map((way) => way.map((one, k) => knock(moving[k]!, one)));
+    const weights = Float64Array.from({ length: ways.length ** 2 }, (_, n) => moving.reduce((all, part, k) => all + part.heavier * dot(ways[Math.floor(n / ways.length)]![k]!, heavy[n % ways.length]![k]!), 0));
+    const lack = Float64Array.from(ways, (way) => moving.reduce((all, part, k) => all + dot(way[k]!, lacks.get(part) ?? NONE), 0));
+    const by = times(inverse(weights, ways.length), lack, ways.length);
+    return moving.map((_, k) => sum(...ways.map((way, i) => [way[k]!, by[i]!] as const)));
   };
   /** Lets all that pushes act on how the free ways go, each one answering the others until none changes any more. */
-  const answered = (all: readonly Push[], from: Float64Array): Float64Array => {
+  const answered = (all: readonly (Aim & { axle: Axle; by: number })[], from: Float64Array): Float64Array => {
     let now = from;
     for (let round = 0, changed = Infinity; round < ROUNDS && changed > SETTLED; round++) {
       changed = 0;
@@ -354,16 +362,17 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     answered(pushes.filter(({ stops }) => stops).map((push) => ({ ...push, by: 0, goal: push.aim(seconds).goal - (gone ? product(push.axle.row, gone) / seconds : 0) })), from);
   /** How far or how fast a joint goes for 1 of another one of its group. */
   const ratio = (of: Axle, to: Axle) => product(of.row, to.answer) / to.eases;
-  /** How many times heavier the item of a joint is with all that stands behind it. */
+  /** How many times heavier the item of a joint is with all that stands behind it. And when what hangs on it weighs much more, enough for Box3D to solve that. */
   const heavierWith = (axle: Axle): number => {
     const { item, on } = axle;
-    const behind = 1 / axle.eases - [...axle.parts].reduce((all, part) => all + ofOne(axle, part), 0);
-    const most = within(1 + Math.max(0, behind) / ofOne(axle, item), 1, IMMOVABLE.times);
+    const [all, own] = [1 / axle.eases, ofOne(axle, item)];
+    const behind = all - [...axle.parts].reduce((hang, part) => hang + ofOne(axle, part), 0);
+    const most = within(Math.max(1 + Math.max(0, behind) / own, (LIGHTEST * all) / own), 1, IMMOVABLE.times);
     if (!on) return most;
-    // What holds it takes it along: that way, it is not to hit harder than the whole mechanism can.
+    // What holds it takes it along: that way, it is to weigh no more than all that goes there.
     const arm = item.middle.clone().sub(on.middle);
-    const goesAlong = AXES.map((axis) => Float64Array.from(free, (_, i) => at(on.ways[i]!, arm).go.dot(axis)));
-    return Math.min(most, 1 + 1 / (item.massKg * goesAlong.reduce((all, row) => all + product(row, times(answers, row, free.length)), 0)));
+    const taken = on.ways.reduce((all, way, i) => ((along) => all + dot(along, knock(item, along)) * answers[i * free.length + i]!)(at(way, arm)), 0);
+    return Math.min(most, 1 + 1 / taken);
   };
 
   return {
@@ -395,27 +404,36 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
 
       const meets = new Set(tree.filter((axle) => touching.some((part) => axle.parts.has(part))));
       for (const axle of tree) {
-        const heavier = tied.get(axle)!.size > 1 && meets.has(axle) ? heavierWith(axle) : 1;
+        const heavier = meets.has(axle) ? heavierWith(axle) : 1;
         if (Math.abs(heavier / axle.item.heavier - 1) > 1e-3) axle.item.weigh((axle.item.heavier = heavier));
       }
       const change = plus(end, speeds, -1);
       const swerve = swerves(seconds);
+      const lacks = new Map<Part, Motion>();
       for (const part of moving) {
         if (!part.loose()) {
           part.due = part.carried;
           continue;
         }
-        // What is heavier than it is goes along its own joint as it should, and pulls no more on what holds it than it really does.
-        const [axle, all, extra] = [hangs.get(part), along(part, change), part.heavier - 1];
-        const gets = axle && extra > 0 ? sum([all, 1], [goes(axle, part), extra * product(axle.row, change)]) : all;
-        const { go, spin } = knock(part, sum([gets, 1], [swerve.get(part)!, part.heavier * seconds]));
-        part.due = sum([part.now, 1], [gets, 1 / part.heavier], [swerve.get(part)!, seconds]);
+        const [all, turns] = [along(part, change), swerve.get(part)!];
+        part.due = sum([part.now, 1], [all, 1], [turns, seconds]);
+        // What is heavier than it is gets what it takes to go along its own joint as it should, and is carried along by what holds it.
+        const [axle, extra] = [hangs.get(part), part.heavier - 1];
+        const own = axle && extra > 0 ? sum([goes(axle, part), extra * product(axle.row, change)]) : NONE;
+        if (own !== NONE) lacks.set(part, knock(part, sum([all, extra], [own, -1])));
+        const { go, spin } = knock(part, sum([all, 1], [own, 1], [turns, part.heavier * seconds]));
         const swings = part.now.spin.clone().cross(part.now.spin.clone().applyMatrix3(part.turning)).multiplyScalar(part.heavier);
         part.body.applyForce(vec(go.divideScalar(seconds)), vec(middleOf(part, part.put)), true);
         part.body.applyTorque(vec(spin.divideScalar(seconds).add(swings)), true);
       }
 
+      if (lacks.size > 0) {
+        const lags = lagging(lacks);
+        moving.forEach((part, k) => part.loose() && (part.due = sum([part.due, 1], [lags[k]!, -1])));
+      }
+
       for (const axle of tree) {
+        axle.hold(touched.has(axle.item));
         // What a floor holds up, it holds up through the joints of what stands on it.
         const standsOn = touched.has(axle.item) && adrift.has(rootOf(axle.item)) && rootOf(axle.item).loose();
         axle.due = axle.along(axle.on?.due ?? NONE, axle.item.due);
@@ -424,13 +442,18 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
           continue;
         }
         const group = tied.get(axle)!;
-        axle.spare = Math.min(pushes.filter(({ axle: one, stops }) => !stops && group.has(one)).reduce((all, { axle: one, most, by }) => all + (most - Math.abs(by)) * Math.min(Math.abs(ratio(one, axle)), IMMOVABLE.effort), 0) / seconds, IMMOVABLE.effort);
         const others = [...group].reduce((all, one) => all + (one === axle ? 0 : one.used), 0);
-        const room = pushes.filter(({ axle: one, stops }) => stops && group.has(one)).reduce<[number, number]>(([low, high], { axle: one, goal }) => {
-          const far = (goal * seconds) / ratio(one, axle);
-          return far > 0 ? [low, Math.min(high, far)] : [Math.max(low, far), high];
+        const room = pushes.filter(({ axle: one, stops }) => stops && group.has(one)).reduce<[number, number]>(([low, high], { axle: one, goal, most }) => {
+          const by = ratio(one, axle);
+          const far = (goal * seconds) / by;
+          // A stop that pushes forward is behind, also when something is a hair past it.
+          return most > 0 === by > 0 ? [Math.max(low, Math.min(far, 0)), high] : [low, Math.min(high, Math.max(far, 0))];
         }, [-Infinity, Infinity]);
-        axle.lend({ speed: axle.due, most: axle.needs ? axle.spare * Math.max(0, 1 - others) : 0, room });
+        // A stop holds whatever it takes, and so does a cam where its follower stays still. In Box3D a stop is a spring, so what is pushed onto it is held here.
+        const atStop = !moves(axle) || (axle.pushed < 0 ? room[0] > -AT_STOP : room[1] < AT_STOP);
+        const spare = pushes.filter(({ axle: one, stops }) => !stops && group.has(one)).reduce((all, { axle: one, most, by }) => all + (most - Math.abs(by)) * Math.min(Math.abs(ratio(one, axle)), IMMOVABLE.effort), 0) / seconds;
+        axle.spare = atStop ? IMMOVABLE.effort : Math.min(spare, IMMOVABLE.effort);
+        axle.lend({ speed: axle.due, most: axle.needs ? axle.spare * (atStop ? 1 : Math.max(0, 1 - others)) : 0, room });
       }
     },
     read(touches) {
@@ -446,13 +469,14 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
           const gains = axle.due - axle.speed;
           axle.off = axle.goes() - axle.due;
           const without = axle.off - axle.lent() * partS * axle.eases;
+          axle.pushed = without;
           axle.needs = Math.abs(without) > AS_TOLD * (Math.abs(axle.due) + Math.abs(gains)) && !(without * gains > 0 && Math.abs(without) < 1.5 * Math.abs(gains));
         }
       }
       const from = speeds;
       let far: Float64Array = end.map((one) => one * partS);
       for (const part of moving) part.met = met.includes(part) ? knock(part, sum([motionOf(part.body), part.heavier], [part.due, -part.heavier])) : NONE;
-      const lost = met.length > 0 ? takenBack(new Map(met.map((part) => [part, part.met])), end) : null;
+      const lost = met.length > 0 ? takenBack(new Map(met.map((part) => [part, part.met])), end, 1) : null;
       speeds = lost ? plus(end, lost) : end;
       // What is only near something goes as far as if it were not.
       if (lost?.some((one, i) => Math.abs(one) > MEETS * (Math.abs(end[i]!) + Math.abs(from[i]!)))) {
@@ -463,10 +487,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
           off.set(part, knock(part, sum([went, part.heavier], [part.now, -part.heavier * partS * (1 - COUNTS)], [part.due, -part.heavier * partS * COUNTS])));
         }
         far = Float64Array.from(free, ({ part }, i) => partS * (met.includes(part) ? from[i]! + COUNTS * (end[i]! - from[i]!) : end[i]!));
-        far = plus(far, takenBack(off, far));
-        // On its way it went no faster than at one of its ends, or than it was to, but for how hard it was pushed back. Box3D rounds where things are, and what is much heavier there would make a leap of that.
-        far = far.map((one, i) => ((ways, most) => partS * within(one / partS, Math.min(...ways) - most, Math.max(...ways) + most))([from[i]!, end[i]!, speeds[i]!], Math.abs(lost[i]!)));
-        far = stopped(far, { seconds: 1 });
+        far = stopped(plus(far, takenBack(off, far, partS * COUNTS)), { seconds: 1 });
         speeds = stopped(speeds, { gone: far, seconds: partS });
       }
       // Half way each time, or two that want it all would take it in turns.
@@ -487,9 +508,11 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       const turned = moving.map((part, k) => sum([knock(part, sum([part.carried, 1], [along(part, speeds), 1])), 1], [last[k]!.has, -1]));
       const takes = Float64Array.from(free, (_, i) => moving.reduce((all, part, k) => all + (dot(part.ways[i]!, turned[k]!) + dot(last[k]!.ways[i]!, turned[k]!)) / 2, 0));
       speeds = plus(speeds, times(answers, takes, free.length), -1);
+      // What carries it all gives it some when it turns, as it throws things outward: no more than this.
+      const turns = Math.max(0, ...moving.map(({ carried }) => carried.spin.length())) * partS;
+      const most = had * (WINS + turns) + turns * moving.reduce((all, part) => all + dot(part.carried, knock(part, part.carried)), 0);
       const has = energy();
-      const carried = moving.some((part) => part.carried.go.lengthSq() + part.carried.spin.lengthSq() > 0);
-      if (!carried && has > had * WINS) speeds = speeds.map((one) => one * Math.sqrt(had / has));
+      if (has > most) speeds = speeds.map((one) => one * Math.sqrt(most / has));
       write();
       moving.forEach((part, k) => (part.takes = sum([knock(part, part.now), 1], [last[k]!.had, -1], [part.met, -1], [{ go: new Vector3(0, GRAVITY * part.massKg * partS, 0), spin: new Vector3() }, 1])));
 

@@ -84,6 +84,37 @@ describe('joints', () => {
     now.destroy();
   });
 
+  it('do not call a motor stalled that only stops for an instant, where a weight swings back', async () => {
+    const swing = { items: [box('weight', [0.01, 0.01, 0.01], [0, 1, 0], { massKg: 0.1, shapes: [{ box: [0.01, 0.01, 0.01], atM: [0, -0.3, 0] }] })], joints: [{ id: 'arm', pivot: 'weight', axis: [0, 0, 1], motor: { mostNm: 0.28, speedDegS: 60 } }] };
+    const now = await play(swing);
+    until(now, 0.6);
+    // It gives all it has, and the arm comes to where that is not enough, goes on a little, and turns back.
+    while (Math.abs(jointOf(now, 'arm').motor!.speed) > 1) now.step();
+    expect(jointOf(now, 'arm').motor!.effort).toBeCloseTo(0.28, 3);
+    const { expected } = await run({ ...swing, durationS: now.nowS(), expect: [{ joint: 'arm', check: 'stalls' }] });
+    expect(expected.map(({ status }) => status)).toEqual(['FAIL']);
+    now.destroy();
+  });
+
+  it('throw outward what slides on a tray that turns in the hand, as the formula says', async () => {
+    const now = await play({
+      items: [{ id: 'tray', body: 'held', massKg: 1, atM: [0, 1, 0], shapes: [{ box: [0.1, 0.01, 0.1] }] }, box('bead', [0.01, 0.01, 0.01], [0.05, 1.05, 0], { massKg: 0.02 })],
+      joints: [{ id: 'rod', slide: 'bead', on: 'tray', axis: [1, 0, 0] }], events: [{ atS: 0, move: 'tray', toM: [0, 1, 0], turnDeg: [0, 170, 0], forS: 1 }],
+    });
+    const turned = () => { const { y, w } = now.pose('tray').rotation; return 2 * Math.atan2(y, w); };
+    let [at, goes, last] = [0.05, 0, turned()];
+    until(now, 1, () => {
+      const by = turned() - last;
+      last += by;
+      // It is pushed by how fast the tray turns, squared, times how far out it is.
+      goes += by ** 2 * 60 * at;
+      at += goes / 60;
+    });
+    expect(at).toBeGreaterThan(0.15);
+    expect((0.05 + now.jointValue('rod')) / at).toBeCloseTo(1, 1);
+    now.destroy();
+  });
+
   it('win no speed by going round fast, however far out something slides', async () => {
     const [hubKg, beadKg, radiusM, outM] = [0.05, 0.02, 0.03, 0.05];
     const now = await play({
@@ -179,20 +210,78 @@ describe('links', () => {
   });
 
   it('push what stands on a floor with what it takes, and no faster than they are told', async () => {
-    const ram = async (mostN: number) => {
+    const ram = async (mostN: number, friction: number) => {
       const now = until(await play({
         room: { sizeM: [4, 2.5, 4], floor: '#888888', walls: { back: '#ffffff' }, friction: 0.5 },
-        items: [box('ram', [0.04, 0.02, 0.02], [0, 0.03, 0]), box('crate', [0.1, 0.1, 0.1], [0.08, 0.05, 0], { massKg: 2, friction: 0.5 })], joints: [{ id: 'ram', slide: 'ram', axis: [1, 0, 0], motor: { mostN, speedMS: 0.1 } }],
+        items: [box('ram', [0.04, 0.02, 0.02], [0, 0.03, 0], { friction }), box('crate', [0.1, 0.1, 0.1], [0.08, 0.05, 0], { massKg: 2, friction: 0.5 })], joints: [{ id: 'ram', slide: 'ram', axis: [1, 0, 0], motor: { mostN, speedMS: 0.1 } }],
       }), 1.5);
       const { motor } = jointOf(now, 'ram');
       now.destroy();
       return motor!;
     };
-    const strong = await ram(50);
-    expect(strong.speed).toBeCloseTo(0.1, 3);
-    expect(strong.effort / (0.5 * 2 * G)).toBeGreaterThan(0.99);
-    expect(strong.effort / (0.5 * 2 * G)).toBeLessThan(1.01);
-    expect(await ram(8)).toMatchObject({ speed: 0, effort: 8 });
+    const smooth = await ram(50, 0);
+    expect(smooth.speed).toBeCloseTo(0.1, 3);
+    expect(smooth.effort / (0.5 * 2 * G)).toBeCloseTo(1, 2);
+    // A rough one, that its rail keeps level, also holds up some of the crate, that weighs less on the floor then.
+    expect((await ram(50, 0.5)).effort / (0.5 * 2 * G)).toBeCloseTo(1 / (1 + 0.5 * 0.5), 2);
+    expect(await ram(8, 0)).toMatchObject({ speed: 0, effort: 8 });
+  });
+
+  // What holds a light part is a spring in Box3D, as weak as the part is light: it went through what it was pushed against.
+  it.each([[0.05, 0.01], [0.05, 0.1], [0.002, 0.1]])('stop at a wall, with a carriage of %f kg and a pen of %f kg on it, at all that the motor gives', async (carriageKg, massKg) => {
+    const now = await play({
+      items: [{ id: 'post', body: 'fixed', atM: [-0.05, 0, 0], shapes: [{ box: [0.02, 0.06, 0.1], atM: [0.01, 0.03, 0] }] }, box('carriage', [0.02, 0.02, 0.02], [-0.1, 0.1, 0], { massKg: carriageKg }), box('pen', [0.006, 0.06, 0.006], [-0.1, 0.0405, 0], { massKg })],
+      joints: [{ id: 'along', slide: 'carriage', axis: [1, 0, 0], motor: { mostN: 20, speedMS: 0.05 } }, { id: 'nib', slide: 'pen', on: 'carriage', axis: [0, 1, 0], motor: { mostN: 5 } }],
+    });
+    until(now, 1.5);
+    until(now, 2, () => {
+      expect(jointOf(now, 'along').motor!.effort).toBeCloseTo(20, 2);
+      expect(Math.abs(jointOf(now, 'along').motor!.speed)).toBeLessThan(1e-3);
+    });
+    // It gives way a little when it hits, and comes back.
+    expect(jointOf(now, 'along').highest).toBeLessThan(0.05);
+    expect(Math.abs(now.pose('pen').position.x + 0.053)).toBeLessThan(0.0005);
+    now.destroy();
+  });
+
+  it('carry on a light plate what weighs twenty times as much, and lift it with what that takes', async () => {
+    const now = await play({
+      items: [box('lift', [0.02, 0.02, 0.02], [-0.06, 0.1, 0]), box('plate', [0.06, 0.006, 0.06], [0, 0.1, 0], { massKg: 0.01 }), box('load', [0.04, 0.04, 0.04], [0, 0.1235, 0], { massKg: 0.2 })],
+      joints: [{ id: 'up', slide: 'lift', axis: [0, 1, 0], motor: { mostN: 30, speedMS: 0.05 } }, { id: 'out', slide: 'plate', on: 'lift', axis: [1, 0, 0], motor: { mostN: 2 } }],
+    });
+    until(now, 0.5);
+    until(now, 1.5, () => expect(jointOf(now, 'up').motor!.effort).toBeCloseTo(0.26 * G, 1));
+    expect(now.pose('load').position.y - now.pose('plate').position.y).toBeCloseTo(0.023, 3);
+    expect(now.pose('load').position.y).toBeCloseTo(0.1 + 1.5 * 0.05 + 0.023, 3);
+    now.destroy();
+  });
+
+  it('push with a finger that is at its stop as hard as the motor can, and it does not bend back', async () => {
+    const now = await play({
+      items: [{ id: 'post', body: 'fixed', atM: [0.06, 0, 0], shapes: [{ box: [0.02, 0.06, 0.1], atM: [0.01, 0.03, 0] }] }, box('arm', [0.01, 0.08, 0.01], [0, 0.2, 0], { massKg: 0.03, shapes: [{ box: [0.01, 0.08, 0.01], atM: [0, -0.04, 0] }] }), box('finger', [0.008, 0.08, 0.008], [0, 0.12, 0], { massKg: 0.005, shapes: [{ box: [0.008, 0.08, 0.008], atM: [0, -0.04, 0] }] })],
+      joints: [{ id: 'swing', pivot: 'arm', axis: [0, 0, 1], motor: { mostNm: 1, speedDegS: 30 } }, { id: 'bend', pivot: 'finger', on: 'arm', axis: [0, 0, 1], limitsDeg: [0, 1] }],
+    });
+    until(now, 2);
+    until(now, 3, () => {
+      expect(jointOf(now, 'swing').motor).toMatchObject({ effort: 1 });
+      expect(Math.abs(jointOf(now, 'swing').motor!.speed)).toBeLessThan(0.1);
+      expect(jointOf(now, 'bend').end).toBeCloseTo(0, 2);
+    });
+    expect(jointOf(now, 'swing').end).toBeLessThan(23);
+    now.destroy();
+  });
+
+  it('swing something heavy far out on a light crank, close over a leaf on a post, without a jolt', async () => {
+    // Were its joints held firm all the time, and not only while something is near, what Box3D does not get right would add up.
+    const drum = (id: string, atM: number[], radiusM: number, massKg: number) => ({ id, body: 'free', massKg, atM, shapes: [{ cylinder: [radiusM, 0.02] }] });
+    const now = await play({
+      items: [drum('crank', [0, 2, 0], 0.02, 0.004), box('arm', [0.03, 0.03, 0.03], [0.5, 2, 0], { massKg: 0.006 }), box('weight', [0.05, 0.05, 0.05], [1.4, 2, 0.1], { massKg: 0.16 }), { id: 'post', body: 'fixed', atM: [-1.4, 1.9, -0.1], shapes: [{ box: [0.02, 0.1, 0.02] }] }, box('leaf', [0.02, 0.02, 0.02], [-1.4, 1.96, -0.1], { massKg: 0.001 })],
+      joints: [crank({ mostNm: 20, speedDegS: 570 }), { id: 'out', slide: 'arm', on: 'crank', axis: [0, 1, 0], follows: { joint: 'turn', perTurnM: 0.001 } }, { id: 'up', slide: 'weight', on: 'arm', axis: [1, 0, 0], follows: { joint: 'turn', perTurnM: 0.001 } }],
+    });
+    until(now, 0.5);
+    until(now, 3, () => expect(jointOf(now, 'turn').motor!.speed).toBeCloseTo(570, 2));
+    expect(now.pose('leaf').position.y).toBeCloseTo(1.96, 4);
+    now.destroy();
   });
 
   it('pass right over the floor without feeling it, as long as they do not touch it', async () => {
@@ -201,6 +290,29 @@ describe('links', () => {
     const now = await play({ items: [wheel('crank', [0, 0.2, 0], 0.03, 0.04), box('foot', [0.02, 0.02, 0.02], [0.08, 0.012, 0])], joints: [crank({ mostNm: 0.1, speedDegS: 180 }), { id: 'step', slide: 'foot', axis: [0, 1, 0], follows: { joint: 'turn', cam } }] });
     until(now, 0.5);
     until(now, 4.5, () => expect(Math.abs(jointOf(now, 'turn').motor!.speed - 180)).toBeLessThan(1));
+    now.destroy();
+  });
+
+  it('keep their speed close over a plate, with a light crank that carries a chain of heavier parts', async () => {
+    // Box3D is told that what follows is heavier than it is. What the motor gave to move that was once taken for a push, and grew without end.
+    const now = await play({
+      items: [
+        { id: 'plate', body: 'fixed', atM: [0, -0.02, 0], shapes: [{ box: [0.4, 0.02, 0.4], atM: [0, 0.01, 0] }] },
+        { id: 'crank', body: 'free', massKg: 0.007, atM: [0, 0.056, 0], shapes: [{ cylinder: [0.011, 0.015] }] },
+        box('lever', [0.037, 0.016, 0.036], [-0.009, 0.05, 0.008], { massKg: 0.02 }),
+        box('arm', [0.015, 0.035, 0.034], [-0.002, 0.066, 0.003], { massKg: 0.008 }),
+        box('hand', [0.015, 0.073, 0.046], [-0.007, 0.05, 0.016], { massKg: 0.094 }),
+      ],
+      joints: [
+        crank({ mostNm: 3, speedDegS: -600 }),
+        { id: 'rock', pivot: 'lever', axis: [0, 1, 0], follows: { joint: 'turn', cam: lift(40, 2) } },
+        { id: 'nod', pivot: 'arm', on: 'crank', axis: [0.6, 0, 0.8], follows: { joint: 'rock', ratio: 0.27 } },
+        { id: 'wave', pivot: 'hand', on: 'arm', axis: [0, 0, 1], follows: { joint: 'rock', ratio: 0.18 } },
+      ],
+    });
+    until(now, 2, () => expect(Math.abs(jointOf(now, 'turn').motor!.speed + 600)).toBeLessThan(1));
+    expect(jointOf(now, 'turn').end).toBeCloseTo(-1200, 1);
+    expect(now.report().hits).toEqual([]);
     now.destroy();
   });
 
@@ -393,6 +505,25 @@ describe('a trace', () => {
     expect(traces).toMatchObject([{ id: 'line', lines: 1, full: false, source: 'physics' }]);
     const aside = await run(pen({ wanted: [[[-0.1, 0.01, 0.02], [0.1, 0.01, 0.02]]] }, stays, { durationS: 2 }));
     expect(aside.traces![0]!.offM).toBeCloseTo(0.02, 4);
+  });
+
+  it('is where its point is seen, also while the pen gives way to what it pushes', async () => {
+    const scene = pen({}, stays);
+    scene.joints[0] = { ...scene.joints[0]!, motor: { mostN: 20, speedMS: 0.1 } } as (typeof scene.joints)[0];
+    (scene.items as object[]).push(box('crate', [0.04, 0.04, 0.04], [-0.06, 0.031, 0], { massKg: 1, friction: 0.5 }));
+    const now = await play(scene);
+    let seen = 0;
+    until(now, 1, () => {
+      const { position, rotation: { x, y, z, w } } = now.pose('pen');
+      const tip = new Vector3(0, -0.03, 0).applyQuaternion(new Quaternion(x, y, z, w)).add(new Vector3(position.x, position.y, position.z));
+      const last = now.ink('line').at(-1);
+      // Points are only kept so often: at most one step behind, and never aside.
+      if (last && Math.abs(last.at.x - tip.x) < 1e-9) seen++;
+      if (last) expect(Math.abs(last.at.z - tip.z)).toBeLessThan(1e-6);
+    });
+    expect(seen).toBeGreaterThan(5);
+    expect(now.pose('crate').position.x).toBeGreaterThan(0.01);
+    now.destroy();
   });
 
   it('is only where the point touches, and never longer than it may be', async () => {
