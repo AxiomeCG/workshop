@@ -106,10 +106,12 @@ describe('the scenes of the repository', () => {
 describe('docs/scenes.md', () => {
   it('has examples that play as they are written', async () => {
     const text = await readFile('docs/scenes.md', 'utf8');
-    const [smallest, lantern] = [...text.matchAll(/```json\n([\s\S]+?)```/g)].map(([, json]) => json!);
-    const folder = await folderOf({});
-    await writeFile(join(folder, 'scene.json'), smallest!);
-    expect((await tryScene(folder, libraryDir)).report.ok).toBe(true);
+    const [smallest, lifter, lantern] = [...text.matchAll(/```json\n([\s\S]+?)```/g)].map(([, json]) => json!);
+    for (const scene of [smallest, lifter]) {
+      const folder = await folderOf({});
+      await writeFile(join(folder, 'scene.json'), scene!);
+      expect((await tryScene(folder, libraryDir)).report.ok).toBe(true);
+    }
     const drafts = await folderOf(JSON.parse(`{${lantern}}`));
     expect((await tryScene(drafts, libraryDir)).report.items[0]!.massKg).toBe(0.3);
     expect((await keepElement(drafts, 'lantern', libraryDir)).use).toBe('lantern@1');

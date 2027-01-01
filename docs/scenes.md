@@ -28,7 +28,7 @@ Pass on `sources` with the results: it says what is physics, what is a formula a
 }
 ```
 
-Two whole ones: `examples/night-light-and-cat` (copy a lamp next to it first) and `examples/big-cat-side-table`.
+Whole ones: `examples/night-light-and-cat` (copy a lamp next to it first), `examples/big-cat-side-table`, and three mechanisms: `examples/star-machine` draws with three cams, `examples/bee-toy` flaps its wings, `examples/two-gears` gets stuck.
 
 ## Units and axes
 
@@ -43,6 +43,8 @@ Meters, kilograms, seconds, degrees. X goes right, Y up, Z towards the viewer. T
 | `daylight` | 0 (night) to 1. |
 | `camera` | `fromM`, `lookAtM`. |
 | `items[]` | What stands in it: see below. |
+| `joints[]` | What turns or slides on what, and what follows what: see below. |
+| `traces[]` | The lines that things leave: see below. |
 | `lights[]` | `id`, `atM`, `kelvin`, `lumens`, and `on`: the item it goes along with (`atM` is then from its origin). At most 4. For show: use **Try it** on a model for a light that is worked out. |
 | `events[]` | What happens: see below. |
 | `expect[]` | Its tests: see below. |
@@ -68,6 +70,36 @@ A shape has one of `box` [width, height, depth], `ball` radius, `cylinder` [radi
 
 Also: `name` on screen, `friction` (0.6), `bounce` (0 to 1), `scale`, `upright` (it cannot tip, as an animal that keeps its balance), `note`: what is guessed or only for show.
 
+### Joints
+
+A joint lets an item turn about an axis, or slide along it, and nothing else. All of them are at 0 where the file puts the items. In `joints[]`, each has an `id` and:
+
+| Field | |
+| --- | --- |
+| `pivot` or `slide` | The item that turns, or the one that slides. It is `free`, or `held` until it is dropped. |
+| `on` | What holds it: another item. Without it, the room, which never moves. |
+| `axis` | Which way is positive, from the item and turned with it: along it for a slide, as a right hand closes around it for a pivot. `atM`, for a pivot: a point of the axis, from the origin of the item. |
+| `limitsDeg` or `limitsM` | Its stops, `[-30, 90]`: from 0 or less to 0 or more. |
+| `frictionNm` or `frictionN` | What it takes to make it move. |
+| `spring` | `nmPerDeg`, `restDeg`, or `nPerM`, `restM`; and `damping`: 0 swings for ever, 1 does not swing. |
+| `motor` | `mostNm`, `speedDegS`, or `mostN`, `speedMS`. It gives what it takes to keep its speed, and no more than its most. Without a speed it holds still, until a `drive`. |
+| `byHand` | `true`: one may turn or push it with a finger or the mouse, also through what hangs on it. A hand gives 20 N at most. |
+| `follows` | Another joint leads it: see the next part. |
+
+An item hangs on its first joint. Another joint of the same item closes a loop, as the wrist of a piston on its rod. What a joint holds does not touch what holds it.
+
+### Links
+
+`"follows"` names the `joint` that leads, and one way to follow it:
+
+| | |
+| --- | --- |
+| `"ratio": -0.5` | Gears and belts: half as far, the other way. For two joints of the same kind. |
+| `"perTurnM": 0.02` | A rack or a screw: a slide that goes 2 cm for a turn of the pivot that it follows. |
+| `"cam": [[0, 0], [90, 0.01], [180, 0.02]]` | A cam: at how many degrees of the pivot that it follows, and where it is then, in meters, or in degrees for a pivot. It starts with `[0, 0]` and is back there after a turn. The curve goes through the points, and not over them. |
+
+A link is **imposed**: no teeth and no cams touch. So nothing slips, jumps or wears, and what is linked passes through each other; draw the teeth and the cams with `"only": "seen"`. But its force is worked out, both ways: a follower that is stuck stops the crank, and a motor that is too weak stalls.
+
 ### Events
 
 Each has `atS`, and one thing to do. At the same second, a `drop` comes first, then a `launch`, then a `push`:
@@ -78,7 +110,12 @@ Each has `atS`, and one thing to do. At the same second, a `drop` comes first, t
 | `"drop": "cup"` | Lets go of it. |
 | `"push": "cup", "impulseNs": [x, y, z], "atM"` | A knock, in newton seconds: 1 N·s gives 1 kg a speed of 1 m/s. `atM` is where, from its origin; without it, in its middle. |
 | `"launch": "cat", "toM", "overM"` | A jump or a throw: the speed is worked out to bring its origin down at `toM`, passing `overM` above the higher of both ends. |
+| `"drive": "turn", "speedDegS"` or `"speedMS", "forS"` | Gives the motor of a joint another speed. After `forS` it stops, and holds. |
 | `"camera": { "fromM", "lookAtM" }, "forS"` | Another view. |
+
+### Traces
+
+`{ "id": "drawing", "by": "pen", "atM": [0, -0.02, 0], "on": "paper", "color": "#27406B", "widthM": 0.002 }`: where the point `atM` of `by` is within half a millimeter of `on`, an item or the `floor`, it leaves a line there, which goes along with it. The line is drawn, and holds nothing back. It stays until the play starts again, and ends after `mostM` (10 m; 50 at most). `wanted` has the lines that it should be, each as points from the origin of `on`: with it, `offM` says how far off it is.
 
 ### Expect
 
@@ -86,7 +123,30 @@ Each has `atS`, and one thing to do. At the same second, a `drop` comes first, t
 - `{ "item": "lamp", "check": "stays-on", "on": "table" }`, or `"ends-on"`: what is right under its middle, 3 cm away at most. `"on": "floor"` works too. When there is only a hole or a hollow of a mesh between the two, the result is `UNSURE` and not `PASS`. `stays-on` counts from 0.5 s on and lets it hop for 0.25 s: the result says how long and how high it did, and the limit.
 - `{ "item": "table", "measure": "tiltDeg", "most": 5 }`, with `most` or `least`; `movedM` is how far it went from its place. Both are the most during the play.
 
+- `{ "joint": "turn", "measure": "endDeg", "least": 359, "most": 361 }`: where a pivot is at the end, from its start; `travelDeg`: how far apart the two ends of its way were. `endM` and `travelM` for a slide.
+- `{ "joint": "turn", "check": "stalls" }`: for the last half second, its motor gives all it has, and does not move it.
+- `{ "trace": "drawing", "measure": "offM", "most": 0.0005 }`: how far the line is from the wanted ones, or they from it, at the worst place; `lengthM`: how long it is.
+
 Expect a failure when that is the point: a table that `tips-over`. A result near a limit may turn with one centimeter: try some places before you conclude.
+
+## A crank that lifts
+
+```json
+{
+  "schemaVersion": "1.0", "id": "lifter", "name": "A crank that lifts a ball",
+  "items": [
+    { "id": "stand", "body": "fixed", "shapes": [{ "box": [0.24, 0.01, 0.16], "atM": [0, 0.005, 0], "color": "#8A6246" }, { "cylinder": [0.006, 0.05], "atM": [-0.04, 0.035, 0], "color": "#8A6246" }] },
+    { "id": "crank", "use": "crank@1", "atM": [-0.04, 0.061, 0] },
+    { "id": "ball", "body": "free", "massKg": 0.05, "atM": [0.08, 0.03, 0], "shapes": [{ "ball": 0.015, "color": "#EDB445" }] }
+  ],
+  "joints": [
+    { "id": "turn", "pivot": "crank", "on": "stand", "axis": [0, -1, 0], "motor": { "mostNm": 0.1 }, "byHand": true },
+    { "id": "lift", "slide": "ball", "on": "stand", "axis": [0, 1, 0], "follows": { "joint": "turn", "cam": [[0, 0], [90, 0.01], [180, 0.02], [270, 0.01]] } }
+  ],
+  "events": [{ "atS": 0.5, "drive": "turn", "speedDegS": 180, "forS": 4 }],
+  "expect": [{ "joint": "turn", "measure": "endDeg", "least": 719, "most": 721 }, { "joint": "lift", "measure": "travelM", "least": 0.019 }]
+}
+```
 
 ## The library
 
@@ -108,6 +168,6 @@ A thing that may serve again is written once in `elements`, as a draft of its sc
 
 ## Limits
 
-256 KiB for the file, 150 items, 64 shapes in one and 600 together, each part of a model counting for one, 60 events within 60 s, 20 m from the middle, 2000 kg for a thing, also for a model with all its parts, 25 MiB for a mesh and 100 MiB for all the files. All files are in the folder of the scene, and not under `library`, which is for what is named with its version: no address, no `..`, no link that leads out.
+256 KiB for the file, 150 items, 64 shapes in one and 600 together, each part of a model counting for one, 24 joints, 360 points in a cam, 4 traces, 60 events within 60 s, 20 m from the middle, 2000 kg for a thing, also for a model with all its parts, 25 MiB for a mesh and 100 MiB for all the files. All files are in the folder of the scene, and not under `library`, which is for what is named with its version: no address, no `..`, no link that leads out.
 
-Things are rigid: nothing bends or breaks. There are no hands, no ropes, no water and no code of your own yet.
+Things are rigid: nothing bends or breaks. There are no hands, no ropes, no cloth, no water and no code of your own yet. A motor that squeezes a small thing with more than some 50 N trembles a little against it: give it the effort of a real one.
