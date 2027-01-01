@@ -6,9 +6,9 @@ import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../model/assemblySchema';
 import { geometryToStl } from '../../model/stlExport';
 import { cutClosed } from '../cut';
-import { solidOf, type Solid } from '../solid';
-import { cutTestPiece, type Refusal, type TestPiece } from '../testPiece';
-import { box, done, extrude, holed, insideOut, pin, together, without } from './shapes';
+import { isCrowded, solidOf, type Solid } from '../solid';
+import { cutTestPiece, filesOfPieces, type Refusal, type TestPiece } from '../testPiece';
+import { box, crossed, done, extrude, holed, insideOut, otherwise, pin, together, without } from './shapes';
 
 const SETTING = { layerMm: 0.2, supports: false, filament: 'PLA' };
 const AS_DRAWN = new Quaternion();
@@ -52,9 +52,12 @@ describe('cutting a mesh into cubes', () => {
       if (own === 'open') throw new Error(`cell ${at} is open`);
       expect(own.openEdges, `cell ${at}`).toBe(0);
       expect(openInFile(own), `cell ${at}, as a file`).toBe(0);
+      // Two bodies that are cut by the same side share an edge there; one alone never has more than two faces at one.
+      if (solid.bodies.length === 1) expect(isCrowded(own.faces, own.points.length / 3), `cell ${at} has an edge with four faces`).toBe(false);
       const [min, max] = [own.toModel(own.box.min), own.toModel(own.box.max)];
-      expect(min.clone().max(cell.min).distanceTo(min)).toBeLessThan(1e-3);
-      expect(max.clone().min(cell.max).distanceTo(max)).toBeLessThan(1e-3);
+      // A hair aside, where an edge would have four faces.
+      expect(min.clone().max(cell.min).distanceTo(min)).toBeLessThan(2e-3);
+      expect(max.clone().min(cell.max).distanceTo(max)).toBeLessThan(2e-3);
       sum += own.bodies.reduce((total, { volumeMm3 }) => total + volumeMm3, 0);
     }
     const whole = solid.bodies.reduce((total, { volumeMm3 }) => total + volumeMm3, 0);
@@ -133,6 +136,21 @@ describe('a test piece', () => {
     expect(volumeOf(inFile(geometry))).toBeCloseTo(plastic.solidMm3, 1);
   });
 
+  it('has exactly two faces at each of its edges, in the file as well', () => {
+    /** Of each edge, how many faces it has, by where its ends are. */
+    const facesAt = (mesh: BufferGeometry) => {
+      const { points, faces } = done(solidOf(mesh));
+      const count = new Map<string, number>();
+      for (let h = 0; h < faces.length; h++) {
+        const ends = [faces[h]!, faces[h % 3 === 2 ? h - 2 : h + 1]!].map((corner) => points.slice(corner * 3, corner * 3 + 3).join(' ')).sort().join(', ');
+        count.set(ends, (count.get(ends) ?? 0) + 1);
+      }
+      return [...new Set(count.values())];
+    };
+    // Two that touch in the middle of a face, one with a hole, and a whole box.
+    for (const [mesh, at] of [[together(box(40, 10, 40), box(8, 20, 8, [16, 10, 16])), [20, 10, 20]], [holed(50, 12, 40, 11), [11, 6, 0]], [box(16, 16, 16), [8, 8, 8]]] as const) expect(facesAt(inFile(cutWell(mesh, [...at]).geometry))).toEqual([2]);
+  });
+
   it('says what may go wrong with the piece itself', () => {
     // The arm of a T: cut off its post, it hangs over nothing any more, and lies on the plate. 13 × 10 × 16 mm.
     const tee = extrude([[20, 0], [30, 0], [30, 40], [50, 40], [50, 50], [0, 50], [0, 40], [20, 40]], 20);
@@ -152,6 +170,21 @@ describe('no test piece', () => {
     expect(why(insideOut(box(40, 40, 40)), [20, 20, 20])).toMatch(/inside out/);
   });
 
+  it('comes out of a mesh whose faces are there twice: it would be there twice as well', () => {
+    const cube = box(16, 16, 16);
+    for (const mesh of [together(cube, cube), together(cube, otherwise(16, 16, 16)), together(cube, without(cube, 0))]) expect(why(mesh, [8, 8, 8])).toMatch(/Faces of “Piece” are there twice/);
+  });
+
+  it('comes out of a part that goes across itself', () => {
+    expect(why(crossed(10), [5, 5, 5])).toMatch(/“Piece” goes across itself/);
+  });
+
+  it('comes out of bodies that share an edge: it would have four faces there', () => {
+    expect(why(together(box(30, 5, 10), box(10, 30, 10)), [5, 5, 5])).toMatch(/share an edge/);
+    // Away from it, there is only one of them.
+    expect(why(together(box(60, 5, 10), box(10, 30, 10)), [45, 2, 5])).toBe('there is one');
+  });
+
   it('comes out of thin air', () => {
     expect(why(box(40, 40, 40), [80, 20, 20])).toMatch(/is nothing of “Piece”/);
     // A corner of 0.5 mm.
@@ -161,5 +194,16 @@ describe('no test piece', () => {
   it('stands on next to nothing', () => {
     // A pin of 3.1 mm².
     expect(why(pin(1, 60), [0, 30, 0])).toMatch(/3\.1 mm²/);
+  });
+});
+
+describe('the file of a test piece', () => {
+  it('has a name of its own for each part, also when two ids only differ by a capital, or by what a file name cannot have', () => {
+    const names = (...ids: string[]) => [...filesOfPieces({ id: 'box', parts: ids.map((id) => ({ id })) }).values()];
+    expect(names('lid', 'tray')).toEqual(['box-lid-test-piece.stl', 'box-tray-test-piece.stl']);
+    expect(names('Pin', 'pin', 'pin-2', 'p.in', 'p in')).toEqual(['box-pin-test-piece.stl', 'box-pin-2-test-piece.stl', 'box-pin-2-2-test-piece.stl', 'box-p-in-test-piece.stl', 'box-p-in-2-test-piece.stl']);
+    // A part that is called like its model, and two that are the same up to where a name is cut.
+    expect(names('box')).toEqual(['box-test-piece.stl']);
+    expect(new Set(names('a'.repeat(70), `${'a'.repeat(70)}b`)).size).toBe(2);
   });
 });

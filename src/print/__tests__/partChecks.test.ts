@@ -4,7 +4,7 @@ import { Quaternion, Vector3, type BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import type { Notice } from '../notices';
 import { checkPart, type PartSetting } from '../partChecks';
-import { box, done, extrude, holed, insideOut, pin, together, without } from './shapes';
+import { box, crossed, done, extrude, holed, insideOut, pin, together, without } from './shapes';
 
 const PLA: PartSetting = { layerMm: 0.2, supports: false, filament: 'PLA' };
 const AS_DRAWN = new Quaternion();
@@ -40,6 +40,28 @@ describe('a mesh', () => {
     expect(notice.marks[0]!.lines).toHaveLength(3 * 6);
     // As a shelf without a support would be told otherwise.
     expect(told(without(leaning(70), 3))).toEqual(['error open-mesh']);
+  });
+
+  it('whose faces are there twice is told, with all of them shown, and nothing else', () => {
+    const cube = box(20, 20, 20);
+    const notice = one(together(cube, cube), 'double-faces');
+    expect(notice).toMatchObject({ level: 'error', partIds: ['piece'], evidence: [{ name: 'There again', value: 12, from: 'mesh' }] });
+    expect(notice.message).toMatch(/^Faces of “Piece” are there twice: 12 of them\. .* Nothing else was checked on it\.$/);
+    expect(notice.marks[0]!.faces).toHaveLength(12 * 9);
+    expect(check(together(cube, cube))).toMatchObject({ notices: [{ code: 'double-faces' }], plastic: null });
+    // Bodies that only stand on each other, or are in one another, have no face twice.
+    expect(told(together(box(20, 5, 20), box(20, 5, 10, [0, 5, 0])))).toEqual([]);
+  });
+
+  it('that goes across itself is told, with the faces that look the wrong way, and nothing else', () => {
+    const notice = one(crossed(10), 'inside-out');
+    expect(notice).toMatchObject({ level: 'error', evidence: [{ name: 'Inside out', unit: 'mm²', from: 'mesh' }] });
+    expect(notice.message).toMatch(/^“Piece” goes across itself, and a piece of it is inside out: .* Nothing else was checked on it\.$/);
+    // The lobe is above y = 20, and left of x = 0. What is shown is some of its sides.
+    const shown = notice.marks[0]!.faces!;
+    expect(shown.length).toBeGreaterThan(0);
+    for (let i = 0; i < shown.length; i += 9) expect([0, 1, 2].some((k) => shown[i + k * 3]! < 0 || shown[i + k * 3 + 1]! > 20)).toBe(true);
+    expect(check(crossed(10))).toMatchObject({ notices: [{ code: 'inside-out' }], plastic: null });
   });
 
   it('whose faces look inwards is told', () => {

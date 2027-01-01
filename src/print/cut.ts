@@ -1,20 +1,25 @@
 /** What is in a box of a solid, as a closed mesh again. */
 
 import { Box3, BufferAttribute, BufferGeometry, Quaternion, ShapeUtils, Vector2, Vector3 } from 'three';
-import { layDown, nextOf, solidOf, type Lying, type Solid } from './solid';
+import { isCrowded, layDown, nextOf, solidOf, type Lying, type Solid } from './solid';
 
-/** When a cut comes out open, as where it goes along a face, it is made again a little aside. */
-const ASIDE_MM = [0, 0.0137, -0.0219, 0.0431];
+/** When a cut comes out open, or with more than two faces at an edge, as where it goes along a face, it is made again a little aside. */
+const ASIDE_MM = [0, 0.0006, -0.0009, 0.0137, -0.0219, 0.0431];
+type Cut = Lying & { /** Its corners, where they were. */ cutPoints: Float64Array };
 
-/** Closed where the sides of the box go through, and put down on the plate. `cutPoints` has its corners where they were. */
-export function* cutClosed(whole: Solid, box: Box3): Generator<void, (Lying & { cutPoints: Float64Array }) | 'nothing' | 'open', void> {
+/** Closed where the sides of the box go through, and put down on the plate. Only bodies that meet at an edge still have the faces of both there. */
+export function* cutClosed(whole: Solid, box: Box3): Generator<void, Cut | 'nothing' | 'open', void> {
+  let crowded: Cut | null = null;
   for (const aside of ASIDE_MM) {
     const cut = yield* cutOut(whole, box.clone().translate(new Vector3().setScalar(aside)));
     if (!cut) return 'nothing';
     const solid = yield* solidOf(cut);
-    if (solid.openEdges === 0 && turnFlats(solid) && solid.bodies.every(({ group }) => group >= 0)) return { ...layDown(solid, new Quaternion()), cutPoints: solid.points };
+    if (solid.openEdges > 0 || !turnFlats(solid) || solid.bodies.some(({ group }) => group < 0)) continue;
+    const closed = { ...layDown(solid, new Quaternion()), cutPoints: solid.points };
+    if (!isCrowded(solid.faces, solid.points.length / 3)) return closed;
+    crowded ??= closed;
   }
-  return 'open';
+  return crowded ?? 'open';
 }
 
 /** What is under it is the rounding of a face without a surface. */

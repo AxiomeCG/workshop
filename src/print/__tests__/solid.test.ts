@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { BufferGeometry, Float32BufferAttribute, Quaternion, Vector3 } from 'three';
+import { BufferGeometry, Float32BufferAttribute, Quaternion, TorusKnotGeometry, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { crossedBy, hullOf, isInside, layDown, longest, narrowest, prepare, sectionsAt, solidOf, type Corner, type Solid } from '../solid';
-import { box, done, holed, insideOut, pin, together, without } from './shapes';
+import { crossedBy, faultOf, hullOf, isInside, layDown, longest, narrowest, prepare, sectionsAt, solidOf, type Corner, type Solid } from '../solid';
+import { box, crossed, done, fine, holed, insideOut, otherwise, pin, together, without } from './shapes';
 
 const read = (geometry: BufferGeometry): Solid => {
   const solid = done(solidOf(geometry));
@@ -53,6 +53,52 @@ describe('solidOf', () => {
 
   it('gives a mesh that is inside out a volume under 0', () => {
     expect(read(insideOut(box(10, 10, 10))).bodies[0]!.volumeMm3).toBeCloseTo(-1000, 2);
+  });
+
+  it('finds the faces that are there again, in whichever order and from whichever corner they are written', () => {
+    const cube = box(16, 16, 16);
+    const again = (mesh: BufferGeometry) => read(mesh).again.length;
+    expect(again(cube)).toBe(0);
+    expect(again(together(cube, cube))).toBe(12);
+    // Triangle after triangle, the second time from its next corner.
+    const { array } = cube.toNonIndexed().getAttribute('position');
+    const soup = Array.from({ length: 12 }, (_, i) => [...array.slice(i * 9, i * 9 + 9)]).flatMap((face) => [...face, ...face.slice(3), ...face.slice(0, 3)]);
+    expect(again(new BufferGeometry().setAttribute('position', new Float32BufferAttribute(soup, 3)))).toBe(12);
+    // One of them, and the same cube with its faces split otherwise.
+    expect(again(together(cube, without(cube, 0)))).toBe(11);
+    expect(again(together(cube, otherwise(16, 16, 16)))).toBe(12);
+  });
+
+  it('keeps bodies apart that share an edge or a face, each with two faces at every edge of its own', () => {
+    // Two boxes on each other, two that only meet along an edge, and one that is in the other with its sides level.
+    const pairs = [[box(10, 5, 10), box(10, 5, 5, [0, 5, 0])], [box(10, 10, 10), box(10, 10, 10, [10, 10, 0])], [box(30, 5, 10), box(10, 30, 10)], [box(10, 5, 10), box(10, 5, 10, [0, 5, 0])]] as const;
+    for (const pair of pairs) {
+      const solid = read(together(...pair));
+      expect(solid).toMatchObject({ openEdges: 0, again: [], isCrowded: true });
+      expect(solid.bodies.map(({ volumeMm3 }) => Math.round(volumeMm3))).toEqual(pair.map((one) => Math.round(read(one).bodies[0]!.volumeMm3)));
+      expect(done(faultOf(solid))).toBeNull();
+    }
+    expect(read(together(box(10, 10, 10), box(5, 5, 5, [2, 2, 2]))).isCrowded).toBe(false);
+  });
+
+  it('says why nobody can know what is in a mesh', () => {
+    const why = (mesh: BufferGeometry) => done(faultOf(read(mesh)));
+    const cube = box(16, 16, 16);
+    expect([why(cube), why(together(cube, cube)), why(without(cube, 2)), why(insideOut(cube)), why(box(0.6, 0.6, 0.6))]).toEqual([null, 'again', 'open', 'inside-out', 'nothing']);
+    // Twice, and one of them inside out: nothing is left.
+    expect(why(together(cube, insideOut(cube)))).not.toBeNull();
+  });
+
+  it('says it also of one that goes across itself, with a piece of it inside out', () => {
+    const why = (mesh: BufferGeometry) => done(faultOf(read(mesh)));
+    expect(read(crossed(10)).bodies.map(({ volumeMm3 }) => Math.round(volumeMm3))).toEqual([1500]);
+    expect(why(crossed(10))).toBe('crossed');
+    // Among many faces too, and for a mirrored one, of which there is more inside out than not.
+    expect(why(together(crossed(10), fine(20, 20, 20, [60, 10, 10], 40)))).toBe('crossed');
+    expect(why(insideOut(crossed(10)))).toBe('inside-out');
+    // A rope that goes through itself is solid everywhere, and so is what has a hollow.
+    expect(why(new TorusKnotGeometry(10, 6, 96, 12).scale(0.001, 0.001, 0.001))).toBeNull();
+    expect(why(together(box(20, 20, 20), insideOut(box(6, 6, 6, [3, 3, 3]))))).toBeNull();
   });
 
   it('tells two bodies from one with a hollow in it', () => {

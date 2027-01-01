@@ -13,7 +13,7 @@ import { kindOf } from '../print/partChecks';
 import { judgePrint, readPrint, type PrintModel, type PrintReading, type PrintReport } from '../print/printability';
 import { errorsOf, type Measures } from '../print/profile';
 import { requestOf } from '../print/request';
-import { cutTestPieces, describePiece, fileOfPiece, PIECE_MM, type PieceOfPart, type Place } from '../print/testPiece';
+import { cutTestPieces, describePiece, PIECE_MM, type PieceOfPart, type Place } from '../print/testPiece';
 import type { PrintShows } from '../scene/PrintScene';
 import { loadMeasured, profileOf, saveMeasured } from './savedMeasures';
 
@@ -135,7 +135,7 @@ export function usePrintChecks(
         ...('refused' in piece ? { says: piece.refused, refused: true, notices: [] } : { says: describePiece(piece, drawn.materials[part.materialId]!.densityKgM3), refused: false, notices: piece.notices }),
       })),
       onDownloadPieces: () => {
-        for (const { part, piece } of pieces ?? []) if ('geometry' in piece) downloadFile(fileOfPiece(drawn.id, part.id), new Blob([geometryToStl(piece.geometry)], isStl));
+        for (const { file, piece } of pieces ?? []) if ('geometry' in piece) downloadFile(file, new Blob([geometryToStl(piece.geometry)], isStl));
       },
     },
   };

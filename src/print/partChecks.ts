@@ -5,7 +5,10 @@ import type { Vec3 } from '../model/assemblySchema';
 import { mesh, mm, round, usual, written, type Mark, type Notice } from './notices';
 import { ALONE_MM, BRIDGE_MM, findOverhangs, LAYER_MM, SLOPE_DEG, type Overhang } from './overhangs';
 import { clustersOf, FUSES_MM, piecesOf, probesOf, type Piece } from './pieces';
-import { connected, crossedBy, gridsOf, hullOf, isInside, layDown, longest, narrowest, nextOf, outOf, sectionsAt, solidOf, TOUCH_MM, type Corner, type Loop, type Lying } from './solid';
+import {
+  connected, crossedBy, CRUMB_MM3, faultOf, gridsOf, hullOf, isInside, layDown, longest, narrowest, nextOf, outOf, sectionsAt, solidOf, TOUCH_MM, turnedIn, volumeOf, type Corner, type Fault, type Loop,
+  type Lying,
+} from './solid';
 
 export type PartName = { id: string; name: string };
 export type PartSetting = { layerMm: number; supports: boolean; /** Its kind comes first. */ filament: string };
@@ -16,7 +19,6 @@ export type PartReport = { notices: Notice[]; plastic: Plastic | null };
 
 /** The one that most printers come with. */
 export const NOZZLE_MM = 0.4;
-const CRUMB_MM3 = 1;
 const THIN_MM2 = 4;
 const BASE_MM2 = { least: 5, easy: 100 };
 const TALL_TIMES = 4;
@@ -43,8 +45,8 @@ export function* checkPart(part: PartName, geometry: BufferGeometry, turn: Quate
   const lying = layDown(yield* solidOf(geometry), turn);
   yield;
   const say = speaker(part, lying);
-  const broken = openMesh(part, lying, say) ?? insideOut(part, lying, say) ?? noVolume(part, lying, say);
-  if (broken) return { notices: [broken], plastic: null };
+  const fault = yield* faultOf(lying);
+  if (fault) return { notices: [fault === 'crossed' ? crossed(part, lying, yield* turnedIn(lying), say) : FAULTY[fault](part, lying, say)], plastic: null };
   const pieces = yield* piecesOf(lying);
   // None of them stands on the plate.
   const loose = clustersOf(pieces).filter((cluster) => cluster.every((i) => pieces[i]!.lowMm > LAYER_MM));
@@ -91,9 +93,24 @@ function speaker({ id }: PartName, { toModel, points, faces }: Lying): Say {
 const cornerAt = ({ points }: Lying, corner: number): Vector3 => new Vector3().fromArray(points, corner * 3);
 const NOTHING_ELSE = 'Nothing else was checked on it.';
 
-function openMesh({ name }: PartName, lying: Lying, say: Say): Notice | null {
+/** What to say of a mesh that has no inside. */
+const FAULTY: Record<Exclude<Fault, 'crossed'>, (part: PartName, lying: Lying, say: Say) => Notice> = { again: twiceThere, open: openMesh, 'inside-out': insideOut, nothing: noVolume };
+
+function twiceThere({ name }: PartName, { again, box }: Lying, say: Say): Notice {
+  return say(
+    {
+      code: 'double-faces', level: 'error',
+      message: `Faces of “${name}” are there twice: ${again.length} of them. One slicer takes what is between them for solid, another one for empty. ${NOTHING_ELSE}`,
+      fix: 'Take the copy out, or export it again: each edge of a body has exactly two faces.',
+      evidence: [mesh('There again', again.length, '')],
+    },
+    box.getCenter(new Vector3()),
+    { faces: again },
+  );
+}
+
+function openMesh({ name }: PartName, lying: Lying, say: Say): Notice {
   const { twins, faces, openEdges } = lying;
-  if (openEdges === 0) return null;
   const open = Array.from(twins.keys()).filter((h) => twins[h]! < 0);
   const ends = (h: number): [number, number] => [faces[h]!, faces[nextOf(h)]!];
   const beside = new Map<number, number[]>();
@@ -120,10 +137,9 @@ function openMesh({ name }: PartName, lying: Lying, say: Say): Notice | null {
   );
 }
 
-function insideOut({ name }: PartName, lying: Lying, say: Say): Notice | null {
+function insideOut({ name }: PartName, lying: Lying, say: Say): Notice {
   const { bodies, bodyOf } = lying;
   const wrong = bodies.findIndex(({ group }) => group < 0);
-  if (wrong < 0) return null;
   const { center, volumeMm3 } = bodies[wrong]!;
   return say(
     {
@@ -137,11 +153,21 @@ function insideOut({ name }: PartName, lying: Lying, say: Say): Notice | null {
   );
 }
 
-const volumeOf = ({ bodies }: Lying): number => bodies.reduce((sum, { volumeMm3 }) => sum + volumeMm3, 0);
+function crossed({ name }: PartName, { points, faces }: Lying, turned: { faces: number[]; mm2: number }, say: Say): Notice {
+  return say(
+    {
+      code: 'inside-out', level: 'error',
+      message: `“${name}” goes across itself, and a piece of it is inside out: one slicer fills that, another one leaves it empty. ${NOTHING_ELSE}`,
+      fix: 'Draw its outline without a crossing, or join it with itself in your CAD, and export it again.',
+      evidence: [mesh('Inside out', turned.mm2, 'mm²')],
+    },
+    new Vector3().fromArray(points, faces[turned.faces[0]! * 3]! * 3),
+    { faces: turned.faces },
+  );
+}
 
-function noVolume({ name }: PartName, lying: Lying, say: Say): Notice | null {
+function noVolume({ name }: PartName, lying: Lying, say: Say): Notice {
   const volumeMm3 = volumeOf(lying);
-  if (volumeMm3 >= CRUMB_MM3) return null;
   return say(
     {
       code: 'no-volume', level: 'error',

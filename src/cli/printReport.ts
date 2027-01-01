@@ -12,7 +12,7 @@ import { LEVELS, NOT_SEEN, round, type Notice } from '../print/notices';
 import { kindOf, NOZZLE_MM } from '../print/partChecks';
 import { judgePrint, readPrint, type PrintModel, type PrintReport } from '../print/printability';
 import { DRAWN_MM, errorsOf, problemWithMeasure, type Measures } from '../print/profile';
-import { cutTestPieces, describePiece, fileOfPiece, PIECE_MM, slugOf } from '../print/testPiece';
+import { cutTestPieces, describePiece, PIECE_MM, slugOf } from '../print/testPiece';
 
 export type ModelRead = PrintModel & { /** Its places are those of the file: Z up. */ stl?: boolean };
 type Cut = { partId?: string; fitId?: string; atMm?: Vec3; sizeMm?: number };
@@ -139,9 +139,8 @@ function cutPieces({ manifest, geometries, stl }: ModelRead, { parts, fits }: Pr
   const ids = fit ? fit.partIds.filter((id) => parts.some(({ part }) => part.id === id)) : [partId ?? (parts.length === 1 ? parts[0]!.part.id : '')];
   const wrong = ids.find((id) => !parts.some(({ part }) => part.id === id));
   if (wrong !== undefined) throw new Error(wrong ? `testPiece.partId: “${wrong}” is no printed part. They are ${parts.map(({ part }) => part.id).join(', ')}.` : 'testPiece.partId: say which part, there are several.');
-  return atOnce(cutTestPieces({ manifest, geometries }, parts, { partIds: ids, atMm: at, sizeMm })).map(({ part, piece }): Piece => {
+  return atOnce(cutTestPieces({ manifest, geometries }, parts, { partIds: ids, atMm: at, sizeMm })).map(({ part, file, piece }): Piece => {
     if ('refused' in piece) return { partId: part.id, refused: piece.refused };
-    const file = fileOfPiece(manifest.id, part.id);
     files.set(file, geometryToStl(piece.geometry));
     return { partId: part.id, file, says: describePiece(piece, manifest.materials[part.materialId]!.densityKgM3), notices: piece.notices };
   });

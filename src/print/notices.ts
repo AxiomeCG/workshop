@@ -9,14 +9,14 @@ export type Level = 'error' | 'warn' | 'note' | 'unchecked';
 export const LEVELS: readonly Level[] = ['error', 'warn', 'unchecked', 'note'];
 
 export type Code =
-  | 'open-mesh' | 'inside-out' | 'no-volume' | 'loose-piece' | 'too-large' | 'small-base' | 'tall' | 'off-balance' | 'overhang' | 'thin-wall' | 'warp' | 'tongue'
+  | 'double-faces' | 'open-mesh' | 'inside-out' | 'no-volume' | 'loose-piece' | 'too-large' | 'small-base' | 'tall' | 'off-balance' | 'overhang' | 'thin-wall' | 'warp' | 'tongue'
   | 'mass' | 'overlap' | 'too-tight' | 'too-loose' | 'out-of-reach' | 'may-fuse' | 'unchecked-fit' | 'no-room';
 
 export type Evidence = { name: string; value: number | string; unit?: string; from: From };
 
 /** In words, for a page or a request. */
 export const TITLES: Record<Code, string> = {
-  'open-mesh': 'Open mesh', 'inside-out': 'Inside out', 'no-volume': 'No volume', 'loose-piece': 'Loose piece', 'too-large': 'Too large', 'small-base': 'Small base',
+  'double-faces': 'Faces there twice', 'open-mesh': 'Open mesh', 'inside-out': 'Inside out', 'no-volume': 'No volume', 'loose-piece': 'Loose piece', 'too-large': 'Too large', 'small-base': 'Small base',
   tall: 'Tall and narrow', 'off-balance': 'Off balance', overhang: 'Overhang', 'thin-wall': 'Thin wall', warp: 'May lift off the plate', tongue: 'Bends across its layers',
   mass: 'Weight', overlap: 'Overlap', 'too-tight': 'Too tight', 'too-loose': 'Too loose', 'out-of-reach': 'Out of reach', 'may-fuse': 'May fuse',
   'unchecked-fit': 'Fit not checked', 'no-room': 'No room',

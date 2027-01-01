@@ -19,6 +19,10 @@ export type Solid = {
   twins: Int32Array;
   /** How many half edges have none: a mesh with one of them has no inside. */
   openEdges: number;
+  /** More than two faces meet at an edge, as where two boxes stand on each other. Each body still has two of them there. */
+  isCrowded: boolean;
+  /** The faces that are there already, with the same corners. */
+  again: number[];
   bodies: Body[];
   /** Of each face. */
   bodyOf: Int32Array;
@@ -126,21 +130,50 @@ export function edgesFrom(faces: Uint32Array, corners: number): { starts: Uint32
   return { starts, items };
 }
 
-function pairEdges(faces: Uint32Array, corners: number): Int32Array {
+function pairEdges(faces: Uint32Array, corners: number): Pick<Solid, 'twins' | 'isCrowded' | 'again'> {
   const twins = new Int32Array(faces.length).fill(-1);
   const { starts, items } = edgesFrom(faces, corners);
+  let isCrowded = false;
   for (let h = 0; h < faces.length; h++) {
-    if (twins[h]! >= 0) continue;
     const to = faces[nextOf(h)]!;
+    let [found, best] = [0, -1];
     for (let i = starts[to]!; i < starts[to + 1]!; i++) {
       const other = items[i]!;
-      if (twins[other]! >= 0 || faces[nextOf(other)] !== faces[h]) continue;
-      twins[h] = other;
-      twins[other] = h;
+      if (faces[nextOf(other)] !== faces[h]) continue;
+      found++;
+      // A file has one body after the other: of several, the closest one is of the same body.
+      if (twins[other]! < 0 && (best < 0 || Math.abs(other - h) < Math.abs(best - h))) best = other;
+    }
+    isCrowded ||= found > 1;
+    if (twins[h]! >= 0 || best < 0) continue;
+    twins[h] = best;
+    twins[best] = h;
+  }
+  if (!isCrowded) return { twins, isCrowded, again: [] };
+  const again: number[] = [];
+  for (let h = 0; h < faces.length; h += 3) {
+    const [a, b, c] = [faces[h]!, faces[h + 1]!, faces[h + 2]!];
+    for (let i = starts[a]!; i < starts[a + 1]!; i++) {
+      const other = items[i]!;
+      if (other >= h || faces[nextOf(other)] !== b || faces[nextOf(nextOf(other))] !== c) continue;
+      again.push(h / 3);
       break;
     }
   }
-  return twins;
+  return { twins, isCrowded, again };
+}
+
+export const isCrowded = (faces: Uint32Array, corners: number): boolean => pairEdges(faces, corners).isCrowded;
+
+/** The faces of each body that another one has the same corners as, and as much in it: other faces between them make no other body. */
+function* copiesIn({ faces, bodies, bodyOf }: Pick<Solid, 'faces' | 'bodies' | 'bodyOf'>): Generator<void, number[], void> {
+  const corners = bodies.map(() => new Set<number>());
+  faces.forEach((corner, h) => void corners[bodyOf[Math.floor(h / 3)]!]!.add(corner));
+  yield;
+  const isCopy = bodies.map(({ volumeMm3 }, i) =>
+    bodies.slice(0, i).some((other, j) => corners[i]!.size === corners[j]!.size && Math.abs(other.volumeMm3 - volumeMm3) < 1e-4 * Math.abs(volumeMm3) && [...corners[i]!].every((corner) => corners[j]!.has(corner))),
+  );
+  return Array.from(bodyOf.keys()).filter((face) => isCopy[bodyOf[face]!]);
 }
 
 /** Numbers what hangs together: `count` things, of which each names its neighbors. */
@@ -173,7 +206,7 @@ export function* solidOf(geometry: BufferGeometry): Generator<void, Solid, void>
   if (before) return before;
   const { points, faces } = yield* weld(geometry);
   yield;
-  const twins = pairEdges(faces, points.length / 3);
+  const { twins, isCrowded, again } = pairEdges(faces, points.length / 3);
   yield;
   const { of: bodyOf, groups: count } = connected(faces.length / 3, (face, visit) => {
     for (const k of [0, 1, 2]) if (twins[face * 3 + k]! >= 0) visit(Math.floor(twins[face * 3 + k]! / 3));
@@ -196,11 +229,76 @@ export function* solidOf(geometry: BufferGeometry): Generator<void, Solid, void>
   for (const body of bodies) body.center.divideScalar(body.volumeMm3 || 1).add(middle);
   yield;
   const openEdges = twins.reduce((sum, twin) => sum + (twin < 0 ? 1 : 0), 0);
-  const solid = { points, faces, twins, openEdges, bodies, bodyOf, box };
+  if (isCrowded && again.length === 0 && bodies.length > 1) again.push(...(yield* copiesIn({ faces, bodies, bodyOf })));
+  const solid = { points, faces, twins, openEdges, isCrowded, again, bodies, bodyOf, box };
   if (openEdges === 0) yield* groupBodies(solid);
   known.set(geometry, solid);
   yield;
   return solid;
+}
+
+export const volumeOf = ({ bodies }: Pick<Solid, 'bodies'>): number => bodies.reduce((sum, { volumeMm3 }) => sum + volumeMm3, 0);
+/** What has less than that in it is a crumb. */
+export const CRUMB_MM3 = 1;
+/** Why nobody can know what is in a mesh. All the checks go by this: none of them answers where another one gave up. */
+export type Fault = 'again' | 'open' | 'inside-out' | 'nothing' | 'crossed';
+export function* faultOf(solid: Solid): Generator<void, Fault | null, void> {
+  if (solid.again.length > 0) return 'again';
+  if (solid.openEdges > 0) return 'open';
+  if (solid.bodies.some(({ group }) => group < 0)) return 'inside-out';
+  if (volumeOf(solid) < CRUMB_MM3) return 'nothing';
+  return (yield* turnedIn(solid)).mm2 < TURNED_MM2 ? null : 'crossed';
+}
+
+/** Less than that is a fold in a tight bend. */
+const TURNED_MM2 = 4;
+/** Of a mesh with more faces, all the large ones, and some of the others. */
+const MOST_FACES = 8192;
+const BEHIND_MM = 0.002;
+/** By its faces: they are the same once it lies on the plate. */
+const turnedFaces = new WeakMap<Uint32Array, { faces: number[]; mm2: number }>();
+/**
+ * The faces that have nothing solid behind them, in a body that is not inside out: it goes across itself, and a piece of it
+ * is. Some slicers fill that, and others do not.
+ */
+export function* turnedIn(solid: Solid): Generator<void, { faces: number[]; mm2: number }, void> {
+  const { points, faces, bodies, bodyOf } = solid;
+  const before = turnedFaces.get(faces);
+  if (before) return before;
+  yield* prepare(solid);
+  const count = faces.length / 3;
+  const [a, b, c, at] = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+  /** To the middle of a face, and twice its area the way that it looks. */
+  const look = (face: number): Vector3 => {
+    a.fromArray(points, faces[face * 3]! * 3);
+    b.fromArray(points, faces[face * 3 + 1]! * 3);
+    c.fromArray(points, faces[face * 3 + 2]! * 3);
+    at.copy(a).add(b).add(c).divideScalar(3);
+    return b.sub(a).cross(c.sub(a));
+  };
+  const areas = new Float64Array(count);
+  for (let face = 0; face < count; face++) {
+    areas[face] = look(face).length() / 2;
+    if (face % AT_ONCE === 0) yield;
+  }
+  const every = Math.ceil(count / MOST_FACES);
+  const large = (4 * areas.reduce((sum, mm2) => sum + mm2, 0)) / count;
+  const found = { faces: [] as number[], mm2: 0 };
+  for (let face = 0, asked = 0; face < count; face++) {
+    const isLarge = areas[face]! > large;
+    // One that is flat to a line has nothing behind it.
+    if ((!isLarge && face % every !== 0) || areas[face]! < WELD_MM) continue;
+    if (++asked % 128 === 0) yield;
+    const back = look(face).normalize().negate();
+    const grid = gridsOf(solid)[bodies[bodyOf[face]!]!.group]!;
+    at.addScaledVector(back, BEHIND_MM);
+    // From most of them, one look is enough: the far side is seen from behind.
+    if (grid.crossings(at, back, FAR_MM, true)[0]?.out || isIn(grid, at)) continue;
+    found.faces.push(face);
+    found.mm2 += areas[face]! * (isLarge ? 1 : every);
+  }
+  turnedFaces.set(faces, found);
+  return found;
 }
 
 /** What is inside out is a hollow of the smallest body around it. */
@@ -237,6 +335,14 @@ export function* prepare(solid: Solid): Generator<void, void, void> {
   grids.set(solid, made);
 }
 export const gridsOf = (solid: Solid): RayGrid[] => grids.get(solid)!;
+
+const surfaces = new WeakMap<Solid, RayGrid>();
+/** All of its faces, also of a mesh that has no inside: only how far they are can be asked of it. */
+export function* surfaceOf(solid: Solid): Generator<void, RayGrid, void> {
+  const own = surfaces.get(solid) ?? (yield* gridOf(solid.points, solid.faces));
+  surfaces.set(solid, own);
+  return own;
+}
 
 /** Along no axis, and along no diagonal: a ray that goes along a face says nothing. */
 const ASKEW = [new Vector3(0.3713, 0.7921, 0.4847), new Vector3(-0.6517, 0.2339, 0.7216), new Vector3(0.5129, -0.6863, -0.5158)].map((way) => way.normalize()) as [Vector3, Vector3, Vector3];

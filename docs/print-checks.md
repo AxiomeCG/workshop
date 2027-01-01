@@ -38,7 +38,7 @@ The first four of these say that nobody knows what is inside of the mesh. Nothin
 | --- | --- | --- |
 | `double-faces` | Faces that are there again, with the same corners, or a body that is there twice. Each edge of a body has exactly two faces. Two bodies may share an edge, as boxes that stand on each other do. | `error` for one face: what is between may be solid to one slicer, and empty to another. |
 | `open-mesh` | Edges without a face on each side, looking the same way. Points less than 0.001 mm apart are one. | `error` for one edge: a mesh that is open has no inside. |
-| `inside-out` | The volume, with the sign its faces give it. | `error` under 0. |
+| `inside-out` | The volume, with the sign its faces give it. And whether there is something solid behind its faces: where a body goes across itself, a piece of it may be inside out. | `error` under 0, and from 4 mm² of such faces on. |
 | `no-volume` | The volume. | `error` under 1 mm³. |
 | `loose-piece` | A body of the mesh that does not stand on the plate (0.2 mm) and is over 0.05 mm away from any other. | `error`; `warn` for a crumb, under 1 mm³. |
 | `too-large` | The box of the part, and the plate and the height of the printer. | `error` over the exact size. |
