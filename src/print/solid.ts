@@ -30,8 +30,9 @@ export type Lying = Solid & {
   /** How each face looks, and its area. */
   normals: Float64Array;
   areas: Float64Array;
-  /** From here to the assembled model, in millimeters. */
+  /** From here to the assembled model, in millimeters, and back. */
   toModel: (at: Vector3) => Vector3;
+  toPlate: (at: Vector3) => Vector3;
 };
 
 /** Corners that are nearer than that are one. */
@@ -49,13 +50,31 @@ function* weld(geometry: BufferGeometry): Generator<void, Pick<Solid, 'points' |
   const total = index ? index.count : position.count;
   const points = new Float64Array(position.count * 3);
   const mask = 2 ** Math.ceil(Math.log2(position.count + 1)) - 1;
-  const heads = new Int32Array(mask + 1).fill(-1);
-  const next = new Int32Array(position.count);
+  const bucket = (x: number, y: number, z: number) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
+  const chains = () => ({ heads: new Int32Array(mask + 1).fill(-1), next: new Int32Array(position.count) });
+
+  // First those that are exactly the same: what comes near a corner later must not change where it went.
+  const same = chains();
+  const joined = new Int32Array(position.count);
+  const floats = new Float32Array(3);
+  const bits = new Int32Array(floats.buffer);
+  const twinOf = (i: number): number => {
+    // With -0 as 0.
+    floats[0] = position.getX(i) + 0;
+    floats[1] = position.getY(i) + 0;
+    floats[2] = position.getZ(i) + 0;
+    const to = bucket(bits[0]!, bits[1]!, bits[2]!);
+    for (let j = same.heads[to]!; j >= 0; j = same.next[j]!) if (position.getX(j) === position.getX(i) && position.getY(j) === position.getY(i) && position.getZ(j) === position.getZ(i)) return j;
+    same.next[i] = same.heads[to]!;
+    same.heads[to] = i;
+    return i;
+  };
+
+  const { heads, next } = chains();
   let count = 0;
   const at = [0, 0, 0];
   /** The cell of a corner, and the one beside it when it is that near. */
   const [own, beside] = [new Int32Array(3), new Int32Array(3)];
-  const bucket = (x: number, y: number, z: number) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & mask;
   const join = (i: number): number => {
     at[0] = position.getX(i) * 1000;
     at[1] = position.getY(i) * 1000;
@@ -78,9 +97,9 @@ function* weld(geometry: BufferGeometry): Generator<void, Pick<Solid, 'points' |
     heads[to] = count;
     return count++;
   };
-  const joined = new Int32Array(position.count);
   for (let i = 0; i < position.count; i++) {
-    joined[i] = join(i);
+    const twin = twinOf(i);
+    joined[i] = twin === i ? join(i) : joined[twin]!;
     if (i % AT_ONCE === 0) yield;
   }
   const faces = new Uint32Array(total);
@@ -212,7 +231,8 @@ export function gridsOf(solid: Solid): RayGrid[] {
 const ASKEW = [new Vector3(0.3713, 0.7921, 0.4847), new Vector3(-0.6517, 0.2339, 0.7216), new Vector3(0.5129, -0.6863, -0.5158)].map((way) => way.normalize()) as [Vector3, Vector3, Vector3];
 const FAR_MM = 1e5;
 
-function isIn(grid: RayGrid, at: Vector3): boolean {
+/** Whether a point is in what one of the grids has. */
+export function isIn(grid: RayGrid, at: Vector3): boolean {
   const sees = (way: Vector3) => grid.crossings(at, way, FAR_MM).reduce((sum, { out }) => sum + (out ? 1 : -1), 0) > 0;
   // One of them may slip along an edge: two decide.
   const first = sees(ASKEW[0]);
@@ -285,8 +305,9 @@ export function layDown(solid: Solid, turn: Quaternion): Lying {
   box.translate(new Vector3(0, -lowest, 0));
   const back = turn.clone().invert();
   const toModel = (from: Vector3) => new Vector3(from.x, from.y + lowest, from.z).applyQuaternion(back);
-  const bodies = solid.bodies.map((body) => ({ ...body, center: body.center.clone().applyQuaternion(turn).setY(body.center.clone().applyQuaternion(turn).y - lowest) }));
-  return { ...solid, points, box, bodies, toModel, ...looksOf({ points, faces: solid.faces, twins: solid.twins }) };
+  const toPlate = (from: Vector3) => from.clone().applyQuaternion(turn).sub(new Vector3(0, lowest, 0));
+  const bodies = solid.bodies.map((body) => ({ ...body, center: toPlate(body.center) }));
+  return { ...solid, points, box, bodies, toModel, toPlate, ...looksOf({ points, faces: solid.faces, twins: solid.twins }) };
 }
 
 /** How each face looks. One that is flat to a line looks like the one across its longest side. */

@@ -28,6 +28,15 @@ describe('solidOf', () => {
     }
   });
 
+  it('joins a corner that comes again to the same one, whatever came near it meanwhile', () => {
+    // Two loose triangles pass 0.0008 mm from a corner of a closed shape, on both sides of it, each between two of its faces.
+    const x = 2e-6;
+    const [p, q, r, s] = [[x, x, x], [0.01, 0, 0], [0, 0.01, 0], [0, 0, 0.01]] as const;
+    const near = (aside: number) => [x + aside, x, x, x, -0.01, 0, x, 0, -0.01];
+    const soup = [...near(8e-7), ...p, ...r, ...q, ...near(-8e-7), ...p, ...q, ...s, ...p, ...s, ...r, ...q, ...r, ...s];
+    expect(read(new BufferGeometry().setAttribute('position', new Float32BufferAttribute(soup, 3))).openEdges).toBe(2 * 3);
+  });
+
   it('counts the three edges of a triangle that is not there, and those of one that looks the wrong way', () => {
     expect(read(without(box(10, 10, 10), 4)).openEdges).toBe(3);
     const flipped = box(10, 10, 10).toNonIndexed();

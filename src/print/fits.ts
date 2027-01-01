@@ -3,7 +3,8 @@
 import { Box3, Vector3, type BufferGeometry } from 'three';
 import type { Fit, Vec3 } from '../model/assemblySchema';
 import { mesh, mm, round, type Code, type Evidence, type Mark, type Notice } from './notices';
-import { FUSES_MM, type PartName } from './partChecks';
+import type { PartName } from './partChecks';
+import { FUSES_MM } from './pieces';
 import { DEFAULT_ERRORS, type PrinterErrors } from './profile';
 import { gridsOf, isInside, solidOf, TOUCH_MM, type Solid } from './solid';
 
