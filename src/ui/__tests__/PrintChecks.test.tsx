@@ -110,6 +110,16 @@ describe('Before you print', () => {
     expect(last.scene.shown).toBeNull();
   });
 
+  it('has the names of the file in their own letters, and not between backticks', async () => {
+    render(<Page model={weighed(modelOf({ a: box(20, 10, 20), b: box(20, 10, 20, [20.5, 0, 0]) }))} />);
+    await read('1 not checked');
+    open(/Fit not checked/);
+    const [row] = rows() as [HTMLElement];
+    expect([...row.querySelectorAll('code')].map(({ textContent }) => textContent)).toEqual(['fits']);
+    expect(row.textContent).toMatch(/Say in fits of assembly\.json what you expect/);
+    expect(row.textContent).not.toContain('`');
+  });
+
   it('goes to the plate that the part is on', async () => {
     render(<Page model={weighed(modelOf({ slab: box(60, 10, 60, [100, 0, 0]), arm: { mesh: arm(), print: { ...AS_DRAWN, plate: 2 } } }))} />);
     await read(/1 error/);

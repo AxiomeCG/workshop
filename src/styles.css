@@ -151,6 +151,7 @@ svg {
 .totals dd,
 .facts dd,
 .dialog code,
+.finding code,
 .address {
   font-family: var(--mono);
   font-size: 12px;

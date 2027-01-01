@@ -93,6 +93,9 @@ export function PrintChecks({ checks }: { checks: Checks }) {
   );
 }
 
+/** What is between two backticks is a name in the file. */
+const inLetters = (text: string): ReactNode => text.split('`').map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part));
+
 /** Each with where it comes from. */
 const Numbers = ({ rows }: { rows: [name: string, amount: string, from: string][] }) => (
   <dl className="facts numbers">
@@ -130,12 +133,12 @@ function Finding({ notice, open, checks }: { notice: Notice; open: boolean; chec
       <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => checks.onShow(open ? null : notice)}>
         <span className="finding-level">{LEVEL_NAMES[level]}</span>
         <strong>{TITLES[code]}</strong>
-        <span>{message}</span>
+        <span>{inLetters(message)}</span>
       </button>
       {open && (
         <div id={id} className="finding-more">
           {marks.length > 0 && !checks.isOnPlate(notice) && <p className="muted">Not shown: this is on no plate.</p>}
-          <p>{fix}</p>
+          <p>{inLetters(fix)}</p>
           {evidence.length > 0 && <Numbers rows={evidence.map((one) => [one.name, amountOf(one), FROM_NAMES[one.from]])} />}
           <CopyRequest label="Copy this request" text={() => checks.requestFor([notice])}>
             {atMm && (
