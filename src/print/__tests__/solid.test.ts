@@ -1,10 +1,14 @@
 // @vitest-environment node
 import { BufferGeometry, Float32BufferAttribute, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { hullOf, isInside, layDown, longest, narrowest, sectionsAt, solidOf, stretchesOn, type Corner, type Solid } from '../solid';
+import { crossedBy, hullOf, isInside, layDown, longest, narrowest, prepare, sectionsAt, solidOf, type Corner, type Solid } from '../solid';
 import { box, done, holed, insideOut, pin, together, without } from './shapes';
 
-const read = (geometry: BufferGeometry): Solid => done(solidOf(geometry));
+const read = (geometry: BufferGeometry): Solid => {
+  const solid = done(solidOf(geometry));
+  done(prepare(solid));
+  return solid;
+};
 const lying = (geometry: BufferGeometry, turn = new Quaternion()) => layDown(read(geometry), turn);
 
 describe('solidOf', () => {
@@ -108,13 +112,14 @@ describe('a solid on the plate', () => {
 
 describe('rays', () => {
   const ray = (geometry: BufferGeometry, from: [number, number, number], way: [number, number, number], far = 100) =>
-    stretchesOn(read(geometry), new Vector3(...from), new Vector3(...way), far).map(({ fromMm, toMm }) => [fromMm, toMm].map((mm) => Number(mm.toFixed(3))));
+    crossedBy(read(geometry), new Vector3(...from), new Vector3(...way), far).map(({ fromMm, toMm }) => [fromMm, toMm].map((mm) => Number(mm.toFixed(3))));
 
   it('say where a part is solid', () => {
     expect(ray(holed(20, 5, 20, 5), [-20, 2, 0.01], [1, 0, 0])).toEqual([[10, 15], [25, 30]]);
     expect(ray(box(10, 10, 10), [5, 5, 5], [1, 0, 0])).toEqual([[0, 5]]);
-    expect(ray(box(10, 10, 10), [5, 5, 5], [1, 0, 0], 2)).toEqual([[0, 2]]);
-    expect(ray(box(10, 10, 10), [5, 15, 5], [1, 0, 0], 2)).toEqual([]);
+    expect(ray(box(10, 10, 10), [5, 15, 5], [1, 0, 0])).toEqual([]);
+    // Up to there, it meets no face: this is for `isInside`.
+    expect(ray(box(10, 10, 10), [5, 5, 5], [1, 0, 0], 2)).toEqual([]);
   });
 
   it('go through bodies that touch or overlap as through one, also when their sides are level', () => {

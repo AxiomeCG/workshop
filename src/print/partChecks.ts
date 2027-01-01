@@ -32,6 +32,8 @@ const HAIR_MM = 0.005;
 const PARALLEL = Math.cos(Math.PI / 6);
 /** More than that on screen shows nothing more. */
 const MOST_SHOWN = 2000;
+/** Enough of the corners of a thin outline to know what is over and under it. */
+const MOST_PROBES = 24;
 
 export const kindOf = (filament: string): string => filament.trim().split(/[\s-]/)[0]!.toUpperCase();
 
@@ -400,6 +402,9 @@ function* footing({ name }: PartName, lying: Lying, { filament }: PartSetting, s
 const around = ({ corners }: Loop, y: number): Vector3[] => corners.flatMap(([x, z], i) => [new Vector3(x, y, z), new Vector3(corners[(i + 1) % corners.length]![0], y, corners[(i + 1) % corners.length]![1])]);
 
 type Island = Loop & { thickMm: number; level: number };
+/** What is over or under a thin island: other thin ones, by their numbers, and whether something larger is there. */
+type Held = { next: number[]; large: boolean };
+const someOf = (corners: Corner[]): Corner[] => corners.filter((_, i) => i % Math.ceil(corners.length / MOST_PROBES) === 0);
 
 /** What stands up, thin and free at one end: it has its layers across the way it bends. */
 function* tongues({ name }: PartName, lying: Lying, say: Say): Generator<void, Notice[], void> {
@@ -415,29 +420,31 @@ function* tongues({ name }: PartName, lying: Lying, say: Say): Generator<void, N
     yield;
     for (const loop of loops) {
       // No outline is narrower than its area by how long it is: that leaves the large ones out at once.
-      if (loop.areaMm2 <= 0 || loop.areaMm2 > (TONGUE.thickMm + HAIR_MM) * loop.acrossMm) continue;
+      const { minX, maxX, minZ, maxZ } = loop.box;
+      if (loop.areaMm2 <= 0 || loop.areaMm2 > (TONGUE.thickMm + HAIR_MM) * Math.hypot(maxX - minX, maxZ - minZ)) continue;
       const thickMm = narrowest(hullOf(loop.corners));
       if (thickMm > TONGUE.thickMm + HAIR_MM) continue;
       // It is a part of the body that it is in.
-      if (!alone && loop.corners.some(([x, z]) => isInside(lying, new Vector3(x, heights[level]!, z), loop.group))) continue;
+      if (!alone && someOf(loop.corners).some(([x, z]) => isInside(lying, new Vector3(x, heights[level]!, z), loop.group))) continue;
       byLoop.set(loop, thin.length);
       thin.push({ ...loop, thickMm, level });
     }
   }
   if (thin.length === 0) return [];
   /** Of each thin island, the thin ones over and under it, and whether something larger holds it there. */
-  const links = thin.map(({ corners, level }) => {
+  const links: { under: Held; over: Held; onPlate: boolean }[] = [];
+  for (const { corners, level } of thin) {
     const middle = corners.reduce<Corner>(([x, z], corner) => [x + corner[0] / corners.length, z + corner[1] / corners.length], [0, 0]);
-    const probes = [middle, ...corners.map(([x, z]): Corner => [x + (middle[0] - x) * 0.1, z + (middle[1] - z) * 0.1])];
-    const held = (at: number) => {
+    const probes = [middle, ...someOf(corners).map(([x, z]): Corner => [x + (middle[0] - x) * 0.1, z + (middle[1] - z) * 0.1])];
+    const held = (at: number): Held => {
       const loops = sections[at];
       const met = new Set(loops ? probes.flatMap((probe) => islandAt(loops, probe) ?? []) : []);
       const next = [...met].flatMap((loop) => byLoop.get(loop) ?? []);
       return { next, large: [...met].some((loop) => !byLoop.has(loop)) };
     };
-    return { under: held(level - 1), over: held(level + 1), onPlate: level === 0 };
-  });
-  yield;
+    links.push({ under: held(level - 1), over: held(level + 1), onPlate: level === 0 });
+    yield;
+  }
   const beside = links.map(() => new Set<number>());
   links.forEach(({ under, over }, i) => [...under.next, ...over.next].forEach((other) => void (beside[i]!.add(other), beside[other]!.add(i))));
   const { of, groups } = connected(thin.length, (i, visit) => beside[i]!.forEach(visit));
@@ -469,7 +476,8 @@ function* tongues({ name }: PartName, lying: Lying, say: Say): Generator<void, N
   ];
 }
 
-const isIn = ({ corners }: Loop, [x, z]: Corner): boolean => {
+const isIn = ({ corners, box }: Loop, [x, z]: Corner): boolean => {
+  if (x < box.minX || x > box.maxX || z < box.minZ || z > box.maxZ) return false;
   let inside = false;
   for (let i = 0, j = corners.length - 1; i < corners.length; j = i++) {
     const [[ax, az], [bx, bz]] = [corners[i]!, corners[j]!];

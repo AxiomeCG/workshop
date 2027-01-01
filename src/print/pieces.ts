@@ -1,7 +1,7 @@
 /** The bodies of a mesh as a slicer takes them: which of them hang together, and which only nearly touch. */
 
 import { Box3, Vector3 } from 'three';
-import { connected, gridsOf, isInside, TOUCH_MM, type Lying } from './solid';
+import { connected, gridsOf, isInside, prepare, TOUCH_MM, type Lying } from './solid';
 
 /** Closer than that, two sides that are printed together may come out as one. */
 export const FUSES_MM = 0.35;
@@ -22,6 +22,7 @@ export type Piece = {
 
 export function* piecesOf(lying: Lying): Generator<void, Piece[], void> {
   const { faces, bodies, bodyOf, points } = lying;
+  yield* prepare(lying);
   const pieces = gridsOf(lying).map((): Piece => ({ volumeMm3: 0, box: new Box3(), lowest: 0, lowMm: Infinity, joinsMm: Infinity, touches: [], near: [] }));
   yield;
   for (const { group, volumeMm3 } of bodies) pieces[group]!.volumeMm3 += volumeMm3;

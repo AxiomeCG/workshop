@@ -116,6 +116,8 @@ type Side = { ax: number; az: number; bx: number; bz: number; carried: boolean }
 
 /** More of them on a large patch do not change what is said. */
 const MOST_SAMPLES = 400;
+/** How many pieces of an outline are looked at before the page gets its turn. */
+const SIDES_AT_ONCE = 8192;
 /** Every 15°. */
 const WAYS = Array.from({ length: 12 }, (_, i) => [Math.cos((i * Math.PI) / 12), Math.sin((i * Math.PI) / 12)] as const);
 
@@ -137,9 +139,12 @@ function* worstOf(solid: Lying, patch: number[], patchOf: Int32Array): Generator
 
   let worst: Overhang | null = null;
   const rank = (one: Overhang) => (one.level === 'error' ? 1e6 : 0) + one.mm;
-  let count = 0;
+  let read = 0;
   for (const { from, face } of samplesOf(solid, patch)) {
-    if (++count % 16 === 0) yield;
+    if ((read += sides.length + 512) > SIDES_AT_ONCE) {
+      read = 0;
+      yield;
+    }
     if (from.y <= FIRST_MM) continue;
     const under = from.clone();
     under.y -= TOUCH_MM * 1.2;

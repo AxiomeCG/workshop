@@ -198,8 +198,9 @@ function* groupBodies({ points, faces, bodies, bodyOf }: Solid): Generator<void,
   const full = bodies.flatMap((body, i) => (body.volumeMm3 >= 0 ? [{ body, i }] : []));
   full.forEach(({ body }, group) => void (body.group = group));
   if (full.length === bodies.length) return;
-  const around = full.map(({ body, i }) => ({ body, grid: gridOf(points, faces, (face) => bodyOf[face] === i) })).sort((a, b) => a.body.volumeMm3 - b.body.volumeMm3);
-  yield;
+  const around: { body: Body; grid: RayGrid }[] = [];
+  for (const { body, i } of full) around.push({ body, grid: yield* gridOf(points, faces, (face) => bodyOf[face] === i) });
+  around.sort((a, b) => a.body.volumeMm3 - b.body.volumeMm3);
   const at = new Vector3();
   for (const [i, body] of bodies.entries()) {
     if (body.volumeMm3 >= 0) continue;
@@ -209,23 +210,23 @@ function* groupBodies({ points, faces, bodies, bodyOf }: Solid): Generator<void,
   }
 }
 
-function gridOf(points: Float64Array, faces: Uint32Array, takes?: (face: number) => boolean): RayGrid {
+function gridOf(points: Float64Array, faces: Uint32Array, takes?: (face: number) => boolean): Generator<void, RayGrid, void> {
   const index = takes ? faces.filter((_, h) => takes(Math.floor(h / 3))) : faces;
-  return new RayGrid(new BufferGeometry().setAttribute('position', new BufferAttribute(points, 3)).setIndex(new BufferAttribute(index, 1)));
+  return RayGrid.inSteps(new BufferGeometry().setAttribute('position', new BufferAttribute(points, 3)).setIndex(new BufferAttribute(index, 1)));
 }
 
 const grids = new WeakMap<Solid, RayGrid[]>();
-/** What rays are cast against: one grid for each group, as those of two bodies may lie in one another. */
-export function gridsOf(solid: Solid): RayGrid[] {
-  const known = grids.get(solid);
-  if (known) return known;
+/** What rays are cast against: one grid for each group, as those of two bodies may lie in one another. To call before anything that asks where a point or a ray is. */
+export function* prepare(solid: Solid): Generator<void, void, void> {
   const { points, faces, bodies, bodyOf } = solid;
-  const groups = 1 + Math.max(-1, ...bodies.map(({ group }) => group));
+  if (grids.has(solid)) return;
+  const groups = 1 + bodies.reduce((most, { group }) => Math.max(most, group), -1);
   const all = groups === 1 && bodies.every(({ group }) => group === 0);
-  const made = Array.from({ length: groups }, (_, group) => gridOf(points, faces, all ? undefined : (face) => bodies[bodyOf[face]!]!.group === group));
+  const made: RayGrid[] = [];
+  for (let own = 0; own < groups; own++) made.push(yield* gridOf(points, faces, all ? undefined : (face) => bodies[bodyOf[face]!]!.group === own));
   grids.set(solid, made);
-  return made;
 }
+export const gridsOf = (solid: Solid): RayGrid[] => grids.get(solid)!;
 
 /** Along no axis, and along no diagonal: a ray that goes along a face says nothing. */
 const ASKEW = [new Vector3(0.3713, 0.7921, 0.4847), new Vector3(-0.6517, 0.2339, 0.7216), new Vector3(0.5129, -0.6863, -0.5158)].map((way) => way.normalize()) as [Vector3, Vector3, Vector3];
@@ -272,12 +273,6 @@ export function crossedBy(solid: Solid, from: Vector3, way: Vector3, farMm: numb
     else if (one.toMm > last.toMm) Object.assign(last, { toMm: one.toMm, outBy: one.outBy });
   }
   return merged;
-}
-
-/** The same, and right also for a ray that meets no face. */
-export function stretchesOn(solid: Solid, from: Vector3, way: Vector3, farMm: number): Stretch[] {
-  const found = crossedBy(solid, from, way, farMm);
-  return found.length === 0 && isInside(solid, from) ? [{ fromMm: 0, toMm: farMm, inBy: null, outBy: null }] : found;
 }
 
 /** How far ahead a ray comes into another group than this one; `Infinity` when it does not up to there. */
@@ -340,7 +335,7 @@ function looksOf({ points, faces, twins }: Pick<Solid, 'points' | 'faces' | 'twi
 
 export type Corner = [x: number, z: number];
 /** A line around a section, seen from above. A hole has an area under 0. */
-export type Loop = { corners: Corner[]; areaMm2: number; /** Across its box, from corner to corner. */ acrossMm: number; group: number };
+export type Loop = { corners: Corner[]; areaMm2: number; box: { minX: number; maxX: number; minZ: number; maxZ: number }; group: number };
 
 /** What is solid at each of these heights, the lowest first. */
 export function* sectionsAt(solid: Lying, heightsMm: number[]): Generator<void, Loop[][], void> {
@@ -408,7 +403,7 @@ function loopsAt({ points, faces, twins, bodyOf, bodies }: Lying, y: number, cro
     }
     const [x, z] = corners[0]!;
     twice += lastZ * x - lastX * z;
-    loops.push({ corners, areaMm2: twice / 2, acrossMm: Math.hypot(maxX - minX, maxZ - minZ), group: bodies[bodyOf[first]!]!.group });
+    loops.push({ corners, areaMm2: twice / 2, box: { minX, maxX, minZ, maxZ }, group: bodies[bodyOf[first]!]!.group });
   }
   return loops;
 }

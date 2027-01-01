@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { BoxGeometry, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, SphereGeometry, TorusKnotGeometry, Vector3, type BufferGeometry } from 'three';
+import { BoxGeometry, DoubleSide, ExtrudeGeometry, Mesh, MeshBasicMaterial, Path, Raycaster, Shape, SphereGeometry, TorusKnotGeometry, Vector2, Vector3, type BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import { RayGrid } from '../rayGrid';
 
@@ -33,6 +33,41 @@ describe('RayGrid', () => {
       expect(found.map(({ out }) => out)).toEqual(right.map(({ out }) => out));
       found.forEach(({ atM }, n) => expect(Math.abs(atM - right[n]!.atM)).toBeLessThan(1e-6));
       expect(grid.crossings(from, way, 10, true)).toEqual(found.slice(0, 1));
+      crossed += found.length;
+    }
+    expect(crossed).toBeGreaterThan(300);
+  });
+
+  /** A plate with a round hole, made of long thin triangles as a CAD file has them, along no axis. */
+  const plate = (sides: number) => {
+    const outline = new Shape([new Vector2(-0.05, -0.04), new Vector2(0.05, -0.04), new Vector2(0.05, 0.04), new Vector2(-0.05, 0.04)]);
+    outline.holes.push(new Path().setFromPoints(Array.from({ length: sides }, (_, i) => new Vector2(0.03 * Math.sin((i / sides) * 2 * Math.PI), 0.03 * Math.cos((i / sides) * 2 * Math.PI)))));
+    return new ExtrudeGeometry(outline, { depth: 0.01, bevelEnabled: false });
+  };
+
+  it.each([
+    ['a ball', new SphereGeometry(0.05, 48, 32)],
+    ['a knot', new TorusKnotGeometry(0.05, 0.012, 160, 16, 3, 5)],
+    ['a flat board', new BoxGeometry(0.4, 0.004, 0.3)],
+    ['a plate along the axes', plate(600)],
+    ['a tilted plate', plate(600).rotateX(0.7).rotateY(0.4)],
+  ])('finds the same when a triangle is only in the boxes it goes through: %s', (_, geometry) => {
+    const all = new RayGrid(geometry);
+    const work = RayGrid.inSteps(geometry);
+    let step = work.next();
+    while (!step.done) step = work.next();
+    const exact = step.value;
+    const next = randoms(3);
+    let crossed = 0;
+    for (let i = 0; i < 1500; i++) {
+      const from = new Vector3(next(), next(), next()).multiplyScalar(i % 2 === 0 ? 0.2 : 0.05);
+      // Some along an axis, where a ray may run along a face, or between two boxes.
+      const way = i % 5 === 0 ? new Vector3().setComponent(i % 3, next() < 0 ? 1 : -1) : new Vector3(next(), next(), next()).multiplyScalar(0.05).sub(from).normalize();
+      const seen = ({ atM, out }: { atM: number; out: boolean }) => `${atM.toFixed(9)} ${out}`;
+      const found = exact.crossings(from, way, 10).map(seen);
+      expect(found).toEqual(all.crossings(from, way, 10).map(seen));
+      expect(exact.crossings(from, way, 10, true).map(seen)).toEqual(found.slice(0, 1));
+      for (const withinM of [0.002, Infinity]) expect(exact.distance(from, withinM)).toBe(all.distance(from, withinM));
       crossed += found.length;
     }
     expect(crossed).toBeGreaterThan(300);

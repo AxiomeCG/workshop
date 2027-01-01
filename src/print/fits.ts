@@ -6,7 +6,7 @@ import { mesh, mm, round, type Code, type Evidence, type Mark, type Notice } fro
 import type { PartName } from './partChecks';
 import { FUSES_MM } from './pieces';
 import { DEFAULT_ERRORS, type PrinterErrors } from './profile';
-import { gridsOf, isInside, solidOf, TOUCH_MM, type Solid } from './solid';
+import { gridsOf, isInside, prepare, solidOf, TOUCH_MM, type Solid } from './solid';
 
 /** One of the two parts, as it is in the assembled model. */
 export type PairSide = {
@@ -55,7 +55,7 @@ export function* readPair(a: PairSide, b: PairSide, { kind, atM }: Partial<Pick<
   const broken = sides.flatMap(({ part }, i) => (solids[i]!.openEdges > 0 || solids[i]!.bodies.some(({ group }) => group < 0) ? [part] : []));
   const reading: PairReading = { sides, broken, overlap: null, apart: null, gap: null };
   if (broken.length > 0) return reading;
-  yield;
+  for (const solid of solids) yield* prepare(solid);
   const place = atM && { at: new Vector3(...atM).multiplyScalar(1000), mm: PLACE_MM };
   const nearby = yield* samplesNear(solids, place ?? null, kind !== undefined && kind !== 'touch' ? REACH_MM : 0);
   reading.overlap = yield* overlapOf(solids, nearby);
