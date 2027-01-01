@@ -46,20 +46,18 @@ const inFront: PointsMaterial['onBeforeCompile'] = (shader) => {
 const MANY = 600;
 /** More numbers than that are dots all over a face. Fewer are places, each by itself. */
 const FEW = 12;
-/** As wide as a dot is on screen: those of a face are small in a small view, or they would cover it. */
-const DOT_PX = { place: 10, face: 3.5, ofView: 1 / 210 };
+/** How wide a dot is on screen, whatever its density. Those of a face are smaller in a small view, or they would cover it. */
+const DOT_PX = { place: 10, face: { least: 2, most: 3.5, ofView: 1 / 210 } };
 const pointsOf = (numbers: number[]) => new BufferGeometry().setAttribute('position', new BufferAttribute(Float32Array.from(numbers), 3));
 
 /** Strong where it is in sight, and faint through the part. */
 function MarkOnPart({ mark: { atMm, faces, lines, points }, title }: { mark: Mark; title: string | null }) {
   const { accent } = usePalette();
-  // Points are as large as they are in pixels of the screen, and a phone has more of these.
-  const ratio = useThree((state) => state.viewport.dpr);
   const highPx = useThree((state) => state.size.height);
   const skin = useMemo(() => (faces ? pointsOf(faces) : null), [faces]);
   const dots = useMemo(() => pointsOf(points ?? (faces || lines ? [] : atMm)), [points, faces, lines, atMm]);
   const isFace = (points?.length ?? 0) > FEW;
-  const dot = { map: DISC, color: accent, size: (isFace ? Math.min(DOT_PX.face, highPx * DOT_PX.ofView) : DOT_PX.place) * ratio, sizeAttenuation: false, transparent: true, depthWrite: false, toneMapped: false };
+  const dot = { map: DISC, color: accent, size: isFace ? Math.max(DOT_PX.face.least, Math.min(DOT_PX.face.most, highPx * DOT_PX.face.ofView)) : DOT_PX.place, sizeAttenuation: false, transparent: true, depthWrite: false, toneMapped: false };
   useEffect(() => () => skin?.dispose(), [skin]);
   useEffect(() => () => dots.dispose(), [dots]);
   return (
