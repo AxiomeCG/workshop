@@ -30,7 +30,7 @@ const IMMOVABLE = { times: 1e4, effort: 1e6 };
 /** In a loop, to turn by 1 radian counts as much as to go this far. */
 const TURN_M = 0.05;
 /** A hand goes to where the pointer is as fast as this share of the way in a second, no faster than that, and gives no more on a crank. */
-const HAND = { perS: 20, fastest: { pivot: 720 * RAD, slide: 1 }, mostN: 20 };
+const HAND = { perS: 20, fastest: { pivot: 1440 * RAD, slide: 1 }, mostN: 20 };
 const SPRING_DAMPING = 0.1;
 
 const within = (value: number, least: number, most: number) => Math.min(most, Math.max(least, value));
@@ -66,7 +66,7 @@ export type Mechanism = {
   read(touches: (id: string) => boolean): void;
   /** Gives a motor another speed, in degrees or meters for a second. */
   tell(id: string, speed: number): void;
-  /** The user has it in hand, this far from its axis, and wants it there, in radians or meters. */
+  /** The user has it in hand, this far from its axis, and wants it there, in radians or meters. About an axis, it goes there by the shorter way. */
   hold(id: string, value: number, reachM: number): void;
   letGo(id: string): void;
   held(): boolean;
@@ -474,11 +474,12 @@ function pushesOf(axle: Axle): Push[] {
   const atMost = (goal: number, most: number): Aim => ({ goal, least: -most, most });
   const friction = 'pivot' in joint ? joint.frictionNm : joint.frictionN;
   const limits = 'pivot' in joint ? joint.limitsDeg?.map((deg) => deg * RAD) : joint.limitsM;
+  const toHand = (to: number) => (kind === 'pivot' ? Math.atan2(Math.sin(to - axle.value), Math.cos(to - axle.value)) : to - axle.value);
   /** Lets it go as far as there is room. `side`: which way it pushes, and it never pulls. */
   const stop = (to: number, side: 1 | -1) => push(true, (seconds) => ({ goal: (to - axle.value) / seconds, least: side > 0 ? 0 : -Infinity, most: side > 0 ? Infinity : 0 }));
   return [
     ...(joint.motor || joint.byHand
-      ? [push(false, (seconds) => (axle.held ? atMost(within((axle.held.value - axle.value) * HAND.perS, -HAND.fastest[kind], HAND.fastest[kind]), axle.held.most * seconds) : atMost(axle.told, mostOf(joint) * seconds)))]
+      ? [push(false, (seconds) => (axle.held ? atMost(within(toHand(axle.held.value) * HAND.perS, -HAND.fastest[kind], HAND.fastest[kind]), axle.held.most * seconds) : atMost(axle.told, mostOf(joint) * seconds)))]
       : []),
     ...(friction ? [push(false, (seconds) => atMost(0, friction * seconds))] : []),
     ...(limits ? [stop(limits[0]!, 1), stop(limits[1]!, -1)] : []),

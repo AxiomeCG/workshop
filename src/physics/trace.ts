@@ -13,7 +13,8 @@ const BEHIND_M = 0.004;
 const STRAIGHT_M = 5e-5;
 const STAYS_M = 2e-5;
 /** Of a line: bounded, whatever a scene does. */
-const MOST = { points: 6000, between: 200 };
+export const MOST_POINTS = 6000;
+const MOST_BETWEEN = 200;
 const LENGTH_M = 10;
 
 /** A point of a line, from the origin of what it is on, with the way out of the surface there. `starts`: nothing leads to it. */
@@ -41,7 +42,7 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
   let drawing = false;
   const live = () => (drawing ? points.at(-1)!.at.distanceTo(points.at(-2)!.at) : 0);
   const lengthM = () => sureM + live();
-  const full = () => lengthM() >= mostM - 1e-9 || points.length >= MOST.points;
+  const full = () => lengthM() >= mostM - 1e-9 || points.length >= MOST_POINTS;
 
   /** The place of the surface that the point touches. */
   const touched = (): { at: Vector3; out: Vector3 } | null => {
@@ -90,7 +91,7 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
       const [anchor, last] = [points.at(-2)!, points.at(-1)!];
       if (at.distanceTo(last.at) < STAYS_M) return;
       const straight = new Line3(anchor.at, at);
-      if (between.length < MOST.between && between.every((one) => straight.closestPointToPoint(one, true, new Vector3()).distanceTo(one) < STRAIGHT_M)) {
+      if (between.length < MOST_BETWEEN && between.every((one) => straight.closestPointToPoint(one, true, new Vector3()).distanceTo(one) < STRAIGHT_M)) {
         points[points.length - 1] = { at, out, starts: false };
       } else {
         sureM += live();

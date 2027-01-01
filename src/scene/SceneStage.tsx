@@ -1,22 +1,25 @@
 /** The 3D view of a described scene: its room, its things where the physics has them, its lamps and its cameras. */
 
 import { Environment, Lightformer, OrbitControls } from '@react-three/drei';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import type { Box3D } from 'box3d-wasm/standard';
-import { Suspense, use, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Box3, Color, FrontSide, MeshStandardMaterial, NeutralToneMapping, PerspectiveCamera, PointLight, Vector3, type Group, type Object3D } from 'three';
+import { Suspense, use, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
+import { Box3, CircleGeometry, Color, FrontSide, Matrix4, MeshStandardMaterial, NeutralToneMapping, PerspectiveCamera, PlaneGeometry, PointLight, Quaternion, Vector3, type Group, type InstancedMesh, type Object3D } from 'three';
+import type { Joint } from '../model/assemblySchema';
 import { lightColor } from '../model/lighting';
-import { releaseScene, type LoadedItem, type LoadedScene, type Piece } from '../model/loadScene';
+import { releaseScene, turnOf, type LoadedItem, type LoadedScene, type Piece } from '../model/loadScene';
 import { wallsOf, type WallPlan } from '../model/roomShell';
-import type { SceneCamera, SceneLight, SceneRoom } from '../model/sceneFile';
+import { movedBy, type SceneCamera, type SceneJoint, type SceneLight, type SceneRoom, type SceneTrace } from '../model/sceneFile';
 import { easeInOutCubic } from '../model/stepAnimation';
 import { loadBox3D, STEP_S, type Pose } from '../physics/box3dWorld';
 import { createScenePlay, type ScenePlay, type SceneReport } from '../physics/scenePlay';
+import { MOST_POINTS } from '../physics/trace';
 import type { Theme } from '../ui/theme';
 import { goHome, type CameraPose } from './cameraHome';
 import { PALETTES } from './palette';
 import { SOFT, SOFT_MAP } from './softShadows';
 import { createPartMaterial } from './partMaterial';
+import { useJointDrag } from './useJointDrag';
 import { SceneBoundary, StudioFloor } from './Workbench';
 
 /** Whether the scene runs, and since which start: another `run` begins it again. */
@@ -26,6 +29,8 @@ type Props = {
   scene: LoadedScene;
   playing: Playing;
   onEnd: (report: SceneReport) => void;
+  /** The user has taken something in hand: it plays from now on, also when it was over. */
+  onTake: () => void;
   viewResetKey: number;
   onCameraMoved: (moved: boolean) => void;
   theme: Theme;
@@ -41,7 +46,7 @@ const NIGHT = 0.05;
 /** How bright one lumen is on screen: by day a lamp hardly shows, at night the view gets used to it. It is only for show. */
 const PER_LUMEN = { day: 0.004, night: 0.02 };
 
-export default function SceneStage({ scene, playing, onEnd, viewResetKey, onCameraMoved, theme }: Props) {
+export default function SceneStage({ scene, playing, onEnd, onTake, viewResetKey, onCameraMoved, theme }: Props) {
   const day = scene.daylight ?? 1;
   const palette = PALETTES[theme];
   const background = scene.room && day < 0.6 ? new Color(palette.background).lerp(new Color('#0A0B0F'), 1 - day) : palette.background;
@@ -59,7 +64,7 @@ export default function SceneStage({ scene, playing, onEnd, viewResetKey, onCame
         <DayLight day={day} spreadM={scene.room ? Math.hypot(...scene.room.sizeM) / 2 : 2} />
         {scene.room ? <RoomShell room={scene.room} day={day} /> : <StudioFloor spread={2} dark={false} />}
         <Suspense fallback={null}>
-          <Things key={playing.run} scene={scene} playing={playing} onEnd={onEnd} viewResetKey={viewResetKey} onCameraMoved={onCameraMoved} />
+          <Things key={playing.run} scene={scene} playing={playing} onEnd={onEnd} onTake={onTake} viewResetKey={viewResetKey} onCameraMoved={onCameraMoved} />
         </Suspense>
         <Release scene={scene} />
       </Canvas>
@@ -158,12 +163,34 @@ const moveTo = (group: Group | undefined, { position, rotation }: Pose) => {
   group?.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
 };
 
+/** The joint that one moves by taking an item: its own, or that of what it hangs on. */
+function jointInHand(joints: readonly SceneJoint[], id: string): SceneJoint | undefined {
+  const joint = joints.find((one) => movedBy(one) === id);
+  return !joint || joint.byHand ? joint : joint.on === undefined ? undefined : jointInHand(joints, joint.on);
+}
+
+const turnBy = ({ x, y, z, w }: Pose['rotation']) => new Quaternion(x, y, z, w);
+
+/** A joint as one drags it, seen from what holds it, which may go elsewhere since. */
+function asDragged(joint: SceneJoint, item: Pose, on: Pose | undefined): Joint {
+  const back = on ? turnBy(on.rotation).invert() : new Quaternion();
+  const turn = back.clone().multiply(turnBy(item.rotation));
+  const from = new Vector3().copy(item.position).sub(on ? new Vector3().copy(on.position) : new Vector3()).applyQuaternion(back);
+  const pivots = 'pivot' in joint;
+  return {
+    id: joint.id, name: joint.id, type: pivots ? 'revolute' : 'slider', classcadConstraint: '', partIds: [], axis: new Vector3(...joint.axis).applyQuaternion(turn).toArray(),
+    // Its stops and its weight hold it back, and not the hand.
+    minM: -Infinity, maxM: Infinity, defaultM: 0, ...(pivots && { pivotM: new Vector3(...(joint.atM ?? [0, 0, 0])).applyQuaternion(turn).add(from).toArray() }),
+  };
+}
+
 /** The physics world of one run, and the things it moves. */
-function Things({ scene, playing, onEnd, viewResetKey, onCameraMoved }: Omit<Props, 'theme'>) {
+export function Things({ scene, playing, onEnd, onTake, viewResetKey, onCameraMoved }: Omit<Props, 'theme'>) {
   const b3: Box3D = use(loadBox3D());
   const invalidate = useThree((state) => state.invalidate);
   const play = useRef<ScenePlay>(null);
   const groups = useRef(new Map<string, Group>());
+  const room = useRef<Group>(null);
   const [shot, setShot] = useState<ReturnType<ScenePlay['shot']>>(null);
 
   useLayoutEffect(() => {
@@ -199,23 +226,108 @@ function Things({ scene, playing, onEnd, viewResetKey, onCameraMoved }: Omit<Pro
     onEnd(now.report());
   }, -1);
 
+  /** The joints that the user may take, by the item that one takes them by. */
+  const inHand = useMemo(() => {
+    const poseOf = (id: string): Pose => {
+      const { atM: [x, y, z], turnDeg } = scene.items.find((item) => item.id === id)!;
+      const turn = turnOf(turnDeg);
+      return { position: { x, y, z }, rotation: { x: turn.x, y: turn.y, z: turn.z, w: turn.w } };
+    };
+    return new Map(scene.items.flatMap(({ id }) => {
+      const joint = jointInHand(scene.joints, id);
+      return joint ? [[id, asDragged(joint, poseOf(movedBy(joint)), joint.on === undefined ? undefined : poseOf(joint.on))] as const] : [];
+    }));
+  }, [scene]);
+  /** How far from its axis the joint was taken. */
+  const reachM = useRef(0);
+  const { take, hoverIn, hoverOut } = useJointDrag({
+    onTake({ id, axis, pivotM }, at) {
+      const { on } = scene.joints.find((joint) => joint.id === id)!;
+      const frame = on === undefined ? room.current : groups.current.get(on);
+      if (!frame || !play.current) return null;
+      const arm = frame.worldToLocal(at.clone()).sub(new Vector3(...(pivotM ?? [0, 0, 0])));
+      reachM.current = arm.cross(new Vector3(...axis).normalize()).length();
+      return { value: play.current.jointValue(id), frame };
+    },
+    onDrag({ id }, value) {
+      if (!play.current) return;
+      if (ended.current || !playing.on) fresh.current = true;
+      ended.current = false;
+      play.current.hold(id, value, reachM.current);
+      onTake();
+      invalidate();
+    },
+    onLetGo: ({ id }) => play.current?.letGo(id),
+  });
+
+  return (
+    <group ref={room}>
+      <CameraRig scene={scene} shot={shot} viewResetKey={viewResetKey} onMoved={onCameraMoved} />
+      {scene.items.map((item) => {
+        const joint = inHand.get(item.id);
+        return (
+          <group
+            key={item.id}
+            name={item.id}
+            ref={(group) => {
+              if (group) groups.current.set(item.id, group);
+              else groups.current.delete(item.id);
+            }}
+            {...(joint ? { onPointerDown: take(joint), onPointerOver: hoverIn, onPointerOut: hoverOut } : inHand.size > 0 && { onPointerDown: stopHere, onPointerOver: stopHere })}
+          >
+            <Looks item={item} lit={scene.lights.find(({ on, lumens }) => on === item.id && lumens > 0)} solid={inHand.size > 0} />
+            {scene.lights.map((light, i) => light.on === item.id && <SceneLamp key={light.id} light={light} index={i} day={scene.daylight ?? 1} shade={hasShade(item)} />)}
+            {scene.traces.map((trace) => trace.on === item.id && <Ink key={trace.id} trace={trace} play={play} />)}
+          </group>
+        );
+      })}
+      {scene.traces.map((trace) => trace.on === 'floor' && <Ink key={trace.id} trace={trace} play={play} />)}
+      {scene.lights.map((light, i) => light.on === undefined && <SceneLamp key={light.id} light={light} index={i} day={scene.daylight ?? 1} />)}
+    </group>
+  );
+}
+
+/** What is in front hides from the pointer what can be taken behind it. */
+const stopHere = (event: ThreeEvent<PointerEvent>) => event.stopPropagation();
+
+const INK = { color: '#23272F', widthM: 0.0015, /** Over what it is on, for the eye to have it in front. */ liftM: 1e-4 };
+const ONE = { piece: new PlaneGeometry(1, 1), end: new CircleGeometry(0.5, 12) };
+
+/** The line that a trace has left so far: a strip for each piece, and a disc where two of them meet. */
+function Ink({ trace: { id, color = INK.color, widthM = INK.widthM }, play }: { trace: SceneTrace; play: RefObject<ScenePlay | null> }) {
+  const pieces = useRef<InstancedMesh>(null);
+  const ends = useRef<InstancedMesh>(null);
+  const drawn = useRef(0);
+  useFrame(() => {
+    const points = play.current?.ink(id) ?? [];
+    const [strips, discs] = [pieces.current!, ends.current!];
+    // The last one of before may have gone on.
+    const from = Math.max(0, Math.min(drawn.current, points.length) - 1);
+    if (points.length === drawn.current && points.length === 0) return;
+    for (let i = from; i < points.length; i++) {
+      const { at, out, starts } = points[i]!;
+      const last = starts ? at : points[i - 1]!.at;
+      const along = at.clone().sub(last);
+      const lengthM = along.length();
+      if (lengthM > 0) along.divideScalar(lengthM);
+      else along.crossVectors(out, Math.abs(out.y) > 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 1, 0)).normalize();
+      const turn = new Matrix4().makeBasis(along, out.clone().cross(along), out);
+      const place = (x: number, y: number, middle: Vector3) => turn.clone().scale(new Vector3(x, y, 1)).setPosition(middle.addScaledVector(out, INK.liftM));
+      strips.setMatrixAt(i, place(lengthM, widthM, at.clone().lerp(last, 0.5)));
+      discs.setMatrixAt(i, place(widthM, widthM, at.clone()));
+    }
+    for (const mesh of [strips, discs]) {
+      mesh.count = points.length;
+      mesh.instanceMatrix.addUpdateRange(from * 16, (points.length - from) * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    drawn.current = points.length;
+  });
+  const material = <meshStandardMaterial color={color} roughness={0.9} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />;
   return (
     <>
-      <CameraRig scene={scene} shot={shot} viewResetKey={viewResetKey} onMoved={onCameraMoved} />
-      {scene.items.map((item) => (
-        <group
-          key={item.id}
-          name={item.id}
-          ref={(group) => {
-            if (group) groups.current.set(item.id, group);
-            else groups.current.delete(item.id);
-          }}
-        >
-          <Looks item={item} lit={scene.lights.find(({ on, lumens }) => on === item.id && lumens > 0)} />
-          {scene.lights.map((light, i) => light.on === item.id && <SceneLamp key={light.id} light={light} index={i} day={scene.daylight ?? 1} shade={hasShade(item)} />)}
-        </group>
-      ))}
-      {scene.lights.map((light, i) => light.on === undefined && <SceneLamp key={light.id} light={light} index={i} day={scene.daylight ?? 1} />)}
+      <instancedMesh ref={pieces} args={[ONE.piece, undefined, MOST_POINTS]} count={0} frustumCulled={false} raycast={noHit} receiveShadow>{material}</instancedMesh>
+      <instancedMesh ref={ends} args={[ONE.end, undefined, MOST_POINTS]} count={0} frustumCulled={false} raycast={noHit} receiveShadow>{material}</instancedMesh>
     </>
   );
 }
@@ -250,12 +362,12 @@ export function SceneLamp({ light: { atM, kelvin, lumens }, index, day, shadow =
   );
 }
 
-/** What is seen of an item. `off`: its lamp does not shine, and nothing of it glows. */
-export function Looks({ item, lit, off = false }: { item: LoadedItem; lit: SceneLight | undefined; off?: boolean }) {
-  return item.pieces.map((piece, i) => piece.seen && <PieceMesh key={i} piece={piece} lit={lit} off={off} />);
+/** What is seen of an item. `off`: its lamp does not shine, and nothing of it glows. `solid`: the pointer stops at it. */
+export function Looks({ item, lit, off = false, solid = false }: { item: LoadedItem; lit: SceneLight | undefined; off?: boolean; solid?: boolean }) {
+  return item.pieces.map((piece, i) => piece.seen && <PieceMesh key={i} piece={piece} lit={lit} off={off} solid={solid} />);
 }
 
-function PieceMesh({ piece, lit, off }: { piece: Piece; lit: SceneLight | undefined; off: boolean }) {
+function PieceMesh({ piece, lit, off, solid }: { piece: Piece; lit: SceneLight | undefined; off: boolean; solid: boolean }) {
   const { geometry, look } = piece;
   const lets = letsThrough(piece);
   const material = useMemo(() => {
@@ -277,7 +389,7 @@ function PieceMesh({ piece, lit, off }: { piece: Piece; lit: SceneLight | undefi
         if (mesh && !lets) for (let k = 0; k < 4; k++) mesh.layers.enable(layerOf(k));
       }}
       onBeforeShadow={nearSideForShades}
-      geometry={geometry} material={material} castShadow={!('opacity' in look && (look.opacity ?? 1) < 1)} receiveShadow raycast={noHit}
+      geometry={geometry} material={material} castShadow={!('opacity' in look && (look.opacity ?? 1) < 1)} receiveShadow {...(!solid && { raycast: noHit })}
     />
   );
 }

@@ -340,6 +340,22 @@ svg {
   right: 12px;
 }
 
+.take-hint {
+  position: absolute;
+  z-index: 10;
+  top: 12px;
+  left: 12px;
+  max-width: calc(100% - 80px);
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink-2);
+  font-size: 13px;
+  pointer-events: none;
+}
+
 .scene-error {
   display: grid;
   place-content: center;
