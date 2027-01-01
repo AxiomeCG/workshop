@@ -129,6 +129,14 @@ describe('a crank taken by hand', () => {
   });
 });
 
+it('stops and says why when a joint cannot be worked out', async () => {
+  const wild = { items: [{ id: 'crank', body: 'free', massKg: 0.001, atM: [0, 1, 0], shapes: [{ cylinder: [0.03, 0.01] }] }], joints: [{ id: 'turn', pivot: 'crank', axis: [0, 1, 0] }], events: [{ atS: 0.1, push: 'crank', impulseNs: [0, 0, 100], atM: [0.03, 0, 0] }] };
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await show(await load(wild), { run: 0, on: true, slow: false });
+  await expect(pass(1)).rejects.toThrow('"turn" goes faster and faster');
+  expect(onEnd).not.toHaveBeenCalled();
+});
+
 describe('the line that a thing leaves', () => {
   const pen = {
     items: [

@@ -192,6 +192,9 @@ export function Things({ scene, playing, onEnd, onTake, viewResetKey, onCameraMo
   const groups = useRef(new Map<string, Group>());
   const room = useRef<Group>(null);
   const [shot, setShot] = useState<ReturnType<ScenePlay['shot']>>(null);
+  const [failed, setFailed] = useState<unknown>(null);
+  // Only what goes wrong while it renders gets to the boundary, that says so.
+  if (failed) throw failed;
 
   useLayoutEffect(() => {
     const made = createScenePlay(b3, scene);
@@ -217,7 +220,12 @@ export function Things({ scene, playing, onEnd, onTake, viewResetKey, onCameraMo
     // After a rest, the time since the last frame is the rest.
     unspentS.current = fresh.current ? STEP_S : Math.min(unspentS.current + deltaS * (playing.slow ? SLOW : 1), MAX_FRAME_S);
     fresh.current = false;
-    for (; unspentS.current >= STEP_S && !now.done(); unspentS.current -= STEP_S) now.step();
+    try {
+      for (; unspentS.current >= STEP_S && !now.done(); unspentS.current -= STEP_S) now.step();
+    } catch (error) {
+      play.current = null;
+      return setFailed(error);
+    }
     for (const { id } of scene.items) moveTo(groups.current.get(id), now.pose(id));
     if (now.shot() !== shot) setShot(now.shot());
     if (!now.done()) return invalidate();

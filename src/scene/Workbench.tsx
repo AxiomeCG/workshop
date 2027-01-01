@@ -428,7 +428,7 @@ export class SceneBoundary extends Component<{ children: ReactNode }, { error: E
     if (!this.state.error) return this.props.children;
     return (
       <div className="scene-error" role="alert">
-        <p>The 3D view could not start.</p>
+        <p>The 3D view has stopped.</p>
         <p className="muted">{this.state.error.message}</p>
         <button type="button" className="button" onClick={() => this.setState({ error: null })}>
           Try again

@@ -4,6 +4,7 @@ import type { Body, Shape, Vec } from 'box3d-wasm/standard';
 import { Line3, Quaternion, Vector3 } from 'three';
 import type { Vec3 } from '../model/assemblySchema';
 import type { SceneTrace } from '../model/sceneFile';
+import type { Pose } from './box3dWorld';
 
 /** So near to a surface, a point touches it: two things at rest on each other in Box3D are up to some tenths of a millimeter apart. */
 export const TOUCHES_M = 5e-4;
@@ -34,8 +35,11 @@ export type Ink = {
 };
 
 const at3 = ({ x, y, z }: Vec) => new Vector3(x, y, z);
+/** `place`: where it is seen. Its body is there too, but for what its joints give. */
+type Seen = { body: Body; place: () => Pose };
 
-export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: SceneTrace, by: Body, on: Body, surface: readonly Shape[]): Ink {
+export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: SceneTrace, by: Seen, on: Seen, surface: readonly Shape[]): Ink {
+  const middle = at3(by.body.getWorldCenterOfMass()).sub(at3(by.body.getPosition())).applyQuaternion(new Quaternion().copy(by.body.getRotation() as Quaternion).invert());
   const points: InkPoint[] = [];
   /** The length up to the last point but one, which stays. */
   let sureM = 0;
@@ -47,20 +51,26 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
   const lengthM = () => sureM + live();
   const full = () => lengthM() >= mostM - 1e-9 || points.length >= MOST_POINTS;
 
-  /** The place of the surface that the point touches. */
+  /** The place of the surface that the point touches, from the origin of what it is on. */
   const touched = (): { at: Vector3; out: Vector3 } | null => {
-    const tip = at3(by.getWorldPoint({ x: atM[0], y: atM[1], z: atM[2] }));
+    const [pen, paper] = [by.place(), on.place()];
+    const back = new Quaternion().copy(paper.rotation as Quaternion).invert();
+    const fromPaper = (point: Vector3) => point.applyQuaternion(pen.rotation as Quaternion).add(at3(pen.position)).sub(at3(paper.position)).applyQuaternion(back);
+    const tip = fromPaper(new Vector3(...atM));
     // From the middle of the thing and out through its point: the way a pen goes to its paper.
-    const way = tip.clone().sub(at3(by.getWorldCenterOfMass()));
-    if (way.lengthSq() < 1e-12) way.set(0, -1, 0);
+    const way = tip.clone().sub(fromPaper(middle.clone()));
+    if (way.lengthSq() < 1e-12) way.set(0, -1, 0).applyQuaternion(back);
     way.normalize();
-    const from = tip.clone().addScaledVector(way, -LOOKS_M);
-    const reach = way.clone().multiplyScalar(2 * LOOKS_M);
+    const turn = on.body.getRotation() as Quaternion;
+    const home = at3(on.body.getPosition());
+    const from = tip.clone().addScaledVector(way, -LOOKS_M).applyQuaternion(turn).add(home);
+    const reach = way.clone().multiplyScalar(2 * LOOKS_M).applyQuaternion(turn);
+    const away = new Quaternion().copy(turn).invert();
     for (const shape of surface) {
       const hit = shape.rayCast({ x: from.x, y: from.y, z: from.z }, { x: reach.x, y: reach.y, z: reach.z });
       if (!hit.hit || hit.fraction <= 0) continue;
-      const out = at3(hit.normal);
-      const gapM = tip.clone().sub(at3(hit.point)).dot(out);
+      const out = at3(hit.normal).applyQuaternion(away);
+      const gapM = tip.clone().sub(at3(hit.point).sub(home).applyQuaternion(away)).dot(out);
       nearestM = Math.min(nearestM, Math.max(0, gapM));
       if (gapM <= TOUCHES_M) return { at: tip.addScaledVector(out, -gapM), out };
     }
@@ -83,9 +93,7 @@ export function createInk({ atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] }: Sc
       if (full()) return drawing ? end() : undefined;
       const found = touched();
       if (!found) return drawing ? end() : undefined;
-      const back = new Quaternion().copy(on.getRotation() as Quaternion).invert();
-      const at = found.at.sub(at3(on.getPosition())).applyQuaternion(back);
-      const out = found.out.applyQuaternion(back);
+      const { at, out } = found;
       if (!drawing) {
         drawing = true;
         between = [];

@@ -43,10 +43,12 @@ export type Axle = {
   apart: number;
   /** Gives the joint of Box3D a speed to keep with some effort, and a way to go until it stops. Or takes them back. */
   lend: (what?: { speed: number; most: number; room: [number, number] }) => void;
-  /** The effort that took, all that its group could spare, and the share of it that it took. */
-  lent: () => number; spare: number; used: number;
-  /** How fast it goes in Box3D, and whether it would not go there as it is told without some effort. */
-  goes: () => number; needs: boolean;
+  /** Whether it has some effort to give there, the effort that took, all that its group could spare, and the share of it that it took. */
+  lends: boolean; lent: () => number; spare: number; used: number;
+  /** How fast it goes, when what holds it and its item go so. */
+  along: (on: Motion, item: Motion) => number;
+  /** How fast it goes in Box3D, how fast it is to go there at the end of this part of a step, how far off that it was then, and whether it takes some effort. */
+  goes: () => number; due: number; off: number; needs: boolean;
   /** What its motor was last told. */
   told: number; effort: number; peak: number;
   /** Where it was and what its motor gave, for a little while up to now. */
@@ -77,9 +79,9 @@ export function createPart(id: string, body: Body, moved: NonNullable<Found['mov
 export const middleOf = ({ center }: Part, { at: place, turn }: Place): Vector3 => center.clone().applyQuaternion(turn).add(place);
 /** Where the middle of a part is now, and how it resists to being turned there. */
 export function weigh(part: Part): void {
-  part.middle.copy(middleOf(part, part));
+  part.middle = middleOf(part, part);
   const turn = matrixOf(part.turn);
-  part.turning.copy(turn).multiply(part.inertia).multiply(turn.transpose());
+  part.turning = turn.clone().multiply(part.inertia).multiply(turn.transpose());
 }
 
 /** Box3D does not tell how a body resists to being turned: a knock about each axis does. */
@@ -137,8 +139,8 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
   const wayFrom = ({ turn }: Place) => main.clone().applyQuaternion(inA.turn).applyQuaternion(turn);
   const inWorld = (end: Place, { at: place, turn }: Place) => end.at.clone().applyQuaternion(turn).add(place);
   const reach = () => {
-    axle.axis.copy(wayFrom(host()));
-    axle.point.copy(inWorld(inA, host()));
+    axle.axis = wayFrom(host());
+    axle.point = inWorld(inA, host());
   };
   /** How far along the joint two halves that are there are, and how far apart otherwise. */
   const between = (from: Place, to: Place): { value: number; apart: Motion } => {
@@ -156,7 +158,7 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
   let most = 0;
   let limited = false;
   const axle: Axle = {
-    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, needs: false, effort: 0, peak: 0, held: null,
+    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, due: 0, off: 0, lends: false, needs: false, effort: 0, peak: 0, held: null,
     told: 'pivot' in joint ? (joint.motor?.speedDegS ?? 0) * RAD : (joint.motor?.speedMS ?? 0),
     seat() {
       reach();
@@ -176,14 +178,12 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
       return apart;
     },
     gives: () => between(placeOf(a), placeOf(b)).apart,
-    goes() {
-      const [from, to] = [motionOf(a), motionOf(b)];
-      if (turns) return axle.axis.dot(to.spin.sub(from.spin));
-      return axle.axis.dot(to.go.sub(at(from, new Vector3().copy(b.getWorldCenterOfMass()).sub(a.getWorldCenterOfMass() as Vector3)).go));
-    },
+    along: (from, to) => (turns ? axle.axis.dot(to.spin) - axle.axis.dot(from.spin) : axle.axis.dot(to.go) - axle.axis.dot(on ? at(from, item.middle.clone().sub(on.middle)).go : from.go)),
+    goes: () => axle.along(on ? motionOf(a) : NONE, motionOf(b)),
     lend({ speed, most: effort, room: [low, high] } = { speed: 0, most: 0, room: [-Infinity, Infinity] }) {
       if (!box3d || (effort === 0 && most === 0 && low === -Infinity && high === Infinity && !limited)) return;
       most = effort;
+      axle.lends = effort > 0;
       if ('setMaxMotorTorque' in box3d) box3d.setMaxMotorTorque(effort);
       else box3d.setMaxMotorForce(effort);
       box3d.setMotorSpeed(speed);

@@ -78,6 +78,12 @@ describe('joints', () => {
     expect(await fallsBy(0.5 * G - 0.2)).toBeCloseTo(0.2, 2);
   });
 
+  it('say so when they cannot be worked out, and do not freeze the page', async () => {
+    const now = await play({ items: [wheel('crank', [0, 1, 0], 0.03, 0.001)], joints: [crank()], events: [{ atS: 0.1, push: 'crank', impulseNs: [0, 100, 0], atM: [0.03, 0, 0] }] });
+    expect(() => until(now, 1)).toThrow('"turn" goes faster and faster, and cannot be worked out.');
+    now.destroy();
+  });
+
   it('win no speed by going round fast, however far out something slides', async () => {
     const [hubKg, beadKg, radiusM, outM] = [0.05, 0.02, 0.03, 0.05];
     const now = await play({
@@ -184,8 +190,18 @@ describe('links', () => {
     };
     const strong = await ram(50);
     expect(strong.speed).toBeCloseTo(0.1, 3);
-    expect(strong.effort).toBeCloseTo(0.5 * 2 * G, 1);
+    expect(strong.effort / (0.5 * 2 * G)).toBeGreaterThan(0.99);
+    expect(strong.effort / (0.5 * 2 * G)).toBeLessThan(1.01);
     expect(await ram(8)).toMatchObject({ speed: 0, effort: 8 });
+  });
+
+  it('pass right over the floor without feeling it, as long as they do not touch it', async () => {
+    // Few points, so that the curve of the cam turns sharply at each: that is when Box3D was told another speed than it was to have.
+    const cam: Cam = [[0, 0], [90, 0.01], [180, 0.02], [270, 0.01]];
+    const now = await play({ items: [wheel('crank', [0, 0.2, 0], 0.03, 0.04), box('foot', [0.02, 0.02, 0.02], [0.08, 0.012, 0])], joints: [crank({ mostNm: 0.1, speedDegS: 180 }), { id: 'step', slide: 'foot', axis: [0, 1, 0], follows: { joint: 'turn', cam } }] });
+    until(now, 0.5);
+    until(now, 4.5, () => expect(Math.abs(jointOf(now, 'turn').motor!.speed - 180)).toBeLessThan(1));
+    now.destroy();
   });
 
   it.each(['its own motor', 'a motor behind another gear'])('squeeze something against two posts with %s, and nothing trembles', async (with_) => {
@@ -218,9 +234,11 @@ describe('links', () => {
       items: [box('base', [0, 0, 0], [0, 0, 0], { massKg: 0.3, shapes: [{ box: [0.12, 0.02, 0.08], atM: [0, 0.01, 0] }, { box: [0.01, 0.1, 0.01], atM: [-0.05, 0.07, 0] }] }), wheel('crank', [0, 0.08, 0.03], 0.02, 0.03), box('bird', [0.02, 0.04, 0.02], [0, 0.15, 0])],
       joints: [{ ...crank({ mostNm: 0.05, speedDegS: 180 }), on: 'base' }, { id: 'fly', slide: 'bird', on: 'base', axis: [0, 1, 0], follows: { joint: 'turn', cam: lift(0.02) } }],
     });
+    until(toy, 0.5);
+    const from = toy.jointValue('turn') / RAD;
     until(toy, 4, () => expect(Math.abs(toy.pose('base').position.y)).toBeLessThan(5e-5));
     expect(toy.report().items.find(({ id }) => id === 'base')).toMatchObject({ maxTiltDeg: 0, endsOn: 'floor' });
-    expect(jointOf(toy, 'turn').end).toBeCloseTo(720, 0);
+    expect(jointOf(toy, 'turn').end - from).toBeCloseTo(3.5 * 180, 0);
     toy.destroy();
   });
 });

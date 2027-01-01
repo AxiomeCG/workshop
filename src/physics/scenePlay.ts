@@ -255,14 +255,14 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     bodies.push(body);
     return body;
   };
-  const ofBody = (body: Body) => () => ({ position: body.getPosition(), rotation: body.getRotation() });
+  const ofBody = (body: Body): Pose => ({ position: body.getPosition(), rotation: body.getRotation() });
   const filterOf = (asSeen: boolean) => (felt ? { filter: asSeen ? TOUCH.solid : TOUCH.hull } : {});
   const chains = chainsOf(joints);
   /** Gives the hand a piece to feel, wherever it is: what is far from it now may fall on it, or be carried there. */
   const feel = (body: Body, item: LoadedItem, { geometry, shape }: Piece, friction: number) => {
     const { id, name } = item;
     if (!isAsSeen(shape) && !isOutOfReach(item, geometry, roomOf(item, felt!.room, origin))) for (const points of piecesOf(geometry, roomOf(item, felt!.room, origin))) body.createHull({ points, maxVertices: HULL_ROOM, density: 0, friction, filter: TOUCH.felt }).delete();
-    felt!.add({ id, name, geometry, pose: ofBody(body) });
+    felt!.add({ id, name, geometry, pose: () => ofBody(body) });
   };
   const addShape = (body: Body, piece: Pick<Piece, 'shape' | 'geometry'>, surface: { friction: number; restitution: number }, solids: Solid[], ground?: Ground, reachable = true): { shape: Shape; sole?: Shape[] } => {
     const { shape, geometry } = piece;
@@ -323,13 +323,13 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     const floor = make({ type: 'static', ...poseIn({ position: { x: 0, y: -0.05, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }) });
     still.set(FLOOR, floor);
     keep(floor.createBox({ halfExtents: { x: FLOOR_HALF_M, y: 0.05, z: FLOOR_HALF_M }, friction: scene.room?.friction ?? FLOOR_FRICTION, enableContactEvents: true, enableHitEvents: true, ...filterOf(true) }), FLOOR);
-    felt?.add({ id: FLOOR, name: 'the floor', geometry: new BoxGeometry(2 * FLOOR_HALF_M, 0.1, 2 * FLOOR_HALF_M), pose: ofBody(floor) });
+    felt?.add({ id: FLOOR, name: 'the floor', geometry: new BoxGeometry(2 * FLOOR_HALF_M, 0.1, 2 * FLOOR_HALF_M), pose: () => ofBody(floor) });
     if (scene.room) {
       for (const { atM, turnY, pieces, openings } of wallsOf(scene.room)) {
         const wall = make({ type: 'static', ...poseIn({ position: vec(atM), rotation: turnOf([0, (turnY * 180) / Math.PI, 0]) }) });
         for (const { x, y, w, h } of [...pieces, ...openings.filter(({ pane }) => pane)]) {
           keep(wall.createBox({ halfExtents: { x: w / 2, y: h / 2, z: WALL_M / 2 }, offset: { x, y, z: -WALL_M / 2 }, friction: FRICTION, enableContactEvents: true, enableHitEvents: true, ...filterOf(true) }), 'wall');
-          felt?.add({ id: 'wall', name: 'a wall', geometry: new BoxGeometry(w, h, WALL_M).translate(x, y, -WALL_M / 2), pose: ofBody(wall) });
+          felt?.add({ id: 'wall', name: 'a wall', geometry: new BoxGeometry(w, h, WALL_M).translate(x, y, -WALL_M / 2), pose: () => ofBody(wall) });
         }
       }
     }
@@ -369,7 +369,8 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
         return { body: mover.body, moves: { massKg: mover.massKg, upright: mover.item.upright ?? false, held: () => mover.held, weigh } };
       });
     }
-    for (const trace of traces) inks.set(trace.id, createInk(trace, bodyOf(trace.by), bodyOf(trace.on), solids.filter(({ id }) => id === trace.on).map(({ shape }) => shape)));
+    const seen = (id: string) => ({ body: bodyOf(id), place: () => mechanism?.place(id) ?? ofBody(bodyOf(id)) });
+    for (const trace of traces) inks.set(trace.id, createInk(trace, seen(trace.by), seen(trace.on), solids.filter(({ id }) => id === trace.on).map(({ shape }) => shape)));
   } catch (error) {
     free();
     throw error;
@@ -392,7 +393,7 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
   const pose = (id: string): Pose => {
     const mover = movers.get(id);
     if (!mover) return ghosts.get(id) ?? fixed.get(id)!;
-    return poseOut(mechanism?.place(id) ?? { position: mover.body.getPosition(), rotation: mover.body.getRotation() });
+    return poseOut(mechanism?.place(id) ?? ofBody(mover.body));
   };
 
   const start = (event: SceneEvent) => {
@@ -542,7 +543,7 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
   let quiet = false;
   const settle = () => {
     if (!mechanism || (mark && (steps - mark.steps) * STEP_S < STILL.forS - STEP_S / 2)) return;
-    const poses = new Map([...movers].map(([id, { body }]) => [id, { position: body.getPosition(), rotation: body.getRotation() }]));
+    const poses = new Map([...movers].map(([id, { body }]) => [id, ofBody(body)]));
     const last = mark?.poses;
     quiet = last !== undefined && [...poses].every(([id, { position, rotation }]) => {
       const { position: p, rotation: q } = last.get(id)!;
