@@ -246,6 +246,16 @@ describe('A test piece', () => {
     expect(files.map(({ name }) => name)).toEqual(['model-bar-test-piece.stl', 'model-rail-test-piece.stl']);
   });
 
+  it('is not cut out of what is bought', async () => {
+    const { bar, rail } = barInRail() as { bar: BufferGeometry; rail: BufferGeometry };
+    render(<Page model={weighed(modelOf({ bar: { mesh: bar, bought: true }, rail }, { fits: [SLIDES] }))} />);
+    await read(/^Nothing found/);
+    fireEvent.click(says().getByRole('button', { name: 'bar + rail' }));
+    expect(says().getByText(/^A cube out of “rail”, around x /)).toBeTruthy();
+    fireEvent.click(await says().findByRole('button', { name: 'Download test piece' }));
+    expect(files.map(({ name }) => name)).toEqual(['model-rail-test-piece.stl']);
+  });
+
   it('is cut where a notice is', async () => {
     render(<Page model={weighed(modelOf({ arm: arm() }))} />);
     await read(/1 error/);

@@ -78,6 +78,7 @@ export function usePrintChecks(
   const marked = useMemo(() => (shown && shown.marks.length > 0 ? { title: TITLES[shown.code], marks: shown.marks } : null), [shown]);
   const plateOf = ({ marks }: Notice) => marks.map(({ partId }) => plan?.plates.find(({ parts }) => parts.some(({ part }) => part.id === partId))).find((plate) => plate !== undefined);
 
+  const lying = useMemo(() => (plan ? [...plan.plates.flatMap(({ parts }) => parts), ...plan.left] : []), [plan]);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [sizeMm, setSizeMm] = useState<number>(PIECE_MM.usual);
   const cube = useMemo(() => spot && { ...spot, sizeMm }, [spot, sizeMm]);
@@ -88,19 +89,20 @@ export function usePrintChecks(
     const end = (pieces: PieceOfPart[] | null) => {
       if (!gone) setCut({ of: cube, plan, pieces });
     };
-    const timer = setTimeout(() => void inSlices(cutTestPieces(model, [...plan.plates.flatMap(({ parts }) => parts), ...plan.left], cube), () => gone).then(end, () => end(null)), CUT_AFTER_MS);
+    const timer = setTimeout(() => void inSlices(cutTestPieces(model, lying, cube), () => gone).then(end, () => end(null)), CUT_AFTER_MS);
     return () => {
       gone = true;
       clearTimeout(timer);
     };
-  }, [cube, plan, model]);
+  }, [cube, plan, model, lying]);
   const pieces = cut && cut.of === cube && cut.plan === plan ? cut.pieces : undefined;
 
   if (!plan) return undefined;
   const choose = (next: Spot | null) => {
-    setSpot(next);
-    const [first] = next?.partIds ?? [];
-    const plate = plan.plates.find(({ parts }) => parts.some(({ part }) => part.id === first));
+    // What is bought is not cut.
+    const partIds = next?.partIds.filter((id) => lying.some(({ part }) => part.id === id)) ?? [];
+    setSpot(next && { ...next, partIds });
+    const plate = plan.plates.find(({ parts }) => parts.some(({ part }) => part.id === partIds[0]));
     if (plate) toPlate(plate.number);
   };
   return {
@@ -125,10 +127,10 @@ export function usePrintChecks(
         onCoupon: () => downloadFile(COUPON_FILE, new Blob([geometryToStl(couponGeometry())], isStl)),
       },
       onSpot: choose, onSize: setSizeMm,
-      pieces: pieces?.map(({ part, piece }) => ({
+      pieces: pieces && pieces.map(({ part, piece }) => ({
         partId: part.id,
         ...('refused' in piece ? { says: piece.refused, refused: true, notices: [] } : { says: describePiece(piece, drawn.materials[part.materialId]!.densityKgM3), refused: false, notices: piece.notices }),
-      })) ?? (pieces as null | undefined),
+      })),
       onDownloadPieces: () => {
         for (const { part, piece } of pieces ?? []) if ('geometry' in piece) downloadFile(fileOfPiece(drawn.id, part.id), new Blob([geometryToStl(piece.geometry)], isStl));
       },
