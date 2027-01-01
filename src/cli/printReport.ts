@@ -8,7 +8,7 @@ import { planPlates } from '../model/printPlates';
 import { atOnce } from '../model/rayGrid';
 import { geometryToStl } from '../model/stlExport';
 import { COUPON_FILE, couponGeometry } from '../print/coupon';
-import { LEVELS, NOT_SEEN, round, type Notice } from '../print/notices';
+import { LEVELS, NOT_SEEN, round, type From, type Notice } from '../print/notices';
 import { kindOf, NOZZLE_MM } from '../print/partChecks';
 import { judgePrint, readPrint, type PrintModel, type PrintReport } from '../print/printability';
 import { DRAWN_MM, errorsOf, problemWithMeasure, type Measures } from '../print/profile';
@@ -103,17 +103,19 @@ export function reportPrint(model: ModelRead, { printer, filament, supports, lay
   const own = model.manifest.printSpec!;
   const printSpec: PrintSpec = { ...own, printer: printer ?? own.printer, filament: filament ?? own.filament, supports: supports ?? own.supports, layerHeightMm: layerMm ?? own.layerHeightMm };
   const manifest: Manifest = { ...model.manifest, printSpec };
+  const fromOf = (given: unknown): From => (given !== undefined ? 'asked' : model.stl ? 'default' : 'written');
+  const from = { filament: fromOf(filament), layerMm: fromOf(layerMm), supports: fromOf(supports) };
   const plan = planPlates({ manifest, geometries: model.geometries }, printSpec.printer);
   const errors = errorsOf(measured);
-  const result = judgePrint(atOnce(readPrint({ manifest, geometries: model.geometries }, plan)), errors);
+  const result = judgePrint(atOnce(readPrint({ manifest, geometries: model.geometries, from }, plan)), errors);
   const all = forAgent(model);
   const notices = result.notices.filter(({ code }) => !model.stl || code !== 'mass');
   const { label, widthMm, depthMm, heightMm } = PRINTERS[printSpec.printer];
   const files = new Map<string, ArrayBuffer>();
   const report = {
     model: manifest.name,
-    printer: { id: printSpec.printer, name: label, takesMm: [widthMm, depthMm, heightMm] },
-    setting: { filament: printSpec.filament, layerMm: printSpec.layerHeightMm, supports: printSpec.supports, nozzleMm: NOZZLE_MM, from: model.stl ? 'default' : 'written' },
+    printer: { id: printSpec.printer, name: label, takesMm: [widthMm, depthMm, heightMm], from: fromOf(printer) },
+    setting: { filament: printSpec.filament, layerMm: printSpec.layerHeightMm, supports: printSpec.supports, nozzleMm: NOZZLE_MM, from: { ...from, nozzleMm: 'default' } },
     errors: { outsideMm: round(errors.outsideMm, 3), holeMm: round(errors.holeMm, 3), from: errors.from },
     found: Object.fromEntries(LEVELS.map((level) => [level, notices.filter((one) => one.level === level).length])),
     notices: notices.map(all),
@@ -121,7 +123,7 @@ export function reportPrint(model: ModelRead, { printer, filament, supports, lay
     unsaid: result.unsaid,
     parts: result.parts.map(({ part: { id, name }, sizeMm: [w, h, d], grams }) => ({ id, name, liesMm: [w, d, h].map((side) => round(side, 1)), grams: grams && { low: inGrams(grams.low), high: inGrams(grams.high) } })),
     grams: result.grams && { low: inGrams(result.grams.low), high: inGrams(result.grams.high), solid: inGrams(result.grams.solid), ...(!model.stl && { written: printSpec.grams }) },
-    ...(testPiece && { testPieces: cutPieces({ ...model, manifest }, result, testPiece, files).map((piece) => ('notices' in piece ? { ...piece, notices: piece.notices.map(all) } : piece)) }),
+    ...(testPiece && { testPieces: cutPieces({ ...model, manifest, from }, result, testPiece, files).map((piece) => ('notices' in piece ? { ...piece, notices: piece.notices.map(all) } : piece)) }),
     ...(result.room && { room: result.room }),
     limits: NOT_SEEN,
   };
@@ -130,7 +132,7 @@ export function reportPrint(model: ModelRead, { printer, filament, supports, lay
 
 type Piece = { partId: string } & ({ refused: string } | { file: string; says: string; notices: Notice[] });
 
-function cutPieces({ manifest, geometries, stl }: ModelRead, { parts, fits }: PrintReport, { partId, fitId, atMm, sizeMm = PIECE_MM.usual }: Cut, files: Map<string, ArrayBuffer>): Piece[] {
+function cutPieces({ manifest, geometries, stl, from }: ModelRead, { parts, fits }: PrintReport, { partId, fitId, atMm, sizeMm = PIECE_MM.usual }: Cut, files: Map<string, ArrayBuffer>): Piece[] {
   const fit = fits.find(({ id }) => id === fitId);
   if (fitId !== undefined && !fit) throw new Error(`testPiece.fitId: there is no fit “${fitId}”.`);
   const at = atMm ? (stl ? fromFile(atMm) : atMm) : fit!.atMm;
@@ -139,7 +141,7 @@ function cutPieces({ manifest, geometries, stl }: ModelRead, { parts, fits }: Pr
   const ids = fit ? fit.partIds.filter((id) => parts.some(({ part }) => part.id === id)) : [partId ?? (parts.length === 1 ? parts[0]!.part.id : '')];
   const wrong = ids.find((id) => !parts.some(({ part }) => part.id === id));
   if (wrong !== undefined) throw new Error(wrong ? `testPiece.partId: “${wrong}” is no printed part. They are ${parts.map(({ part }) => part.id).join(', ')}.` : 'testPiece.partId: say which part, there are several.');
-  return atOnce(cutTestPieces({ manifest, geometries }, parts, { partIds: ids, atMm: at, sizeMm })).map(({ part, file, piece }): Piece => {
+  return atOnce(cutTestPieces({ manifest, geometries, from }, parts, { partIds: ids, atMm: at, sizeMm })).map(({ part, file, piece }): Piece => {
     if ('refused' in piece) return { partId: part.id, refused: piece.refused };
     files.set(file, geometryToStl(piece.geometry));
     return { partId: part.id, file, says: describePiece(piece, manifest.materials[part.materialId]!.densityKgM3), notices: piece.notices };

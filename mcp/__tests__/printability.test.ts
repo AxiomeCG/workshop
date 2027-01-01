@@ -74,9 +74,9 @@ describe('an STL', () => {
   it('is read as it lies on the plate, and its places are those of the file', async () => {
     const { data } = await call({ path: await stlOf(floating, 'Cable clip.stl') });
     expect(data).toMatchObject({
-      model: 'Cable clip', printer: { id: 'bambu-a1', takesMm: [256, 256, 256] },
+      model: 'Cable clip', printer: { id: 'bambu-a1', takesMm: [256, 256, 256], from: 'default' },
       // Nobody said so.
-      setting: { filament: 'PLA', layerMm: 0.2, supports: false, nozzleMm: 0.4, from: 'default' },
+      setting: { filament: 'PLA', layerMm: 0.2, supports: false, nozzleMm: 0.4, from: { filament: 'default', layerMm: 'default', supports: 'default', nozzleMm: 'default' } },
       found: { error: 1, warn: 0, unchecked: 0, note: 0 }, fits: [], unsaid: [],
     });
     const [notice] = data.notices;
@@ -99,7 +99,7 @@ describe('an STL', () => {
     const path = await stlOf(shelf);
     expect((await call({ path })).data.notices).toMatchObject([{ code: 'overhang', level: 'error' }]);
     const { data } = await call({ path, supports: true, layerMm: 0.3, filament: 'PETG', printer: 'prusa-mini' });
-    expect(data).toMatchObject({ printer: { id: 'prusa-mini', takesMm: [180, 180, 180] }, setting: { filament: 'PETG', layerMm: 0.3, supports: true }, notices: [{ code: 'overhang', level: 'note' }] });
+    expect(data).toMatchObject({ printer: { id: 'prusa-mini', takesMm: [180, 180, 180], from: 'asked' }, setting: { filament: 'PETG', layerMm: 0.3, supports: true }, notices: [{ code: 'overhang', level: 'note' }] });
     // 1.27 in place of 1.24 g/cm³.
     expect(data.grams.solid).toBeCloseTo(1.27 * 36, 0);
     expect((await call({ path: await stlOf(box(200, 10, 150)), printer: 'prusa-mini' })).data.notices[0]).toMatchObject({ code: 'too-large', level: 'error' });
@@ -125,10 +125,23 @@ describe('an assembly.json', () => {
   it('is read with its fits, and what it does not say of its parts is listed', async () => {
     // 30 mm high, from the foot of the rail to the top of the stop: the tightest way.
     const { data } = await call({ path: await onDisk(modelOf({ ...barInRail(0.11), stop: box(5, 20, 30, [20.5, 0, 0]) }, { fits: [SLIDES], grams: 30, space: { name: 'Drawer', sizeMm: { width: 60, depth: 50, height: 40 } } })) });
-    expect(data).toMatchObject({ model: 'Model', setting: { from: 'written' }, grams: { written: 30 }, room: { name: 'Drawer', leftMm: 10, turned: false }, unsaid: [['rail', 'stop']] });
+    expect(data).toMatchObject({ model: 'Model', printer: { from: 'written' }, setting: { from: { filament: 'written', layerMm: 'written', supports: 'written', nozzleMm: 'default' } }, grams: { written: 30 }, room: { name: 'Drawer', leftMm: 10, turned: false }, unsaid: [['rail', 'stop']] });
     expect(data.fits).toMatchObject([{ id: 'bar-in-rail', kind: 'slide', partIds: ['bar', 'rail'], answer: 'too-tight', gapMm: 0.11, wantedMm: { from: 0.15, aim: 0.2, to: 0.275 } }]);
     expect(data.fits[0].notice).toBeUndefined();
     expect(data.errors).toEqual({ outsideMm: 0, holeMm: -0.2, from: { outside: 'default', hole: 'default' } });
+  });
+
+  it('says of each setting whether it comes from the file or from the request, in what it found as well', async () => {
+    const path = await onDisk(modelOf({ skin: box(30, 0.3, 30), arm: extrude([[0, 0], [20, 0], [20, 10], [60, 10], [60, 20], [0, 20]], 20, 50) }));
+    const from = async (asked: object) => {
+      const { printer, setting, notices } = (await call({ path, ...asked })).data;
+      const of = (name: string) => notices.flatMap(({ evidence }: any) => evidence).find((one: any) => one.name === name).from;
+      return { printer: printer.from, ...setting.from, inNotices: [of('Layer'), of('Supports')] };
+    };
+    expect(await from({})).toEqual({ printer: 'written', filament: 'written', layerMm: 'written', supports: 'written', nozzleMm: 'default', inNotices: ['written', 'written'] });
+    expect(await from({ filament: 'PETG', layerMm: 0.3, supports: true })).toEqual({ printer: 'written', filament: 'asked', layerMm: 'asked', supports: 'asked', nozzleMm: 'default', inNotices: ['asked', 'asked'] });
+    // The same value, said again, is that of the request.
+    expect(await from({ layerMm: 0.2, printer: 'bambu-a1' })).toMatchObject({ printer: 'asked', layerMm: 'asked', supports: 'written', inNotices: ['asked', 'written'] });
   });
 
   it('is judged by what was measured on the printer', async () => {

@@ -7,10 +7,10 @@ import { PRINTERS } from '../model/printing';
 import type { PrintPlan } from '../model/printPlates';
 import { judgeFit, lookAtPair, overlapsOf, readPair, type FitAnswer, type PairLook, type PairReading, type PairSide } from './fits';
 import { LEVELS, mesh, mm, round, usual, written, type Mark, type Notice } from './notices';
-import { checkPart, type Plastic } from './partChecks';
+import { checkPart, type Plastic, type SettingFrom } from './partChecks';
 import type { PrinterErrors } from './profile';
 
-export type PrintModel = Pick<Assembly, 'manifest' | 'geometries'>;
+export type PrintModel = Pick<Assembly, 'manifest' | 'geometries'> & { /** Of what its `printSpec` says. */ from?: SettingFrom };
 /** By the meshes: between two usual settings of a slicer, and as if it were all solid. */
 export type Grams = { low: number; high: number; solid: number };
 export type PrintedPart = { part: Part; /** From how it is assembled to how it is printed. */ turn: Quaternion; /** As it lies: along X, up, and along Z. */ sizeMm: Vec3; /** Null when its mesh has no inside. */ grams: Grams | null };
@@ -41,14 +41,14 @@ const ROOM_MM = 1;
 const MOST_NAMED = 4;
 
 /** Takes a second or more: `judgePrint` then says what it means for a printer, at once. */
-export function* readPrint({ manifest, geometries }: PrintModel, { plates, left, tooLarge }: PrintPlan): Generator<void, PrintReading, void> {
+export function* readPrint({ manifest, geometries, from }: PrintModel, { plates, left, tooLarge }: PrintPlan): Generator<void, PrintReading, void> {
   const { layerHeightMm: layerMm, supports, filament, grams } = manifest.printSpec!;
   const lying = new Map([...plates.flatMap(({ parts }) => parts), ...left].map((one) => [one.part.id, one]));
   const notices = left.map(({ part, sizeMm }, i) => noPlate(part, sizeMm, tooLarge[i]!, manifest));
   const parts: PrintedPart[] = [];
   for (const part of printedParts(manifest)) {
     const { turn, sizeMm } = lying.get(part.id)!;
-    const { notices: own, plastic } = yield* checkPart(part, geometries.get(part.id)!, turn, { layerMm, supports, filament });
+    const { notices: own, plastic } = yield* checkPart(part, geometries.get(part.id)!, turn, { layerMm, supports, filament, from });
     notices.push(...own);
     parts.push({ part, turn, sizeMm, grams: plastic && weigh(plastic, manifest.materials[part.materialId]!.densityKgM3) });
   }

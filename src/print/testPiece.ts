@@ -46,11 +46,11 @@ export function filesOfPieces({ id, parts }: { id: string; parts: Pick<Part, 'id
 
 export type PieceOfPart = { part: Part; file: string; piece: TestPiece | Refusal };
 /** The same cube out of several parts. What is not among those that lie on a plate is bought, and not cut. */
-export function* cutTestPieces({ manifest, geometries }: PrintModel, lying: Pick<PlacedPart, 'part' | 'turn'>[], { partIds, ...place }: Place & { partIds: string[] }): Generator<void, PieceOfPart[], void> {
+export function* cutTestPieces({ manifest, geometries, from }: PrintModel, lying: Pick<PlacedPart, 'part' | 'turn'>[], { partIds, ...place }: Place & { partIds: string[] }): Generator<void, PieceOfPart[], void> {
   const { layerHeightMm: layerMm, supports, filament } = manifest.printSpec!;
   const files = filesOfPieces(manifest);
   const pieces: PieceOfPart[] = [];
-  for (const { part, turn } of partIds.flatMap((id) => lying.filter((one) => one.part.id === id))) pieces.push({ part, file: files.get(part.id)!, piece: yield* cutTestPiece(part, geometries.get(part.id)!, turn, place, { layerMm, supports, filament }) });
+  for (const { part, turn } of partIds.flatMap((id) => lying.filter((one) => one.part.id === id))) pieces.push({ part, file: files.get(part.id)!, piece: yield* cutTestPiece(part, geometries.get(part.id)!, turn, place, { layerMm, supports, filament, from }) });
   return pieces;
 }
 

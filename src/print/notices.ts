@@ -2,8 +2,8 @@
 
 import type { Vec3 } from '../model/assemblySchema';
 
-/** Worked out on the meshes, read on a caliper, a usual value that nobody measured on this printer, or written in the file of the model. */
-export type From = 'mesh' | 'measured' | 'default' | 'written';
+/** Worked out on the meshes, read on a caliper, a usual value that nobody measured on this printer, written in the file of the model, or given with the request in its place. */
+export type From = 'mesh' | 'measured' | 'default' | 'written' | 'asked';
 /** `unchecked` is no good news: nobody knows. */
 export type Level = 'error' | 'warn' | 'note' | 'unchecked';
 export const LEVELS: readonly Level[] = ['error', 'warn', 'unchecked', 'note'];
@@ -22,7 +22,7 @@ export const TITLES: Record<Code, string> = {
   'unchecked-fit': 'Fit not checked', 'no-room': 'No room',
 };
 export const LEVEL_NAMES: Record<Level, string> = { error: 'Error', warn: 'Warning', unchecked: 'Not checked', note: 'Note' };
-export const FROM_NAMES: Record<From, string> = { mesh: 'from the mesh', measured: 'measured', default: 'usual value, not measured', written: 'from the file' };
+export const FROM_NAMES: Record<From, string> = { mesh: 'from the mesh', measured: 'measured', default: 'usual value, not measured', written: 'from the file', asked: 'given with the request' };
 export const amountOf = ({ value, unit }: Pick<Evidence, 'value' | 'unit'>): string => `${value}${unit ? `${unit === '°' ? '' : ' '}${unit}` : ''}`;
 
 /** What to show on a part: numbers by three, in the assembled model, in millimeters. */
@@ -65,4 +65,4 @@ export const mm = (value: number, digits?: number): string => `${round(value, di
 
 export const mesh = (name: string, value: number, unit = 'mm', digits?: number): Evidence => ({ name, value: round(value, digits), ...(unit && { unit }), from: 'mesh' });
 export const usual = (name: string, value: number, unit = 'mm'): Evidence => ({ name, value, unit, from: 'default' });
-export const written = (name: string, value: number | string, unit?: string): Evidence => ({ name, value, ...(unit && { unit }), from: 'written' });
+export const written = (name: string, value: number | string, unit?: string, from: From = 'written'): Evidence => ({ name, value, ...(unit && { unit }), from });

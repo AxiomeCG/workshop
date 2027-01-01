@@ -2,7 +2,7 @@
 
 import { Box3, Vector3, type BufferGeometry, type Quaternion } from 'three';
 import type { Vec3 } from '../model/assemblySchema';
-import { mesh, mm, round, usual, written, type Mark, type Notice } from './notices';
+import { mesh, mm, round, usual, written, type From, type Mark, type Notice } from './notices';
 import { ALONE_MM, BRIDGE_MM, findOverhangs, LAYER_MM, SLOPE_DEG, type Overhang } from './overhangs';
 import { clustersOf, FUSES_MM, piecesOf, probesOf, type Piece } from './pieces';
 import {
@@ -11,7 +11,9 @@ import {
 } from './solid';
 
 export type PartName = { id: string; name: string };
-export type PartSetting = { layerMm: number; supports: boolean; /** Its kind comes first. */ filament: string };
+/** Where each of them comes from, when that is not the file. */
+export type SettingFrom = Partial<Record<'filament' | 'layerMm' | 'supports', From>>;
+export type PartSetting = { layerMm: number; supports: boolean; /** Its kind comes first. */ filament: string; from?: SettingFrom };
 /** What the part takes, in cubic millimeters: between two usual settings of a slicer, and as if it were full. */
 export type Plastic = { lowMm3: number; highMm3: number; solidMm3: number };
 /** `plastic` is null for a mesh that has no inside: nothing but that was read. */
@@ -52,7 +54,7 @@ export function* checkPart(part: PartName, geometry: BufferGeometry, turn: Quate
   const loose = clustersOf(pieces).filter((cluster) => cluster.every((i) => pieces[i]!.lowMm > LAYER_MM));
   const starts = pieces.flatMap(({ lowest, lowMm, joinsMm }) => (lowMm > LAYER_MM && joinsMm - lowMm > LAYER_MM ? [lowest] : []));
   const overhangs = yield* findOverhangs(lying, starts, (group) => !loose.some((cluster) => cluster.includes(group)));
-  const { thin, plastic } = yield* readWalls(lying, pieces);
+  const { thin, plastic } = yield* readWalls(lying, pieces, setting.layerMm);
   const notices = [
     ...(yield* loosePieces(part, lying, pieces, loose, say)),
     ...nearPieces(part, pieces, say),
@@ -232,7 +234,7 @@ function nearPieces({ name }: PartName, pieces: Piece[], say: Say): Notice[] {
 
 const KINDS: Overhang['kind'][] = ['start', 'out', 'bridge'];
 
-function hangingOver({ name }: PartName, overhangs: Overhang[], { supports }: PartSetting, say: Say): Notice[] {
+function hangingOver({ name }: PartName, overhangs: Overhang[], { supports, from }: PartSetting, say: Say): Notice[] {
   if (overhangs.length === 0) return [];
   const rank = ({ level, kind, mm }: Overhang) => (level === 'error' ? 1e6 : 0) + (kind === 'start' ? 1e5 : 0) + mm;
   const worst = overhangs.reduce((a, b) => (rank(b) > rank(a) ? b : a));
@@ -262,7 +264,7 @@ function hangingOver({ name }: PartName, overhangs: Overhang[], { supports }: Pa
         code: 'overhang', level: supports ? 'note' : level,
         message: what + more + (supports ? ' The supports have to hold it up.' : ''),
         fix: supports ? 'Look in the slicer whether the supports reach it, and whether they come off again.' : `Turn the part, print it with supports, or ${instead}.`,
-        evidence: [...numbers, ...(others > 0 ? [{ name: 'Places', value: overhangs.length, from: 'mesh' } as const] : []), written('Supports', supports ? 'on' : 'off')],
+        evidence: [...numbers, ...(others > 0 ? [{ name: 'Places', value: overhangs.length, from: 'mesh' } as const] : []), written('Supports', supports ? 'on' : 'off', undefined, from?.supports)],
       },
       worst.at,
       { faces: [worst, ...inOrder.filter((one) => one !== worst)].flatMap(({ faces }) => faces) },
@@ -271,9 +273,11 @@ function hangingOver({ name }: PartName, overhangs: Overhang[], { supports }: Pa
 }
 
 type Thin = { at: Vector3; mm: number; /** It lies, more than it stands. */ flat: boolean; mm2: number };
+/** What a wall is made of: layers when it lies, and lines beside each other when it stands. Two of them are enough. */
+const eachOf = (flat: boolean, layerMm: number): number => (flat ? layerMm : NOZZLE_MM);
 
 /** Through the part from everywhere on its skin: how thick it is there, and how much of it a slicer fills. */
-function* readWalls(lying: Lying, pieces: Piece[]): Generator<void, { thin: Thin[]; plastic: Plastic }, void> {
+function* readWalls(lying: Lying, pieces: Piece[], layerMm: number): Generator<void, { thin: Thin[]; plastic: Plastic }, void> {
   const grids = gridsOf(lying);
   const alone = grids.length === 1;
   const eachMm2 = Math.max(0.25, grids.reduce((sum, { areaM2 }) => sum + areaM2, 0) / 60_000);
@@ -299,8 +303,9 @@ function* readWalls(lying: Lying, pieces: Piece[]): Generator<void, { thin: Thin
       }
       spare += eachMm2 * Math.min(SPARE.skinMm, thickMm / 2);
       ample += eachMm2 * Math.min(AMPLE.skinMm, thickMm / 2);
+      const flat = Math.abs(out.y) > Math.SQRT1_2;
       // Both of its sides are read.
-      if (thickMm < NOZZLE_MM * 2 && outBy && outBy.dot(way) >= PARALLEL) thin.push({ at: at.clone(), mm: thickMm, flat: Math.abs(out.y) > Math.SQRT1_2, mm2: eachMm2 / 2 });
+      if (thickMm < eachOf(flat, layerMm) * 2 && outBy && outBy.dot(way) >= PARALLEL) thin.push({ at: at.clone(), mm: thickMm, flat, mm2: eachMm2 / 2 });
     }
   }
   const solidMm3 = yield* filled(lying, pieces);
@@ -327,9 +332,9 @@ function* filled(lying: Lying, pieces: Piece[]): Generator<void, number, void> {
   return long * wide * deep;
 }
 
-function thinWalls({ name }: PartName, all: Thin[], { layerMm }: PartSetting, say: Say): Notice[] {
+function thinWalls({ name }: PartName, all: Thin[], { layerMm, from }: PartSetting, say: Say): Notice[] {
   return [false, true].flatMap((flat): Notice[] => {
-    const oneMm = flat ? layerMm : NOZZLE_MM;
+    const oneMm = eachOf(flat, layerMm);
     const own = all.filter((one) => one.flat === flat);
     const under = (limitMm: number) => own.filter((one) => one.mm < limitMm - HAIR_MM);
     const largeEnough = (some: Thin[]) => some.reduce((sum, { mm2 }) => sum + mm2, 0) >= THIN_MM2;
@@ -346,7 +351,7 @@ function thinWalls({ name }: PartName, all: Thin[], { layerMm }: PartSetting, sa
           code: 'thin-wall', level,
           message: `“${name}” has ${what} of ${mm(thinnest.mm)}: ${limit}.`,
           fix: `Make ${flat ? 'it' : 'them'} ${round(oneMm * 2)} mm thick at least.`,
-          evidence: [mesh('Wall', thinnest.mm), mesh('That thin', shown.reduce((sum, { mm2 }) => sum + mm2, 0), 'mm²', 0), flat ? written('Layer', layerMm, 'mm') : usual('Nozzle', NOZZLE_MM)],
+          evidence: [mesh('Wall', thinnest.mm), mesh('That thin', shown.reduce((sum, { mm2 }) => sum + mm2, 0), 'mm²', 0), flat ? written('Layer', layerMm, 'mm', from?.layerMm) : usual('Nozzle', NOZZLE_MM)],
         },
         thinnest.at,
         { points: shown.filter((_, i) => i % Math.ceil(shown.length / MOST_DOTS) === 0).map(({ at }) => at) },
@@ -356,7 +361,7 @@ function thinWalls({ name }: PartName, all: Thin[], { layerMm }: PartSetting, sa
 }
 
 /** How it stands on the plate, and whether it stays there. */
-function* footing({ name }: PartName, lying: Lying, { filament }: PartSetting, say: Say): Generator<void, Notice[], void> {
+function* footing({ name }: PartName, lying: Lying, { filament, from: settingFrom }: PartSetting, say: Say): Generator<void, Notice[], void> {
   const tallMm = lying.box.max.y;
   // In the middle of the first layer.
   const atMm = Math.min(LAYER_MM, tallMm) / 2;
@@ -427,7 +432,7 @@ function* footing({ name }: PartName, lying: Lying, { filament }: PartSetting, s
           code: 'warp', level: 'warn',
           message: `“${name}” lies ${mm(acrossMm, 0)} across the plate: its corners may lift as it cools.`,
           fix: 'Add a brim, clean the plate, and keep drafts away. Round corners lift less than sharp ones, and two halves less than a whole.',
-          evidence: [mesh('Across the plate', acrossMm), usual(`At most in ${ACROSS_MM[kind] ? kind : 'this plastic'}`, mostMm), written('Filament', filament)],
+          evidence: [mesh('Across the plate', acrossMm), usual(`At most in ${ACROSS_MM[kind] ? kind : 'this plastic'}`, mostMm), written('Filament', filament, undefined, settingFrom?.filament)],
         },
         from,
         { ...base, points: [from, to] },

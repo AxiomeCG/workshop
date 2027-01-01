@@ -215,6 +215,19 @@ describe('a wall', () => {
     expect(told(box(30, 0.3, 30))).toContain('warn thin-wall');
     expect(told(box(30, 0.1, 30))).toContain('error thin-wall');
   });
+
+  it('that lies flat is counted in layers also when these are higher than the nozzle is wide', () => {
+    const plate = (thickMm: number, layerMm: number) => told(box(32, thickMm, 24), { layerMm }).filter((notice) => notice.includes('thin'));
+    expect([plate(0.9, 0.2), plate(0.9, 0.5), plate(0.9, 1), plate(2.1, 1), plate(1.9, 1)]).toEqual([[], ['warn thin-wall'], ['error thin-wall'], [], ['warn thin-wall']]);
+    // What stands is still counted in widths of the nozzle.
+    expect(told(tray(0.9), { layerMm: 1 })).toEqual([]);
+  });
+
+  it('says where its limit comes from: the file, when nobody said anything else', () => {
+    const skin = box(30, 0.3, 30);
+    expect(one(skin, 'thin-wall').evidence).toContainEqual({ name: 'Layer', value: 0.2, unit: 'mm', from: 'written' });
+    expect(one(skin, 'thin-wall', { from: { layerMm: 'asked' } }).evidence).toContainEqual({ name: 'Layer', value: 0.2, unit: 'mm', from: 'asked' });
+  });
 });
 
 describe('how it stands', () => {
