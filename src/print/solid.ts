@@ -39,7 +39,7 @@ export type Lying = Solid & {
 const WELD_MM = 0.001;
 const CELL_MM = WELD_MM * 4;
 /** How much is read before the page gets its turn. */
-const AT_ONCE = 4096;
+const AT_ONCE = 1024;
 
 export const nextOf = (halfEdge: number): number => (halfEdge % 3 === 2 ? halfEdge - 2 : halfEdge + 1);
 
@@ -102,6 +102,7 @@ function* weld(geometry: BufferGeometry): Generator<void, Pick<Solid, 'points' |
     joined[i] = twin === i ? join(i) : joined[twin]!;
     if (i % AT_ONCE === 0) yield;
   }
+  yield;
   const faces = new Uint32Array(total);
   let filled = 0;
   for (let i = 0; i + 2 < total; i += 3) {
@@ -171,6 +172,7 @@ export function* solidOf(geometry: BufferGeometry): Generator<void, Solid, void>
   const before = known.get(geometry);
   if (before) return before;
   const { points, faces } = yield* weld(geometry);
+  yield;
   const twins = pairEdges(faces, points.length / 3);
   yield;
   const { of: bodyOf, groups: count } = connected(faces.length / 3, (face, visit) => {
@@ -189,6 +191,7 @@ export function* solidOf(geometry: BufferGeometry): Generator<void, Solid, void>
     const volume = a.dot(b.clone().cross(c)) / 6;
     body.volumeMm3 += volume;
     body.center.addScaledVector(a.add(b).add(c), volume / 4);
+    if (face % AT_ONCE === 0) yield;
   }
   for (const body of bodies) body.center.divideScalar(body.volumeMm3 || 1).add(middle);
   yield;
@@ -196,6 +199,7 @@ export function* solidOf(geometry: BufferGeometry): Generator<void, Solid, void>
   const solid = { points, faces, twins, openEdges, bodies, bodyOf, box };
   if (openEdges === 0) yield* groupBodies(solid);
   known.set(geometry, solid);
+  yield;
   return solid;
 }
 

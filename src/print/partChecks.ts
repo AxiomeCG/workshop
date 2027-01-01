@@ -65,9 +65,19 @@ export function* checkPart(part: PartName, geometry: BufferGeometry, turn: Quate
 type Shown = { faces?: number[]; lines?: Vector3[]; points?: Vector3[] };
 type Say = (notice: Omit<Notice, 'partIds' | 'atMm' | 'marks'>, at: Vector3, shown?: Shown) => Notice;
 
+/** To a thousandth of a millimeter: `round` takes its time, and an outline has tens of thousands of numbers. */
+const fine = (value: number) => Math.round(value * 1000) / 1000;
+
 /** Puts a notice at its place in the assembled model. */
 function speaker({ id }: PartName, { toModel, points, faces }: Lying): Say {
-  const flat = (all: Vector3[]) => all.flatMap((at) => toModel(at).toArray().map((value) => round(value, 3)));
+  const flat = (all: Vector3[]): number[] => {
+    const numbers: number[] = [];
+    for (const one of all) {
+      const { x, y, z } = toModel(one);
+      numbers.push(fine(x), fine(y), fine(z));
+    }
+    return numbers;
+  };
   return (notice, at, shown = {}) => {
     const atMm = toModel(at).toArray().map((value) => round(value, 2)) as Vec3;
     const mark: Mark = { partId: id, atMm };
@@ -325,6 +335,7 @@ function* footing({ name }: PartName, lying: Lying, { filament }: PartSetting, s
   // In the middle of the first layer.
   const atMm = Math.min(LAYER_MM, tallMm) / 2;
   const loops = (yield* sectionsAt(lying, [atMm]))[0]!;
+  yield;
   const areaMm2 = loops.reduce((sum, loop) => sum + loop.areaMm2, 0);
   const hull = hullOf(loops.flatMap(({ corners }) => corners));
   const narrowMm = narrowest(hull);
