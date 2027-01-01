@@ -2,7 +2,7 @@
 
 import { Box3, Vector3, type BufferGeometry } from 'three';
 import type { Fit, Vec3 } from '../model/assemblySchema';
-import { mesh, mm, round, type Code, type Evidence, type Mark, type Notice } from './notices';
+import { mesh, mm, round, usual, type Code, type Evidence, type Mark, type Notice } from './notices';
 import type { PartName } from './partChecks';
 import { FUSES_MM } from './pieces';
 import { DEFAULT_ERRORS, type PrinterErrors } from './profile';
@@ -326,7 +326,21 @@ export type FitAnswer = {
 };
 
 const vec = (at: Vector3): Vec3 => at.toArray().map((value) => round(value, 2)) as Vec3;
-const KIND: Record<Fit['kind'], string> = { press: 'press', snug: 'snug', slide: 'slide', free: 'free', touch: 'touch' };
+
+/** For two parts that the file says nothing of; null when they are not in each other. What is bought may cut its way in. */
+export function overlapOfAny({ sides: [a, b], overlap }: PairReading): Notice | null {
+  if (!overlap || overlap.mm <= TOUCH_MM) return null;
+  const screw = a.bought || b.bought;
+  const names = `“${a.part.name}” and “${b.part.name}” are ${mm(overlap.mm)} into each other`;
+  const atMm = vec(overlap.at);
+  return {
+    code: 'overlap', level: screw ? 'warn' : 'error', partIds: [a.part.id, b.part.id], atMm,
+    message: screw ? `${names}: right for a screw that cuts its own thread, and for nothing else.` : `${names}.`,
+    fix: `Take ${mm(overlap.mm)} off one of them there, or move it. If one goes into the other, say how in \`fits\` of assembly.json.`,
+    evidence: [mesh('Into each other', overlap.mm), usual('Left alone up to', TOUCH_MM)],
+    marks: [a, b].map(({ part }) => ({ partId: part.id, atMm })),
+  };
+}
 
 /** Says what a reading means for this printer. Takes no time: `errors` may change while one types. */
 export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'printedInPlace'>, errors: PrinterErrors, layerMm: number): FitAnswer {
@@ -345,21 +359,21 @@ export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'p
     const which = broken.map(({ name }) => `“${name}”`).join(' and ');
     return {
       ...base, answer: 'unchecked',
-      notice: notice('unchecked-fit', 'unchecked', null, { message: `The ${KIND[kind]} fit of ${names[0]} and ${names[1]} was not checked: the mesh of ${which} has no inside.`, fix: 'Mend the mesh first.' }, []),
+      notice: notice('unchecked-fit', 'unchecked', null, { message: `The ${kind} fit of ${names[0]} and ${names[1]} was not checked: the mesh of ${which} has no inside.`, fix: 'Mend the mesh first.' }, []),
     };
   }
   const fuses = fit.printedInPlace && apart && !overlap && apart.mm < FUSES_MM - HAIR_MM
     ? notice('may-fuse', 'warn', apart.ends, {
         message: `${names[0]} and ${names[1]} are printed in place, ${mm(apart.mm)} apart where they are the nearest: they may come out as one.`,
         fix: `Leave ${FUSES_MM} mm between them all around.`,
-      }, [mesh('Apart', apart.mm), { name: 'Stays apart from', value: FUSES_MM, unit: 'mm', from: 'default' }])
+      }, [mesh('Apart', apart.mm), usual('Stays apart from', FUSES_MM)])
     : null;
   if (overlap && overlap.mm > TOUCH_MM) {
-    const aim = kind === 'touch' ? '' : `, and leave ${LIMITS_MM[kind].aim} mm on each side for a ${KIND[kind]} fit`;
+    const aim = kind === 'touch' ? '' : `, and leave ${LIMITS_MM[kind].aim} mm on each side for a ${kind} fit`;
     return {
       ...base, answer: 'overlap', atMm: vec(overlap.at), fuses,
       notice: notice('overlap', 'error', [overlap.at, overlap.at], { message: `${names[0]} and ${names[1]} are ${mm(overlap.mm)} into each other.`, fix: `Take ${mm(overlap.mm)} off one of them there, or move it${aim}.` }, [
-        mesh('Into each other', overlap.mm), { name: 'Left alone up to', value: TOUCH_MM, unit: 'mm', from: 'default' },
+        mesh('Into each other', overlap.mm), usual('Left alone up to', TOUCH_MM),
       ]),
     };
   }
@@ -369,7 +383,7 @@ export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'p
       ...base, answer: 'out-of-reach', gapMm: apart && round(apart.mm, 3), atMm: apart && vec(apart.ends[0]), fuses,
       notice: apart
         ? notice('out-of-reach', 'error', apart.ends, { message: `${names[0]} does not reach ${names[1]}: it is ${mm(apart.mm)} short.`, fix: `Bring them together there: ${mm(apart.mm)} longer, or nearer.` }, [
-            mesh('Apart', apart.mm), { name: 'Touches up to', value: TOUCH_MM, unit: 'mm', from: 'default' },
+            mesh('Apart', apart.mm), usual('Touches up to', TOUCH_MM),
           ])
         : notice('out-of-reach', 'error', null, { message: `${names[0]} and ${names[1]} should touch, but one of them is not within ${PLACE_MM} mm of the place that was given.`, fix: 'Look at `atM` of this fit, in meters in the assembled model, and at where the parts are.' }, []),
     };
@@ -406,12 +420,12 @@ export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'p
   return {
     ...found,
     notice: notice(answer, 'warn', gap.at, {
-      message: `${inside} is ${answer === 'too-tight' ? 'too tight' : 'too loose'} in ${outside} for a ${KIND[kind]} fit: ${range}.${steps}${unsure}`,
+      message: `${inside} is ${answer === 'too-tight' ? 'too tight' : 'too loose'} in ${outside} for a ${kind} fit: ${range}.${steps}${unsure}`,
       fix: answer === 'too-tight' ? `Make the opening ${mm(offMm, 2)} wider, or what goes into it ${mm(offMm, 2)} narrower.` : `Make the opening ${mm(offMm, 2)} narrower, or what goes into it ${mm(offMm, 2)} wider.`,
     }, [
       mesh('Gap on each side', gap.mm, 'mm', 2),
-      { name: 'Wanted from', value: wantedMm.from, unit: 'mm', from: 'default' },
-      { name: 'Wanted to', value: wantedMm.to, unit: 'mm', from: 'default' },
+      usual('Wanted from', wantedMm.from),
+      usual('Wanted to', wantedMm.to),
       ...measured,
     ], gap.facing),
   };

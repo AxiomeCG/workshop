@@ -34,6 +34,8 @@ export type PrintPlan = {
   plates: Plate[];
   /** In words, each part that no plate can hold: it is on none of them. */
   tooLarge: string[];
+  /** The same parts, in the same order, as they would lie. */
+  left: Lying[];
   /** In words, what has no room on the plate the file gives it: it is on another one. */
   moved: string[];
 };
@@ -242,11 +244,17 @@ function fitOn(lying: Lying, geometry: BufferGeometry, printer: Printer): Fittin
 /** To a hundredth of a millimeter, and never down to what would have fit. */
 const inWords = (mm: number) => Math.ceil((mm - ROUND_MM) * 100) / 100;
 
-function whyNot({ part: { name }, turn, sizeMm: [, h] }: Lying, geometry: BufferGeometry, { label, widthMm, depthMm, heightMm }: Printer): string {
+function whyNot({ part: { name }, sizeMm: [long, h, short] }: Lying, { label, widthMm, depthMm, heightMm }: Printer): string {
   if (h > heightMm + ROUND_MM) return `“${name}” is too tall to print: ${inWords(h)} mm as it lies, and the ${label} stops at ${heightMm} mm.`;
-  const outline = outlineOf(geometry, turn);
-  const [long, short] = boxAt(outline, smallest(outline)).sort((a, b) => b - a) as [number, number];
   return `“${name}” is too large for a plate: ${inWords(long)} × ${inWords(short)} mm as it lies, and the ${label} has ${widthMm} × ${depthMm} mm.`;
+}
+
+/** In the smallest box around it, its long side first. */
+function straightened({ part, turn, sizeMm: [, h] }: Lying, geometry: BufferGeometry): Lying {
+  const outline = outlineOf(geometry, turn);
+  const more = smallest(outline);
+  const [w, d] = boxAt(outline, more);
+  return { part, turn: turned(more).multiply(turn), sizeMm: w < d ? [d, h, w] : [w, h, d] };
 }
 
 /** As few plates as these parts fit on, with what is on each in the middle of it. */
@@ -273,7 +281,7 @@ function pack(parts: Fitting[], { widthMm, depthMm }: Printer): PlacedPart[][] {
 /** Lays out all that is printed. A part is on one plate, and all of it is on that plate, or it is named in `tooLarge`. */
 export function planPlates({ manifest, geometries }: Pick<Assembly, 'manifest' | 'geometries'>, printerId: PrinterId): PrintPlan {
   const printer = PRINTERS[printerId];
-  const tooLarge: string[] = [];
+  const left: Lying[] = [];
   /** By the number the file gives, or by material. */
   const asked = new Map<number, Fitting[]>();
   const others = new Map<string, Fitting[]>();
@@ -283,7 +291,7 @@ export function planPlates({ manifest, geometries }: Pick<Assembly, 'manifest' |
     const sides = part.print?.down ? [new Vector3(...part.print.down).normalize()] : sidesToLieOn(geometry);
     let found: Fitting | null = null;
     for (const down of sides) if ((found = fitOn(lieOn(part, geometry, down), geometry, printer))) break;
-    if (!found) tooLarge.push(whyNot(lieOn(part, geometry, sides[0]!), geometry, printer));
+    if (!found) left.push(straightened(lieOn(part, geometry, sides[0]!), geometry));
     else if (part.print?.plate) add(asked, part.print.plate, found);
     else add(others, part.materialId, found);
   }
@@ -311,7 +319,8 @@ export function planPlates({ manifest, geometries }: Pick<Assembly, 'manifest' |
       parts,
       layers: parts.length > 0 ? layerCount(Math.max(...parts.map(({ sizeMm }) => sizeMm[1])), manifest.printSpec!) : 0,
     })),
-    tooLarge,
+    tooLarge: left.map((one) => whyNot(one, printer)),
+    left,
     moved: full.flatMap(({ plate, rest }) => rest.flatMap((other) => other.map(({ part }) => `Plate ${numberOf(plate)} has no room left for “${part.name}”: it is on plate ${numberOf(other)}.`))),
   };
 }

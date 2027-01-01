@@ -163,8 +163,13 @@ export function connected(count: number, neighbors: (one: number, visit: (other:
 
 const cornerOf = ({ points, faces }: Pick<Solid, 'points' | 'faces'>, halfEdge: number, to: Vector3): Vector3 => to.fromArray(points, faces[halfEdge]! * 3);
 
+/** A part is read again for each pair it is in. */
+const known = new WeakMap<BufferGeometry, Solid>();
+
 /** Reads a mesh in meters as a model has it. */
 export function* solidOf(geometry: BufferGeometry): Generator<void, Solid, void> {
+  const before = known.get(geometry);
+  if (before) return before;
   const { points, faces } = yield* weld(geometry);
   const twins = pairEdges(faces, points.length / 3);
   yield;
@@ -190,6 +195,7 @@ export function* solidOf(geometry: BufferGeometry): Generator<void, Solid, void>
   const openEdges = twins.reduce((sum, twin) => sum + (twin < 0 ? 1 : 0), 0);
   const solid = { points, faces, twins, openEdges, bodies, bodyOf, box };
   if (openEdges === 0) yield* groupBodies(solid);
+  known.set(geometry, solid);
   return solid;
 }
 
