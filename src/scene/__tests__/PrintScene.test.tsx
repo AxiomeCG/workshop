@@ -12,6 +12,7 @@ import { assembledAt, PLATE_TOP_M, PrintScene, type PrintShows } from '../PrintS
 
 // The labels need a page around the canvas.
 vi.mock('../ToolAtWork', () => ({ Tag: ({ title }: { title: string }) => <group name={`tag:${title}`} /> }));
+vi.mock('../MarkTag', () => ({ MarkTag: ({ title }: { title: string }) => <group name={`tag:${title}`} /> }));
 
 extend(THREE as unknown as Parameters<typeof extend>[0]);
 

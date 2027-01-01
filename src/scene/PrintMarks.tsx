@@ -6,8 +6,8 @@ import { useEffect, useMemo } from 'react';
 import { BufferAttribute, BufferGeometry, DataTexture, DoubleSide, LinearFilter, Vector3, type Quaternion } from 'three';
 import type { Vec3 } from '../model/assemblySchema';
 import type { Mark } from '../print/notices';
+import { MarkTag } from './MarkTag';
 import { usePalette } from './palette';
-import { Tag } from './ToolAtWork';
 
 const MM = 0.001;
 const noHit = () => null;
@@ -68,7 +68,7 @@ function MarkOnPart({ mark: { atMm, faces, lines, points }, title }: { mark: Mar
       </points>
       {title && (
         <group position={atMm}>
-          <Tag title={title} />
+          <MarkTag title={title} />
         </group>
       )}
     </>

@@ -1901,6 +1901,31 @@ input[type='range']:disabled {
   color: var(--mute);
 }
 
+/* The place of a notice. It goes aside by what is missing at the edge of the view, and its line stays at the point. */
+.stage-tag.mark {
+  transform: translate(calc(-50% + var(--aside, 0px)), 24px);
+}
+
+.stage-tag.mark::before {
+  top: auto;
+  right: auto;
+  bottom: 100%;
+  left: calc(50% - var(--aside, 0px));
+  width: 0;
+  height: 24px;
+  border-top: 0;
+  border-left: 1px solid var(--accent);
+}
+
+.stage-tag.mark.over {
+  transform: translate(calc(-50% + var(--aside, 0px)), calc(-100% - 24px));
+}
+
+.stage-tag.mark.over::before {
+  top: 100%;
+  bottom: auto;
+}
+
 /* On a line of the drawing, and over the middle of it. */
 .stage-measure {
   position: absolute;

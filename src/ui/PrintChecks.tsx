@@ -96,7 +96,7 @@ function Finding({ notice, open, checks }: { notice: Notice; open: boolean; chec
   const row = useInView(open);
   return (
     <li ref={row} className="finding" data-level={level}>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={() => checks.onShow(open ? null : notice)}>
+      <button type="button" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => checks.onShow(open ? null : notice)}>
         <span className="finding-level">{LEVEL_NAMES[level]}</span>
         <strong>{TITLES[code]}</strong>
         <span>{message}</span>

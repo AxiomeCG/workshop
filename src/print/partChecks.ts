@@ -30,8 +30,10 @@ const AMPLE = { skinMm: 1.3, filled: 0.2 };
 /** What is drawn just right comes out of a mesh a hair under. */
 const HAIR_MM = 0.005;
 const PARALLEL = Math.cos(Math.PI / 6);
-/** More than that on screen shows nothing more. */
-const MOST_SHOWN = 2000;
+/** An outline of a dense mesh has thousands of sides: with fewer, half of a base was shown. */
+const MOST_SHOWN = 20000;
+/** Points are only there to show where it is. */
+const MOST_DOTS = 2000;
 /** Enough of the corners of a thin outline to know what is over and under it. */
 const MOST_PROBES = 24;
 
@@ -71,7 +73,7 @@ function speaker({ id }: PartName, { toModel, points, faces }: Lying): Say {
     const mark: Mark = { partId: id, atMm };
     if (shown.faces) mark.faces = flat(shown.faces.slice(0, MOST_SHOWN).flatMap((face) => [0, 1, 2].map((k) => new Vector3().fromArray(points, faces[face * 3 + k]! * 3))));
     if (shown.lines) mark.lines = flat(shown.lines.slice(0, MOST_SHOWN * 2));
-    if (shown.points) mark.points = flat(shown.points.slice(0, MOST_SHOWN));
+    if (shown.points) mark.points = flat(shown.points);
     return { ...notice, partIds: [id], atMm, marks: [mark] };
   };
 }
@@ -311,7 +313,7 @@ function thinWalls({ name }: PartName, all: Thin[], { layerMm }: PartSetting, sa
           evidence: [mesh('Wall', thinnest.mm), mesh('That thin', shown.reduce((sum, { mm2 }) => sum + mm2, 0), 'mm²', 0), flat ? written('Layer', layerMm, 'mm') : usual('Nozzle', NOZZLE_MM)],
         },
         thinnest.at,
-        { points: shown.filter((_, i) => i % Math.ceil(shown.length / MOST_SHOWN) === 0).map(({ at }) => at) },
+        { points: shown.filter((_, i) => i % Math.ceil(shown.length / MOST_DOTS) === 0).map(({ at }) => at) },
       ),
     ];
   });

@@ -228,6 +228,13 @@ describe('how it stands', () => {
     // A fine round outline has more corners than a list of arguments may have.
     expect(valueOf(one(pin(80, 4, [0, 0, 0], 720), 'warp'), 'Across the plate')).toBeCloseTo(160, 1);
   });
+
+  it('has all of its base shown, however many sides that has', () => {
+    const { lines } = one(pin(80, 4, [0, 0, 0], 2500), 'warp').marks[0]!;
+    let aroundMm = 0;
+    for (let i = 0; i < lines!.length; i += 6) aroundMm += Math.hypot(lines![i + 3]! - lines![i]!, lines![i + 4]! - lines![i + 1]!, lines![i + 5]! - lines![i + 2]!);
+    expect(aroundMm / (Math.PI * 160)).toBeCloseTo(1, 2);
+  });
 });
 
 describe('a tongue that stands up', () => {
