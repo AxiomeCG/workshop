@@ -41,7 +41,7 @@ const rows = () => [...document.querySelectorAll<HTMLElement>('.finding')];
 const found = () => rows().map(({ textContent }) => textContent!);
 const open = (name: RegExp) => fireEvent.click(region('Before you print').getByRole('button', { name }));
 const status = () => region('Before you print').getByRole('status').textContent;
-const read = (text: string | RegExp) => waitFor(() => expect(status()).toMatch(text));
+const read = (text: string | RegExp) => waitFor(() => expect(status()).toMatch(text), { timeout: 4000 });
 
 /** Its upper half leans out at 70°: 27.5 mm with nothing under it. */
 const arm = () => extrude([[0, 0], [20, 0], [20, 10], [47.475, 20], [47.475, 30], [0, 30]], 20);

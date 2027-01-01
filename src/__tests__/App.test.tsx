@@ -310,10 +310,12 @@ describe('What is printed', () => {
   });
 
   const list = () => screen.queryByRole('region', { name: 'Before you print' });
+  /** The meshes are read for real: how long that takes is not what is tested. */
+  const SLOW_MS = 20_000;
 
   it('is checked before it is printed: a touch shows the place on the part, and the camera comes along', async () => {
     await open();
-    const notice = await within(list()!).findByRole('button', { name: /Bends across its layers/ }, { timeout: 4000 });
+    const notice = await within(list()!).findByRole('button', { name: /Bends across its layers/ }, { timeout: SLOW_MS });
     expect(stage().print!.shown).toBeNull();
     // Also when the user had moved it.
     act(() => scene.props.onCameraMoved(true));
@@ -322,7 +324,7 @@ describe('What is printed', () => {
     expect(stage().print!.shown).toMatchObject({ title: 'Bends across its layers', marks: [{ partId: 'case' }] });
     expect(scene.props.viewResetKey).toBe(before + 1);
     expect(screen.queryByRole('button', { name: 'Reset view' })).toBeNull();
-  });
+  }, 2 * SLOW_MS);
 
   it('has one line of it while the layers go up, that leads back to the same plate', async () => {
     await openLamp();
@@ -343,8 +345,9 @@ describe('What is printed', () => {
     act(() => stage().print!.onPick!('case', [0, 2, 0]));
     expect(stage().print!.cube).toEqual({ partIds: ['case'], atMm: [0, 2, 0], sizeMm: 30 });
     const piece = within(screen.getByRole('region', { name: 'Test piece' }));
-    expect(await piece.findByText(/g by its mesh|cube of 30 mm|closed/, {}, { timeout: 4000 })).toBeTruthy();
-  });
+    // Of a foot of 32 × 34 mm, all around: 15 mm each way, and 17 mm up from the plate.
+    expect(await piece.findByText(/^30 × 30 × 17 mm, [\d.]+ to [\d.]+ g by its mesh\.$/, {}, { timeout: SLOW_MS })).toBeTruthy();
+  }, 2 * SLOW_MS);
 
   it('is tried with the hand on the tube', async () => {
     await open();
