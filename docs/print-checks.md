@@ -19,6 +19,7 @@ A code, how serious it is, the parts, the place in the assembled model, what is 
 | `measured` | read on your caliper, and typed in |
 | `default` | a usual value. Nobody measured it on your printer |
 | `written` | in the file of the model |
+| `asked` | given with the request to the agent tool, in place of what the file says |
 
 | How serious | |
 | --- | --- |
@@ -31,9 +32,12 @@ A code, how serious it is, the parts, the place in the assembled model, what is 
 
 The part is read as it lies on the plate, the side Workshop or `print.down` chose. All the limits are `default`.
 
+The first four of these say that nobody knows what is inside of the mesh. Nothing else of that part is then checked, its fits are `unchecked`, and no test piece is cut out of it.
+
 | Code | What is read | Limit |
 | --- | --- | --- |
-| `open-mesh` | Edges without a face on each side, looking the same way. Points less than 0.001 mm apart are one. | `error` for one edge. Nothing else of that part is then checked: a mesh that is open has no inside. |
+| `double-faces` | Faces that are there again, with the same corners, or a body that is there twice. Each edge of a body has exactly two faces. Two bodies may share an edge, as boxes that stand on each other do. | `error` for one face: what is between may be solid to one slicer, and empty to another. |
+| `open-mesh` | Edges without a face on each side, looking the same way. Points less than 0.001 mm apart are one. | `error` for one edge: a mesh that is open has no inside. |
 | `inside-out` | The volume, with the sign its faces give it. | `error` under 0. |
 | `no-volume` | The volume. | `error` under 1 mm³. |
 | `loose-piece` | A body of the mesh that does not stand on the plate (0.2 mm) and is over 0.05 mm away from any other. | `error`; `warn` for a crumb, under 1 mm³. |
@@ -42,7 +46,7 @@ The part is read as it lies on the plate, the side Workshop or `print.down` chos
 | `tall` | The height, and the narrowest width of the base. | `warn` over 4 times. |
 | `off-balance` | The middle of the weight, as if it were solid, over the outline of the base. | `warn` outside. |
 | `overhang` | Faces that look down by more than 45° from the vertical, over the first millimeter: how far each patch goes out from what carries it. | See below. |
-| `thin-wall` | How thick the part is, straight through, where its two sides are parallel within 30°. At least 4 mm² of it. What lies flat is counted in layers. | `error` under one width of the nozzle (0.4 mm), `warn` under two. Lying flat: the same with layers. |
+| `thin-wall` | How thick the part is, straight through, where its two sides are parallel within 30°. At least 4 mm² of it. What lies flat is counted in layers, however high they are. | `error` under one width of the nozzle (0.4 mm), `warn` under two. Lying flat: the same with layers. |
 | `warp` | The longest way across the base. | `warn` over 150 mm in PLA or TPU, 120 mm in PETG, 80 mm in anything else. |
 | `tongue` | A tongue or a pin of 3 mm at most that stands up, free at one end, over 4 times as long as it is thick, and over 5 mm. | `warn`: it bends across its layers. It says nothing of how strong it is. |
 | `mass` | From a skin of 0.8 mm with 10 % of infill to one of 1.3 mm with 20 %. The page always says it. | `note` when `printSpec.grams` is not in between; `warn` when it is over that of solid plastic. |
@@ -71,24 +75,46 @@ Nobody can guess what two parts are meant to do. Say it, in `assembly.json`:
 | `free` | moves freely | 0.275 · **0.35** · 0.50 mm |
 | `touch` | the two meet | 0.05 mm apart at most |
 
-- The gap is read where the two meshes face each other, as the model is assembled. When one part is held between two sides of the other, it is half of what it can move, so it does not matter on which side it rests. Of several such directions, the tightest one counts.
-- The answer is `overlap`, `too-tight`, `good`, `too-loose` or `out-of-reach`. `overlap` (over 0.05 mm deep) and `out-of-reach` are an `error` on any printer. Parts that are to go into each other, with nothing of one in front of the other within 3 mm, are `out-of-reach` too. `too-tight` and `too-loose` are a `warn`: they depend on the gaps above, which are `default`.
-- `atM` is for two parts that meet in several places: only what is within 10 mm of it counts.
-- `"printedInPlace": true` is for parts that leave the plate already assembled: under 0.35 mm, they may come out as one (`may-fuse`, `warn`). So may two bodies of one mesh that are 0.05 to 0.35 mm apart.
-- Parts that overlap are named also when no fit is declared: `error` for two printed ones, `warn` for a printed one and a bought one, as a screw may cut its own thread. Those that are less than 1 mm apart without one are `unchecked`.
+The answer is `overlap`, `too-tight`, `good`, `too-loose`, `out-of-reach` or `unchecked`.
+
+**`good` has to be earned.** It means all three of these, and whenever one is missing the answer is `unchecked`, with the reason:
+
+1. No material is in both parts. Workshop looks behind their faces too, as two solids in the same place have all of their faces against each other. Up to 0.05 mm deep is left alone.
+2. All that stops one part against the other, every way around, was judged by what that way needs.
+3. Nothing kept it from being measured: both meshes have an inside, and where it matters their shapes say which of the two goes around the other.
+
+It never hangs on which part is named first, nor on how the model is turned or where it stands.
+
+**How the gap is read**
+
+- As the model is assembled, from every corner of both meshes, along their edges, and from points all over their faces, to the nearest place of the other part, up to 3 mm away. Where one part is held between sides of the other, the gap is what is left on each side once it is in the middle, so it does not matter on which side it rests.
+- Each way is judged by itself, with what was measured on the printer for that way, and the one with the least left counts. The answer names it. A gap along the height of the print comes out in steps of one layer, and the coupon says nothing of it: this is said also when the answer is `good`.
+- What goes in has the error of an outside, and what is around it the error of a hole. Which is which is read on the shapes: what is around has two sides that look at each other, with the other part between them. Where each is around the other, as with two pins in two holes, the one that is less than half as wide goes in. When the shapes do not say, and the answer would not be the same, it is `unchecked`. This only happens with a part that is bought, or with two parts that are not printed the same way up.
+- Without sides to hold it, as with two faces, the gap is the one that is drawn. The answer says so.
+- `overlap` and `out-of-reach` are an `error` on any printer. Parts that are to go into each other, with nothing of one within 3 mm of the other, are `out-of-reach` too. `too-tight` and `too-loose` are a `warn`: they depend on the gaps above, which are `default`.
+- `atM` is for two parts that meet in several places: only what is within 10 mm of it counts for the answer. That they are in each other somewhere else is still told.
+- `"printedInPlace": true` is for parts that leave the plate already assembled: under 0.35 mm, they may come out as one (`may-fuse`, `warn`), also when they touch or are in each other by no more than what is left alone. So may two bodies of one mesh that are 0.05 to 0.35 mm apart.
+
+**Without a fit**
+
+- Parts that overlap are named all the same: `error` for two printed ones, `warn` for a printed one and a bought one, as a screw may cut its own thread. Those that are less than 1 mm apart are `unchecked`.
+- When one of two parts has no inside, and the two are not clearly apart, that is `unchecked` too, with the reason: nobody can say whether they are in each other. This counts for bought parts as well. Two bought parts are not looked at.
+
+**Room**
+
 - `space` is the room the object has to go in. It may be turned by a quarter. The report says how much is left the tightest way. `no-room`: `error` when it does not fit, `warn` with less than 1 mm left.
 
 ## Your printer
 
 The gaps above are for a 0.4 mm nozzle and PLA, and for a printer on which an outside comes out as drawn and a hole 0.20 mm smaller. That is what [one study](https://doi.org/10.3390/pr11102810) found on one printer. Yours is another one.
 
-`Download coupon` gives a small plate, 20.00 mm wide, with a hole of 10.00 mm. Print it, measure both, and type them in. Every gap follows: with an outside 0.09 mm too wide, a slide fit needs 0.045 mm more on each side. What you typed stays in this browser, for that printer and that plastic. An agent gives it with `measured`.
+`Download coupon` gives a small plate, 20.00 mm wide, with a hole of 10.00 mm. Print it, measure both, and type them in. Every gap follows: with an outside 0.09 mm too wide, a slide fit needs 0.045 mm more on each side. It counts for a way as far as that way goes across the plate: all of it for an upright wall, 0.7 of it at 45°, and nothing of it along the height. What you typed stays in this browser, for that printer and that plastic. An agent gives it with `measured`.
 
 What is bought, in the group `hardware`, has the size of its mesh: no correction there.
 
 ## A test piece
 
-Print the clip before the whole box. `Test piece` cuts a cube out of a part, around the place you touch, or out of both parts of a fit. It is one closed body, the one you touched: what else the cube cuts off is left out, and Workshop says so. It lies on the plate the way the whole part does, so that its layers run the same way, and it says about how much it weighs. When that body is not closed, or would stand on less than 5 mm², there is no file, and Workshop says why.
+Print the clip before the whole box. `Test piece` cuts a cube out of a part, around the place you touch, or out of both parts of a fit. It is one closed body, the one you touched: what else the cube cuts off is left out, and Workshop says so. It lies on the plate the way the whole part does, so that its layers run the same way, and it says about how much it weighs. Each edge of it has exactly two faces. When it is not closed like that, or would stand on less than 5 mm², there is no file, and Workshop says why. Each part has a file name of its own, also when two ids only differ by a capital.
 
 ## What it does not see
 
@@ -97,4 +123,5 @@ Print the clip before the whole box. `Test piece` cuts a cube out of a part, aro
 - The first layer that spreads, a part that shrinks or bends as it cools, a wet filament.
 - Parts that move: fits are read as the model is assembled, and never with a joint open.
 - Gaps along the height of the print: they come out in steps of one layer, and your two measures say nothing of them. Workshop tells when a gap is one of these.
+- What turns or bends to go in: a part is only moved, and never turned, to find the gap around it.
 - The scale of your file: a part drawn too large is a good part to it.
