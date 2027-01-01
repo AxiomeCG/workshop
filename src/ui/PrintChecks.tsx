@@ -1,5 +1,6 @@
 import { Copy, Download, Ruler, Scissors, TriangleAlert } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import type { PrintSpec } from '../model/assemblySchema';
 import type { FitAnswer } from '../print/fits';
 import { amountOf, FROM_NAMES, LEVEL_NAMES, LEVELS, mm, NOT_SEEN, round, TITLES, type Level, type Notice } from '../print/notices';
 import type { PrintReport } from '../print/printability';
@@ -76,7 +77,7 @@ export function PrintChecks({ checks }: { checks: Checks }) {
         )}
         {toMend.length > 1 && <CopyRequest label={`Copy all ${toMend.length} as one request`} text={() => requestFor(toMend)} />}
         {report && report.fits.length > 0 && <Fits fits={report.fits} checks={checks} />}
-        {report && <Amounts report={report} writtenGrams={checks.writtenGrams} />}
+        {report && <Amounts report={report} spec={checks.spec} />}
         <details>
           <summary>What this does not see</summary>
           <ul className="not-seen">
@@ -107,14 +108,14 @@ const Numbers = ({ rows }: { rows: [name: string, amount: string, from: string][
 );
 
 /** Worth knowing before a long print, also when nothing is wrong: how much plastic it takes, and the room that is left. */
-function Amounts({ report: { grams, room }, writtenGrams }: { report: PrintReport; writtenGrams: number }) {
+function Amounts({ report: { grams, room }, spec }: { report: PrintReport; spec: PrintSpec }) {
   const inGrams = (value: number) => round(value, value < 10 ? 1 : 0);
-  const says = `the file says ${writtenGrams} g`;
+  const says = `the file says ${spec.grams} g`;
   return (
     <Numbers
       rows={[
-        grams ? ['Weight', `${inGrams(grams.low)} to ${inGrams(grams.high)} g`, `${FROM_NAMES.mesh}, usual settings; ${says}`] : ['Weight', 'Not checked', `a mesh has no inside; ${says}`],
-        ...(room ? [[room.name, room.leftMm < 0 ? `${mm(-room.leftMm)} too little` : `${mm(room.leftMm)} left`, FROM_NAMES.mesh] satisfies [string, string, string]] : []),
+        grams ? ['Weight', `${inGrams(grams.low)} to ${inGrams(grams.high)} g`, `${FROM_NAMES.mesh}, usual settings${spec.supports ? ', without supports' : ''}; ${says}`] : ['Weight', 'Not checked', `a mesh has no inside; ${says}`],
+        ...(room ? [[room.name, `${mm(Math.abs(room.leftMm))} ${room.leftMm < 0 ? 'too little' : 'left'}${room.turned ? ', turned by a quarter' : ''}`, FROM_NAMES.mesh] satisfies [string, string, string]] : []),
       ]}
     />
   );
@@ -272,7 +273,7 @@ function Printer({ checks: { profile } }: { checks: Checks }) {
         <strong>{name}</strong>
         <span className="muted">{known === 0 ? ': usual values, not measured.' : known === 1 ? ': half measured, usual values for the rest.' : ': measured.'}</span>
       </p>
-      <p>How much room two parts need hangs on your printer. Print the coupon once, put a caliper on it, and type what you read.</p>
+      <p>How much room two parts need depends on your printer. Print the coupon once, put a caliper on it, and type what you read.</p>
       <button type="button" className="button wide" onClick={onCoupon}>
         <Download aria-hidden="true" /> Download coupon
       </button>

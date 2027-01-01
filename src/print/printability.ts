@@ -18,7 +18,7 @@ export type PrintedPart = { part: Part; /** From how it is assembled to how it i
 /** The room that the file gives it, and how much of that is left the tightest way: under 0 when it does not go in. */
 export type Room = { name: string; leftMm: number; /** It goes in better so, by a quarter. */ turned: boolean };
 
-/** All that was read on the meshes. It does not hang on how exact the printer is. */
+/** All that was read on the meshes. It does not depend on how exact the printer is. */
 export type PrintReading = { manifest: Manifest; parts: PrintedPart[]; fits: { fit: Fit; reading: PairReading }[]; unsaid: PrintReport['unsaid']; room: Room | null; notices: Notice[] };
 export type PrintReport = {
   /** The most serious first. */

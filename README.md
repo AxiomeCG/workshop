@@ -65,7 +65,7 @@ The parts go on as many plates as it takes, 5 mm from each other and from the ed
 ```
 
 - `kind` is `press`, `snug`, `slide`, `free` or `touch`. The answer is `overlap`, `too-tight`, `good`, `too-loose` or `out-of-reach`. Two parts that are near each other without a fit are named as not checked.
-- The gaps hang on the printer. Print the coupon, measure it, and type what you read: the answers follow.
+- The gaps depend on the printer. Print the coupon, measure it, and type what you read: the answers follow.
 - A test piece is a small cube out of a part, or out of both parts of a fit, closed again and ready to print: try the clip before the whole box.
 - It reads shapes, and never says that a print will come out well. [`docs/print-checks.md`](docs/print-checks.md) has every check with its limit, and what it does not see.
 

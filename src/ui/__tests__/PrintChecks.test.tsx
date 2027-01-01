@@ -70,6 +70,11 @@ describe('Before you print', () => {
     render(<Page model={modelOf({ cube: without(box(40, 40, 40), 2) }, { space: { ...space, sizeMm: { ...space.sizeMm, height: 37 } }, grams: 20 })} />);
     await read(/^2 errors/);
     expect(numbers()).toEqual(['Not checked a mesh has no inside; the file says 20 g', '3 mm too little from the mesh']);
+    cleanup();
+    // 40 mm wide and 20 deep, in a room that is narrow and deep; the slicer adds the supports.
+    render(<Page model={modelOf({ block: box(40, 20, 20) }, { space: { name: 'Box', sizeMm: { width: 25, depth: 60, height: 50 } }, grams: 6, supports: true })} />);
+    await read(/^Nothing found/);
+    expect(numbers()).toEqual([expect.stringMatching(/ g from the mesh, usual settings, without supports; the file says 6 g$/), '5 mm left, turned by a quarter from the mesh']);
   });
 
   it('makes no promise when it finds nothing, and says what it cannot see', async () => {

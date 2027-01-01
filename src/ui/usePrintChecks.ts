@@ -1,7 +1,7 @@
 /** The checks of a printed model: read a little at a time, for the panel to list and for the 3D view to show. */
 
 import { useEffect, useMemo, useState } from 'react';
-import type { PrinterId } from '../model/assemblySchema';
+import type { PrinterId, PrintSpec } from '../model/assemblySchema';
 import { downloadFile } from '../model/download';
 import type { PrintPlan } from '../model/printPlates';
 import { PRINTERS } from '../model/printing';
@@ -32,8 +32,8 @@ export type PrintChecks = {
   isOnPlate: (notice: Notice) => boolean;
   requestFor: (notices: Notice[]) => string;
   nameOf: (partId: string) => string;
-  /** What the file says it weighs. */
-  writtenGrams: number;
+  /** What the file says of the print. */
+  spec: PrintSpec;
   /** A printer with one plastic: what was measured of it. */
   profile: { id: string; name: string; measures: Measures; onMeasure: (which: keyof Measures, mm: number | undefined) => void; onCoupon: () => void };
   spot: Spot | null;
@@ -119,7 +119,7 @@ export function usePrintChecks(
       isOnPlate: (notice) => plateOf(notice) !== undefined,
       requestFor: (notices) => requestOf(model.manifest, printer, notices),
       nameOf: (partId) => drawn.parts.find(({ id }) => id === partId)?.name ?? partId,
-      writtenGrams: drawn.printSpec!.grams,
+      spec: drawn.printSpec!,
       profile: {
         id: profileId, name: `${PRINTERS[printer].label}, ${kindOf(filament)}`, measures,
         onMeasure: (which, mm) => {

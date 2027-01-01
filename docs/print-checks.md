@@ -68,7 +68,7 @@ Nobody can guess what two parts are meant to do. Say it, in `assembly.json`:
 | `touch` | the two meet | 0.05 mm apart at most |
 
 - The gap is read where the two meshes face each other, as the model is assembled. When one part is held between two sides of the other, it is half of what it can move, so it does not matter on which side it rests. Of several such directions, the tightest one counts.
-- The answer is `overlap`, `too-tight`, `good`, `too-loose` or `out-of-reach`. `overlap` (over 0.05 mm deep) and `out-of-reach` are an `error` on any printer. Parts that are to go into each other, with nothing of one in front of the other within 3 mm, are `out-of-reach` too. `too-tight` and `too-loose` are a `warn`: they hang on the gaps above, which are `default`.
+- The answer is `overlap`, `too-tight`, `good`, `too-loose` or `out-of-reach`. `overlap` (over 0.05 mm deep) and `out-of-reach` are an `error` on any printer. Parts that are to go into each other, with nothing of one in front of the other within 3 mm, are `out-of-reach` too. `too-tight` and `too-loose` are a `warn`: they depend on the gaps above, which are `default`.
 - `atM` is for two parts that meet in several places: only what is within 10 mm of it counts.
 - `"printedInPlace": true` is for parts that leave the plate already assembled: under 0.35 mm, they may come out as one (`may-fuse`, `warn`). So may two bodies of one mesh that are 0.05 to 0.35 mm apart.
 - Parts that overlap are named also when no fit is declared: `error` for two printed ones, `warn` for a printed one and a bought one, as a screw may cut its own thread. Those that are less than 1 mm apart without one are `unchecked`.
