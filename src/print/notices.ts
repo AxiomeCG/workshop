@@ -10,7 +10,7 @@ export const LEVELS: readonly Level[] = ['error', 'warn', 'unchecked', 'note'];
 
 export type Code =
   | 'open-mesh' | 'inside-out' | 'no-volume' | 'loose-piece' | 'too-large' | 'small-base' | 'tall' | 'off-balance' | 'overhang' | 'thin-wall' | 'warp' | 'tongue'
-  | 'mass' | 'overlap' | 'too-tight' | 'too-loose' | 'out-of-reach' | 'may-fuse' | 'no-fit' | 'no-room';
+  | 'mass' | 'overlap' | 'too-tight' | 'too-loose' | 'out-of-reach' | 'may-fuse' | 'unchecked-fit' | 'no-room';
 
 export type Evidence = { name: string; value: number | string; unit?: string; from: From };
 
