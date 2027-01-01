@@ -5,6 +5,10 @@ Workshop reads the meshes of a printed model before a slicer does, and says what
 - **In the page**: `Before you print`, next to the plate. A touch on a notice shows its place on the part, what to do, and the numbers. `Copy this request` has all of it in words, for whoever draws the part.
 - **For an agent**: `workshop_printability`, the same report as JSON, for an `assembly.json` or for an STL as it lies on the plate.
 
+![A latch with a shelf that goes out at 70°: the notice, and the face in red on the part](print-checks-preview.jpg)
+
+![On a phone: a notice, the fits, a test piece, and the printer](print-checks-phone.jpg)
+
 ## What a notice has
 
 A code, how serious it is, the parts, the place in the assembled model, what is wrong, what to do, and the numbers behind it. Each number says where it comes from:
