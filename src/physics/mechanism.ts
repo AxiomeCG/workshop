@@ -13,8 +13,8 @@
 import type { World } from 'box3d-wasm/standard';
 import { Vector3 } from 'three';
 import { camCurve } from '../model/camCurve';
-import { movedBy, type SceneJoint } from '../model/sceneFile';
-import { createAxle, createPart, goes, knock, middleOf, ofOne, weigh, type Axle, type Found, type Part } from './axle';
+import { movedBy, nameFrom, type SceneJoint } from '../model/sceneFile';
+import { createAxle, createPart, goes, knock, middleOf, ofOne, sizeOf, weigh, type Axle, type Found, type Part } from './axle';
 import { GRAVITY } from './beamStress';
 import type { Pose } from './box3dWorld';
 import { at, AXES, balanced, dot, inverse, motionOf, NONE, placeOf, plus, product, RAD, sum, times, together, transposed, turnBetween, turnBy, vec, type Motion } from './motion';
@@ -42,6 +42,8 @@ const MEETS = 1e-3;
 const WINS = 1.001;
 /** What goes round in a loop, and would lose more than this share of what is in it from one place to the next, is stuck there. */
 const JAMS = 0.9;
+/** What is slower than this hardly goes, in radians or meters for a second. */
+const GOES = 0.02;
 /** Nothing here goes that fast, in radians or meters for a second, unless what was worked out is wrong. */
 const WILD = 1e4;
 /** In a loop, to turn by 1 radian counts as much as to go this far. */
@@ -49,6 +51,10 @@ const TURN_M = 0.05;
 /** A hand goes to where the pointer is as fast as this share of the way in a second, no faster than that, and gives no more on a crank. */
 const HAND = { perS: 20, fastest: { pivot: 1440 * RAD, slide: 1 }, mostN: 20 };
 const SPRING_DAMPING = 0.1;
+/** What is faster than the parts of a step can follow: how often a spring may swing in a second for its swings to be right to 4 %, and how far Box3D lets anything turn in one of them. Then the share of a speed that may be taken away to keep things from winning some. */
+const FOLLOWS = { swings: 20, turn: Math.PI / 4, slowed: 0.01 };
+/** A joint whose halves come farther apart than this has a load that it cannot take: what it does then says little. */
+const APART_M = 0.002;
 /** A motor is only stalled when it has been for this long. */
 const LATELY_S = 0.5;
 
@@ -105,6 +111,10 @@ export type Mechanism = {
   place(id: string): Pose | undefined;
   /** What the motor of a joint gave over all of the last half second, how far apart the ends of its way were, and how far it was told to go, in the units of the results. */
   lately(id: string): { effort: number; went: number; toGo: number };
+  /** The farthest that what an item met pushed it out of the place where its joints hold it, in meters. */
+  shoved(id: string): number;
+  /** What could not be worked out as it was asked for, in sentences that go on from a "But". Nothing that comes of it is sure. */
+  doubts(): string[];
   results(): JointResult[];
   /** Gives back its handles. The world goes first. */
   free(): void;
@@ -117,8 +127,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   const found = new Map<string, Part | null>();
   const partOf = (id: string): Part | null => {
     if (!found.has(id)) {
-      const { body, moves } = find(id);
-      found.set(id, moves ? createPart(id, body, moves) : null);
+      const what = find(id);
+      found.set(id, what.moves ? createPart(id, what, what.moves) : null);
     }
     return found.get(id)!;
   };
@@ -176,8 +186,10 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   /** What brings back together the halves of joints that close a loop, out of how far apart they are, and how fast they go apart for 1 of each free way. */
   let loops: { back: Float64Array; rows: Float64Array; apart: Float64Array } | null = null;
   let partS = 1;
-  /** How often what pushes could not be balanced. */
+  /** How often what pushes could not be balanced, and of each set of parts, whether it got stuck while it was going, and how much of its speed was taken away. */
   let unbalanced = 0;
+  const stuck = new Set<Set<Part>>();
+  const slowed = new Map<Set<Part>, number>();
   /** What touches something, and all that feels it. */
   let touching: Part[] = [];
   let touched = new Set<Part>();
@@ -275,7 +287,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       const gives = axle.eases > 0;
       spring.gives = gives ? (force - over.stiff * seconds * axle.speed) * seconds : 0;
       spring.holds = gives ? (over.drag + over.stiff * seconds) * seconds : 0;
-      if (gives && over.stiff > 0 && (axle.joint.spring!.damping ?? SPRING_DAMPING) < 1) spring.swings = Math.max(spring.swings, Math.sqrt(stiff * axle.eases) / (2 * Math.PI));
+      const swings = Math.sqrt(stiff * axle.eases) / (2 * Math.PI);
+      if ((over.stiff > 0 || swings > FOLLOWS.swings) && (axle.joint.spring!.damping ?? SPRING_DAMPING) < 1) spring.swings = Math.max(spring.swings, swings);
     }
     const count = free.length;
     for (const { axle: { row }, holds } of springs) {
@@ -565,12 +578,25 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       const rights = new Map([...energies()].map(([set, has]) => {
         const was = had.get(set)!;
         const turns = Math.max(0, ...[...set].map(({ carried }) => carried.spin.length())) * partS;
-        if (turns === 0) return [set, has > 0 && was < has / (1 - JAMS) ? Math.sqrt(was / has) : 1] as const;
+        if (turns === 0) {
+          if (was * (1 - JAMS) <= has) return [set, has > 0 ? Math.sqrt(was / has) : 1] as const;
+          // What hardly goes may be anywhere.
+          if (axles.some(({ item, speed }) => set.has(item) && Math.abs(speed) > GOES)) stuck.add(set);
+          return [set, 1] as const;
+        }
         // What carries it all gives it some when it turns, as it throws things outward: no more than this.
         const most = was * (WINS + turns) + turns * [...set].reduce((all, part) => all + dot(part.carried, knock(part, part.carried)), 0);
-        return [set, has > most ? Math.sqrt(most / has) : 1] as const;
+        if (has <= most) return [set, 1] as const;
+        slowed.set(set, (slowed.get(set) ?? 0) + 1 - Math.sqrt(most / has));
+        return [set, Math.sqrt(most / has)] as const;
       }));
       speeds = speeds.map((one, i) => one * rights.get(near.get(free[i]!.part)!)!);
+      for (const part of touched) {
+        if (!part.loose() || !hangs.has(part)) continue;
+        const is = placeOf(part.body);
+        part.shoved = Math.max(part.shoved, middleOf(part, is).distanceTo(part.middle) + turnBetween(is.turn, part.turn).length() * sizeOf(part));
+        if (part.now.spin.length() * partS > FOLLOWS.turn) part.whirls = Math.max(part.whirls, part.now.spin.length() / (2 * Math.PI));
+      }
       write();
       moving.forEach((part, k) => (part.takes = sum([knock(part, part.now), 1], [last[k]!.had, -1], [part.met, -1], [{ go: new Vector3(0, GRAVITY * part.massKg * partS, 0), spin: new Vector3() }, 1])));
 
@@ -611,6 +637,19 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       const mean = (of: (one: (typeof lately)[number]) => number) => lately.reduce((all, one) => all + of(one), 0) / Math.max(1, lately.length);
       const [low, high] = lately.reduce(([low, high], { value }) => [Math.min(low, value), Math.max(high, value)], [Infinity, -Infinity]);
       return { effort: mean(({ effort }) => effort), went: Math.max(0, high - low) / unit, toGo: (mean(({ told }) => Math.abs(told)) * Math.max(0, lately.length - 1) * partS) / unit };
+    },
+    shoved: (id) => found.get(id)?.shoved ?? 0,
+    doubts() {
+      const first = (set: Set<Part>) => [...set].find((part) => hangs.has(part))!.name;
+      const inMm = (meters: number) => Number((meters * 1000).toFixed(1));
+      return [
+        ...closing.filter(({ apart }) => apart > APART_M).map(({ joint, apart }) => `the joint ${nameFrom(joint.id)} came ${inMm(apart)} mm apart: the parts do not go round together`),
+        ...springs.filter(({ swings }) => swings > 0).map(({ axle: { joint }, swings }) => `the spring of ${nameFrom(joint.id)} swings ${Math.round(swings)} times a second, which is too fast to be followed: where it comes to rest is right, and how it swings is not. With a \`damping\` of 1 it does not swing`),
+        ...moving.filter(({ whirls }) => whirls > 0).map(({ name, whirls }) => `${name} turns ${Math.round(whirls)} times a second next to something, which is too fast to be followed`),
+        ...[...stuck].map((set) => `what goes round with ${first(set)} got stuck while it was going, or is too fast to be followed`),
+        ...[...slowed].filter(([, share]) => share > FOLLOWS.slowed).map(([set]) => `what turns with ${first(set)} is too fast to be followed, and was slowed down`),
+        ...(unbalanced > 0 ? ['what pushes on the joints could not be balanced at each moment'] : []),
+      ];
     },
     results() {
       // From the last follower up to what leads them all.

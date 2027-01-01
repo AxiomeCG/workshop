@@ -6,7 +6,7 @@ import { kindOf, type SceneJoint } from '../model/sceneFile';
 import { at, AXES, dot, motionOf, NONE, placeOf, RAD, turnBetween, turnBy, vec, type Motion, type Place } from './motion';
 
 export type Part = Place & {
-  id: string; body: Body; massKg: number;
+  id: string; name: string; body: Body; massKg: number;
   /** Nothing carries it: it answers to forces. `upright`: nothing makes it lean. */
   loose: () => boolean; upright: boolean;
   /** Its middle, and how it resists to being turned, as seen from it. Then both in the world, now. */
@@ -17,6 +17,8 @@ export type Part = Place & {
   put: Place; heavier: number; weigh: (times: number) => void; told: Motion; due: Motion;
   /** What it met in the last part of a step, and all that it takes from its joints. */
   met: Motion; takes: Motion;
+  /** The farthest that what it met pushed it out of the place where its joints hold it, in meters, and the most turns it made in a second next to something when that was too fast for Box3D. */
+  shoved: number; whirls: number;
 };
 export type Axle = {
   joint: SceneJoint; kind: 'pivot' | 'slide'; item: Part; on: Part | null;
@@ -58,6 +60,7 @@ export type Axle = {
   held: { value: number; most: number } | null;
 };
 export type Found = {
+  name: string;
   body: Body;
   /** Without it, it never moves. `held`: something else moves it. `weigh`: makes it so many times heavier. `alone`: it goes its own way, whatever hangs on it. */
   moves?: { massKg: number; upright: boolean; held: () => boolean; weigh: (times: number) => void } | 'alone';
@@ -68,11 +71,11 @@ const HOLDS = { on: 1e6, off: 1e-9, fromM: 100 };
 
 const matrixOf = (turn: Quaternion) => new Matrix3().setFromMatrix4(new Matrix4().makeRotationFromQuaternion(turn));
 
-export function createPart(id: string, body: Body, moved: NonNullable<Found['moves']>): Part {
+export function createPart(id: string, { name, body }: Found, moved: NonNullable<Found['moves']>): Part {
   const { at: place, turn } = placeOf(body);
   const { massKg, upright, held, weigh: heavier } = moved === 'alone' ? { massKg: 0, upright: false, held: () => true, weigh: () => {} } : moved;
   const part: Part = {
-    id, body, massKg, upright, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
+    id, name, body, massKg, upright, shoved: 0, whirls: 0, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
     center: new Vector3().copy(body.getWorldCenterOfMass()).sub(place).applyQuaternion(turn.clone().invert()), inertia: moved === 'alone' ? new Matrix3().set(0, 0, 0, 0, 0, 0, 0, 0, 0) : inertiaOf(body, held()),
   };
   // Its weight is given to it here.
@@ -108,7 +111,7 @@ function inertiaOf(body: Body, carried: boolean): Matrix3 {
 }
 
 /** How far from its middle most of a part is. */
-const sizeOf = ({ massKg, inertia: { elements } }: Part): number => Math.sqrt((elements[0]! + elements[4]! + elements[8]!) / (2 * massKg));
+export const sizeOf = ({ massKg, inertia: { elements } }: Part): number => Math.sqrt((elements[0]! + elements[4]! + elements[8]!) / (2 * massKg));
 
 /** The knock that makes a part go so. */
 export const knock = ({ massKg, turning }: Part, { go, spin }: Motion): Motion => ({ go: go.clone().multiplyScalar(massKg), spin: spin.clone().applyMatrix3(turning) });

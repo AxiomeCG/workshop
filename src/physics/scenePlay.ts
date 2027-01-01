@@ -64,11 +64,11 @@ const MOVING_MS = 0.02;
 const STILL = { forS: 0.5, m: 2e-4, deg: 0.2 };
 /** Of a motor that stalls: how near it is to the most it gives, and how much of the way that it was told to go it still goes, there and back or not. */
 const STALLS = { effort: 0.98, way: 0.02 };
-/** A joint whose halves come farther apart than this has a load that it cannot take: what it does then says little. */
-const APART_M = 0.002;
+/** Of something on a joint that meets a thing so many times as heavy: how far that may push it out of its place before it is said, and before nothing is sure any more, as the one may be in the other. */
+const SHOVED = { times: 10, toldM: 5e-4, mostM: 0.002 };
 
 export type Source = 'physics' | 'formula' | 'decorative';
-/** `UNSURE`: it would pass, but on a hole that the physics closes. */
+/** `UNSURE`: it would pass, but on a hole that the physics closes, or in a play that was not worked out as it was asked for. */
 export type Verdict = 'PASS' | 'FAIL' | 'UNSURE';
 export type ExpectResult = { label: string; status: Verdict; measured: string; wanted: string; failedAtS?: number; source: 'physics' };
 export type ItemResult = {
@@ -102,6 +102,8 @@ export type SceneReport = {
   traces?: TraceResult[];
   /** The joints that the user has moved by hand: then these results are not those of the scene alone. */
   byHand?: string[];
+  /** What is not sure in this play, or at risk, in sentences. */
+  warnings?: string[];
   /** What is what in this scene, to tell whoever looks at it. */
   sources: Record<Source, string[]>;
 };
@@ -364,9 +366,10 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
       world.enableSleeping(false);
       mechanism = createMechanism(world, joints, (id) => {
         const mover = movers.get(id);
-        if (!mover || id === given?.id) return { body: bodyOf(id), ...(mover && { moves: 'alone' as const }) };
+        const name = scene.items.find((item) => item.id === id)!.name;
+        if (!mover || id === given?.id) return { name, body: bodyOf(id), ...(mover && { moves: 'alone' as const }) };
         const weigh = (times: number) => mover.weights.forEach(({ shape, density }, i) => shape.setDensity(density * times, i === mover.weights.length - 1));
-        return { body: mover.body, moves: { massKg: mover.massKg, upright: mover.item.upright ?? false, held: () => mover.held, weigh } };
+        return { name, body: mover.body, moves: { massKg: mover.massKg, upright: mover.item.upright ?? false, held: () => mover.held, weigh } };
       });
     }
     // The floor is counted from the origin of the scene, and not from the middle of its body.
@@ -522,12 +525,22 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
       if (seen.steps > hopSteps) seen.failedAtS ??= (steps - hopSteps) * STEP_S;
     }
   };
-  /** How many things each item touches, or is about to. */
+  /** How many things each item touches, or is about to, and what each one on a joint met that may move too. */
   const touches = new Map<string, number>();
+  const met = new Map<string, Set<string>>();
   const hear = () => {
     const { begin, end, hit } = world.getContactEvents();
     if (mechanism) {
-      for (const [pairs, by] of [[begin, 1], [end, -1]] as const) for (const { shapeUserDataA, shapeUserDataB } of pairs) for (const id of [owners.get(shapeUserDataA!), owners.get(shapeUserDataB!)]) if (id) touches.set(id, (touches.get(id) ?? 0) + by);
+      for (const [pairs, by] of [[begin, 1], [end, -1]] as const) {
+        for (const { shapeUserDataA, shapeUserDataB } of pairs) {
+          const [a, b] = [owners.get(shapeUserDataA!), owners.get(shapeUserDataB!)];
+          for (const [id, other] of [[a, b], [b, a]]) {
+            if (!id) continue;
+            touches.set(id, (touches.get(id) ?? 0) + by);
+            if (other && movers.has(other) && mechanism.place(id)) met.set(id, (met.get(id) ?? new Set()).add(other));
+          }
+        }
+      }
       mechanism.read((id) => (touches.get(id) ?? 0) > 0);
     }
     for (const ink of inks.values()) ink.draw();
@@ -617,18 +630,42 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     const label = one.label ?? `${nameFrom(one.trace)}: ${off ? 'distance from the wanted lines' : 'length'}`;
     const value = off ? ink.offM() : ink.lengthM();
     const { passed, measured, wanted } = lengthIn(one, value ?? 0);
+    const cut = ink.cutShort();
     if (ink.points.length === 0) {
       const near = ink.nearestM();
       const measured = `nothing was drawn: its point was never ${near < Infinity ? `nearer than ${told(near * 1000, 1, TOUCHES_M * 1000)} mm` : `within ${LOOKS_M * 1000} mm`} of what is solid there, and ${TOUCHES_M * 1000} mm is touching`;
       return { label, status: 'FAIL', measured, wanted, source: 'physics' };
     }
-    return { label, status: passed ? 'PASS' : 'FAIL', measured: off ? `${measured} at most` : measured, wanted, source: 'physics' };
+    const result: ExpectResult = { label, status: passed ? 'PASS' : 'FAIL', measured: off ? `${measured} at most` : measured, wanted, source: 'physics' };
+    // A line that is long enough stays so, whatever would have come after.
+    return cut && !(passed && !off && one.most === undefined) ? unsure(result, cut) : result;
   };
-  const judge = (one: Expected): ExpectResult => {
+  const unsure = (result: ExpectResult, why: string): ExpectResult => ({ ...result, status: result.status === 'PASS' ? 'UNSURE' : result.status, measured: `${result.measured.replace(/\.$/, '')}. But ${why}` });
+  /** What of this play could not be worked out as it was asked for, and what was not played. */
+  const doubts = (): string[] => {
+    const late = done() ? waiting.find((event) => !('camera' in event)) : undefined;
+    return [
+      ...(mechanism?.doubts() ?? []),
+      ...[...movers].filter(([id]) => (mechanism?.shoved(id) ?? 0) > SHOVED.mostM).map(([id]) => `${nameOf(id)} was pushed ${rounded(mechanism!.shoved(id) * 1000, 1)} mm out of its place, and what pushed it may have gone into it or through it${heaviest(id, ': ', '')}`),
+      ...(late ? [`the play ends before all has happened: the next event is at ${late.atS} s`] : []),
+    ];
+  };
+  /** What something on a joint met that weighs much more, in words. */
+  const heaviest = (id: string, before: string, after: string): string => {
+    const own = movers.get(id)!.massKg;
+    const [heavy] = [...(met.get(id) ?? [])].sort((a, b) => movers.get(b)!.massKg - movers.get(a)!.massKg);
+    const times = heavy === undefined ? 0 : movers.get(heavy)!.massKg / own;
+    return times >= SHOVED.times ? `${before}${nameOf(heavy)} is ${Math.round(times)} times as heavy${after}` : '';
+  };
+  const risks = (): string[] =>
+    [...movers.keys()].flatMap((id) => {
+      const byM = mechanism?.shoved(id) ?? 0;
+      const why = byM > SHOVED.toldM && byM <= SHOVED.mostM ? heaviest(id, '', ` as ${nameOf(id)}, and pushed it ${rounded(byM * 1000, 1)} mm out of its place. A heavier ${nameOf(id)} holds better`) : '';
+      return why ? [why] : [];
+    });
+  const judge = (one: Expected, doubt: string | undefined): ExpectResult => {
     const result = 'joint' in one ? judgeJoint(one) : 'trace' in one ? judgeTrace(one) : judgeItem(one);
-    const torn = mechanism?.results().find(({ apartM }) => apartM !== undefined && apartM > APART_M);
-    if (!torn || result.status !== 'PASS') return result;
-    return { ...result, status: 'UNSURE', measured: `${result.measured.replace(/\.$/, '')}. But the joint ${nameFrom(torn.id)} came ${rounded(torn.apartM! * 1000, 1)} mm apart: the parts do not go round together` };
+    return doubt !== undefined && result.status === 'PASS' ? unsure(result, doubt) : result;
   };
   const judgeItem = (one: ExpectedOfItem): ExpectResult => {
     const { item } = one;
@@ -716,7 +753,9 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     ink: (trace) => inks.get(trace)!.points,
     doubt,
     report() {
-      const expected = scene.expect.map(judge);
+      const wrong = doubts();
+      const expected = scene.expect.map((one) => judge(one, wrong[0]));
+      const warnings = [...wrong, ...[...inks.values()].flatMap((ink) => ink.cutShort() ?? []), ...risks()].map((one) => `${one.charAt(0).toUpperCase()}${one.slice(1)}.`);
       return {
         ok: expected.every(({ status }) => status === 'PASS'),
         durationS: rounded(nowS()),
@@ -736,6 +775,7 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
           }),
         }),
         ...(byHand.size > 0 && { byHand: [...byHand] }),
+        ...(warnings.length > 0 && { warnings }),
         sources: sourcesOf(scene, (id) => movers.get(id)!.massKg),
       };
     },

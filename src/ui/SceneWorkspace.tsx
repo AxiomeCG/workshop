@@ -105,6 +105,7 @@ export function SceneWorkspace({ scene, notice, tabs, onDemo }: Props) {
             {scene.description && <p>{scene.description}</p>}
           </section>
           {scene.expect.length > 0 && <Expectations report={report} running={playing.on} byHand={report?.byHand?.map(nameOf)} />}
+          {report && <WhatIsNotSure report={report} />}
           {report && <WhatIsReal report={report} />}
           <FromLibrary scene={scene} />
         </div>
@@ -137,6 +138,17 @@ function Expectations({ report, running, byHand }: { report: SceneReport | null;
       )}
       {byHand && <p className="muted">{`You moved this by hand: ${byHand.join(', ')}. These are not the results of the scene alone.`}</p>}
       {report && !report.atRest && <p className="muted">Something was still moving at the end.</p>}
+    </Section>
+  );
+}
+
+/** What the results above do not say already. */
+function WhatIsNotSure({ report: { warnings = [], expected } }: { report: SceneReport }) {
+  const more = warnings.filter((warning) => !expected.some(({ measured }) => measured.includes(warning.slice(1, -1))));
+  if (more.length === 0) return null;
+  return (
+    <Section title="What is not sure here">
+      {more.map((warning) => <p key={warning} className="place-note">{warning}</p>)}
     </Section>
   );
 }
