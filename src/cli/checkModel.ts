@@ -23,6 +23,7 @@ import { formatLimit, formatMeasure, runDesignChecks, type ScenarioResult } from
 import { reportLight } from './lightReport';
 
 export { reportLight };
+export { checkAsked, makeCoupon, modelOfStl, reportPrint } from './printReport';
 
 const bufferOf = (file: Buffer) => file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
 

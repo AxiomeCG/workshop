@@ -153,7 +153,8 @@ function goThrough(around: Boxes, corners: Float64Array, t: number, lowZ: number
   }
 }
 
-function atOnce<T>(work: Generator<void, T, void>): T {
+/** Long work to its end, where no page has to stay alive. */
+export function atOnce<T>(work: Generator<void, T, void>): T {
   for (;;) {
     const step = work.next();
     if (step.done) return step.value;

@@ -157,8 +157,8 @@ describe('the plates', () => {
     });
     const plan = check(model, 'bambu-a1');
     expect(plan.tooLarge).toEqual([
-      '“slab” is too large for a plate: 300 × 280 mm as it lies, and the Bambu A1 / P1 / X1 has 256 × 256 mm.',
-      '“tower” is too tall to print: 258 mm as it lies, and the Bambu A1 / P1 / X1 stops at 256 mm.',
+      '“slab” is too large for a plate: 300 × 280 mm as it lies, and the Bambu A1 / P1 / P2S / X1 has 256 × 256 mm.',
+      '“tower” is too tall to print: 258 mm as it lies, and the Bambu A1 / P1 / P2S / X1 stops at 256 mm.',
     ]);
     expect(idsOf(plan)).toEqual([['foot']]);
     // The same tower goes in a printer that is a little taller.

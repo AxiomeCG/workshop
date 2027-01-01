@@ -24,6 +24,12 @@ export type TestPiece = {
 /** Why there is no piece. */
 export type Refusal = { refused: string };
 
+/** How long a side of the cube may be. */
+export const PIECE_MM = { least: 5, usual: 30, most: 100 } as const;
+/** For the name of a file. */
+export const slugOf = (name: string): string => name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64) || 'part';
+export const fileOfPiece = (modelId: string, partId: string): string => `${[...new Set([slugOf(modelId), slugOf(partId)])].join('-')}-test-piece.stl`;
+
 const AS_IT_LIES = new Quaternion();
 
 export function* cutTestPiece(part: PartName, mesh: BufferGeometry, turn: Quaternion, { atMm, sizeMm }: Place, setting: PartSetting): Generator<void, TestPiece | Refusal, void> {

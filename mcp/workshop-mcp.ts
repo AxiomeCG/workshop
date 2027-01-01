@@ -11,6 +11,7 @@ import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openApp, type CheckModel, type SceneTools } from '../scripts/app-modules.ts';
 import { checkSize, inMiB, MAX_BYTES, newPathIn, PORT, readCapped, realPathIn, SLUG } from '../scripts/confined.ts';
+import { PRINTABILITY, printability } from './printability.ts';
 
 const MANIFEST = 'assembly.json';
 const SCENE = 'scene.json';
@@ -39,7 +40,7 @@ const TOOLS = [
   },
   {
     name: 'workshop_check',
-    description: 'Runs every scenario of a model in the Box3D physics engine, in its place, and says which ones pass and why the others fail: show a failure, do not hide it. A model that cannot stand where its place puts it is refused, with what to change. `notes` says what is missing or only drawn. With a `hand` in a scenario, it measures at every step how deep the hand is in what it touches: over 1 mm fails, with the finger, the part, the moment and the depth, and so does a hand that holds nothing. For a 3D print, it also counts the plates, and names each part that is too large or too tall for its printer: `ok` is then false. For a model with `lights`, it gives how thick the walls are that light comes through and how much comes out in each filament, and names each lamp whose light does not get out.',
+    description: 'Runs every scenario of a model in the Box3D physics engine, in its place, and says which ones pass and why the others fail: show a failure, do not hide it. A model that cannot stand where its place puts it is refused, with what to change. `notes` says what is missing or only drawn. With a `hand` in a scenario, it measures at every step how deep the hand is in what it touches: over 1 mm fails, with the finger, the part, the moment and the depth, and so does a hand that holds nothing. For a 3D print, it also counts the plates, and names each part that is too large or too tall for its printer: `ok` is then false. Its meshes and its fits are for workshop_printability. For a model with `lights`, it gives how thick the walls are that light comes through and how much comes out in each filament, and names each lamp whose light does not get out.',
     inputSchema: { type: 'object', properties: { manifestPath: text('Path of an assembly.json.') }, required: ['manifestPath'], additionalProperties: false },
   },
   {
@@ -55,6 +56,7 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  PRINTABILITY,
   {
     name: 'workshop_scene',
     description: 'Tries a free 3D scene: a room, things, lights, events in time and what is expected, all described in one `scene.json`, without any code of Workshop. Plays it in the Box3D physics engine, and gives back whether each expectation came true, how far each thing tipped and moved, what it ended on, the hardest hits, and what is physics, what is a formula and what is only for show: pass that on with the results. A mistake in the file is answered with its place. With a `slug`, the scene is also published, with the assembly.json that is next to it, if any: that one needs its place, as for workshop_publish. It is shown at the address that is given, in place of the one before: a page that is open follows by itself. The format is in docs/scenes.md of the Workshop repository. Look in workshop_library before you describe a thing.',
@@ -111,7 +113,7 @@ const TOOLS = [
   },
 ];
 
-type Options = { buildsDir: string; libraryDir: string; /** Of the preview server, for the addresses. */ port?: number; scenes: () => Promise<Pick<SceneTools, 'tryScene' | 'searchLibrary' | 'keepElement' | 'retireElement'>>; /** The code of the app, only read when a tool needs it. */ app: () => Promise<Pick<CheckModel, 'checkModel' | 'readManifest' | 'readModel' | 'readPlaced' | 'placeFiles' | 'withPlace' | 'tryPlaced' | 'reportLight' | 'placeProblem' | 'reasonForNone' | 'checkManifest'>> };
+type Options = { buildsDir: string; libraryDir: string; /** Of the preview server, for the addresses. */ port?: number; scenes: () => Promise<Pick<SceneTools, 'tryScene' | 'searchLibrary' | 'keepElement' | 'retireElement'>>; /** The code of the app, only read when a tool needs it. */ app: () => Promise<Pick<CheckModel, 'checkModel' | 'readManifest' | 'readModel' | 'readPlaced' | 'placeFiles' | 'withPlace' | 'tryPlaced' | 'reportLight' | 'placeProblem' | 'reasonForNone' | 'checkManifest' | 'reportPrint' | 'modelOfStl' | 'checkAsked' | 'makeCoupon'>> };
 type Arguments = Record<string, unknown>;
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -330,7 +332,7 @@ export function createWorkshopMcp({ buildsDir, libraryDir, port = PORT, app, sce
     return { builds: builds.flat() };
   }
 
-  const RUN: Record<string, (args: Arguments) => Promise<unknown>> = { workshop_publish: publish, workshop_check: check, workshop_light: light, workshop_scene: scene, workshop_place: place, workshop_library: library, workshop_keep: keep, workshop_list: list };
+  const RUN: Record<string, (args: Arguments) => Promise<unknown>> = { workshop_publish: publish, workshop_check: check, workshop_light: light, workshop_printability: async (args) => printability(args, await app()), workshop_scene: scene, workshop_place: place, workshop_library: library, workshop_keep: keep, workshop_list: list };
 
   /** The answer to a message; null for a notification, which has none. */
   async function handle(request: unknown): Promise<object | null> {

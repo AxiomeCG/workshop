@@ -58,12 +58,13 @@ describe('the protocol', () => {
     expect((await ask('initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion).toBe('2025-06-18');
   });
 
-  it('lists eight tools, each with the schema of what it takes', async () => {
+  it('lists nine tools, each with the schema of what it takes', async () => {
     const { result } = await ask('tools/list');
     expect(result.tools.map(({ name, inputSchema }: any) => [name, inputSchema.type, inputSchema.required])).toEqual([
       ['workshop_publish', 'object', ['sourceDir', 'slug']],
       ['workshop_check', 'object', ['manifestPath']],
       ['workshop_light', 'object', ['manifestPath']],
+      ['workshop_printability', 'object', []],
       ['workshop_scene', 'object', ['sourceDir']],
       ['workshop_place', 'object', ['slug', 'environment']],
       ['workshop_library', 'object', []],
@@ -629,7 +630,7 @@ it('speaks on its standard output, one answer per line, and nothing else', async
     expect((await say('nonsense')).error.code).toBe(-32700);
     const long = await say(JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'ping', params: { text: 'x'.repeat(MAX_BYTES.line) } }));
     expect(long).toMatchObject({ id: null, error: { code: -32600, message: expect.stringContaining('1 MiB') } });
-    expect((await say('{"jsonrpc":"2.0","id":2,"method":"tools/list"}')).result.tools).toHaveLength(8);
+    expect((await say('{"jsonrpc":"2.0","id":2,"method":"tools/list"}')).result.tools).toHaveLength(9);
     const checked = await say(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'workshop_check', arguments: { manifestPath: `${NIGHTSTAND}/assembly.json` } } }));
     expect(checked.id).toBe(3);
     expect(JSON.parse(checked.result.content[0].text).ok).toBe(true);

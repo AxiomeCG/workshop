@@ -194,7 +194,7 @@ export const MOST_LIGHTS = 4;
 export const MANUFACTURING = ['woodwork', 'fdm-print', 'laser-cut'] as const;
 export type Manufacturing = (typeof MANUFACTURING)[number];
 
-export const PRINTER_IDS = ['bambu-a1', 'prusa-mk4', 'bambu-p3c'] as const;
+export const PRINTER_IDS = ['bambu-a1', 'bambu-x2d', 'bambu-p3c', 'prusa-mk4', 'prusa-core-one', 'prusa-mini'] as const;
 export type PrinterId = (typeof PRINTER_IDS)[number];
 export type PrintSpec = {
   printer: PrinterId;

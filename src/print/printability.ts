@@ -1,6 +1,6 @@
 /** What may go wrong with a whole printed model: each part as it lies, how they go together, what they weigh, and the room they have to go in. */
 
-import { Box3, Vector3, type BufferAttribute, type BufferGeometry } from 'three';
+import { Box3, Vector3, type BufferAttribute, type BufferGeometry, type Quaternion } from 'three';
 import { printedParts, type Fit, type Manifest, type Part, type Space, type Vec3 } from '../model/assemblySchema';
 import type { Assembly } from '../model/loadAssembly';
 import { PRINTERS } from '../model/printing';
@@ -12,10 +12,10 @@ import type { PrinterErrors } from './profile';
 
 /** By the meshes: between two usual settings of a slicer, and as if it were all solid. */
 export type Grams = { low: number; high: number; solid: number };
-export type PartWeight = { part: Part; /** As it lies: along X, up, and along Z. */ sizeMm: Vec3; /** Null when its mesh has no inside. */ grams: Grams | null };
+export type PrintedPart = { part: Part; /** From how it is assembled to how it is printed. */ turn: Quaternion; /** As it lies: along X, up, and along Z. */ sizeMm: Vec3; /** Null when its mesh has no inside. */ grams: Grams | null };
 
 /** All that was read on the meshes. It does not hang on how exact the printer is. */
-export type PrintReading = { manifest: Manifest; parts: PartWeight[]; fits: { fit: Fit; reading: PairReading }[]; unsaid: PrintReport['unsaid']; notices: Notice[] };
+export type PrintReading = { manifest: Manifest; parts: PrintedPart[]; fits: { fit: Fit; reading: PairReading }[]; unsaid: PrintReport['unsaid']; notices: Notice[] };
 export type PrintReport = {
   /** The most serious first. */
   notices: Notice[];
@@ -23,7 +23,7 @@ export type PrintReport = {
   fits: FitAnswer[];
   /** The pairs that are near each other, and that the file says nothing of. */
   unsaid: [string, string][];
-  parts: PartWeight[];
+  parts: PrintedPart[];
   /** Of all of it; null when one part has none. */
   grams: Grams | null;
 };
@@ -39,12 +39,12 @@ export function* readPrint({ manifest, geometries }: Pick<Assembly, 'manifest' |
   const { layerHeightMm: layerMm, supports, filament, grams } = manifest.printSpec!;
   const lying = new Map([...plates.flatMap(({ parts }) => parts), ...left].map((one) => [one.part.id, one]));
   const notices = left.map(({ part, sizeMm }, i) => noPlate(part, sizeMm, tooLarge[i]!, manifest));
-  const parts: PartWeight[] = [];
+  const parts: PrintedPart[] = [];
   for (const part of printedParts(manifest)) {
     const { turn, sizeMm } = lying.get(part.id)!;
     const { notices: own, plastic } = yield* checkPart(part, geometries.get(part.id)!, turn, { layerMm, supports, filament });
     notices.push(...own);
-    parts.push({ part, sizeMm, grams: plastic && weigh(plastic, manifest.materials[part.materialId]!.densityKgM3) });
+    parts.push({ part, turn, sizeMm, grams: plastic && weigh(plastic, manifest.materials[part.materialId]!.densityKgM3) });
   }
 
   const sides = new Map(manifest.parts.map((part): [string, PairSide] => {
@@ -71,7 +71,7 @@ function weigh({ lowMm3, highMm3, solidMm3 }: Plastic, densityKgM3: number): Gra
   return { low: grams(lowMm3), high: grams(highMm3), solid: grams(solidMm3) };
 }
 
-const together = (parts: PartWeight[]): Grams | null =>
+const together = (parts: PrintedPart[]): Grams | null =>
   parts.reduce<Grams | null>((sum, { grams }) => sum && grams && { low: sum.low + grams.low, high: sum.high + grams.high, solid: sum.solid + grams.solid }, { low: 0, high: 0, solid: 0 });
 
 const inMm = (geometry: BufferGeometry): Box3 => {
@@ -126,7 +126,7 @@ function unsaidOf(near: [PairSide, PairSide][]): Notice[] {
   ];
 }
 
-function weight(parts: PartWeight[], says: number, supports: boolean): Notice[] {
+function weight(parts: PrintedPart[], says: number, supports: boolean): Notice[] {
   const grams = together(parts);
   if (!grams) return [];
   const [low, high, solid] = [grams.low, grams.high, grams.solid].map((value) => round(value, value < 10 ? 1 : 0)) as [number, number, number];

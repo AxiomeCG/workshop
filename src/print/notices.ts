@@ -38,6 +38,16 @@ export type Notice = {
   marks: Mark[];
 };
 
+/** What no check of a shape can know. It goes with every report. */
+export const NOT_SEEN: readonly string[] = [
+  'How strong a part is, and how well its layers hold together.',
+  'What your slicer does: walls, infill, speed, heat, supports and the marks they leave.',
+  'A first layer that spreads, a part that shrinks or bends as it cools, a wet filament.',
+  'Parts that move: the fits are read as the model is assembled.',
+  'The steps of the layers: a gap along the height of the print is said to be one, and no more.',
+  'Whether the scale of the file is right.',
+];
+
 /** To a hundredth under 10, and to a tenth above: a mesh is not more exact. */
 export const round = (value: number, digits = Math.abs(value) < 10 ? 2 : 1): number => Number(value.toFixed(digits));
 export const mm = (value: number, digits?: number): string => `${round(value, digits)} mm`;

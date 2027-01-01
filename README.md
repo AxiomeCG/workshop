@@ -51,7 +51,7 @@ The parts go on as many plates as it takes, 5 mm from each other and from the ed
 
 - `down` points out of the face that lies on the plate, in the assembled model: `[0, 1, 0]` prints upside down.
 - Parts with the same `plate` share it, also in several materials. Those that find no room there go on another one, and Workshop says so.
-- Printers: `bambu-a1` (also P1 and X1, 256 × 256 × 256 mm), `prusa-mk4` (250 × 210 × 220 mm), `bambu-p3c` (256 × 256 × 260 mm).
+- Printers: `bambu-a1` (also P1, P2S and X1, 256 × 256 × 256 mm), `bambu-x2d` and `bambu-p3c` (256 × 256 × 260 mm), `prusa-mk4` (250 × 210 × 220 mm), `prusa-core-one` (250 × 220 × 270 mm), `prusa-mini` (180 × 180 × 180 mm).
 - The layout is a proposal: the supports, the brim and the purge tower of your slicer may need more room.
 
 A whole model of one printed part, ready to publish. `parts/egg-cup.glb` is in meters, Y up, as the part stands: 5 cm wide, with its foot at Y = 0.

@@ -28,7 +28,7 @@
       "description": "Goes with `fdm-print`, which needs it.",
       "required": ["printer", "filament", "grams", "printMinutes", "layerHeightMm", "supports"],
       "properties": {
-        "printer": { "enum": ["bambu-a1", "prusa-mk4", "bambu-p3c"], "description": "The printer shown at first. Its plate and the height it can print: 256 × 256 × 256 mm (Bambu A1, P1, X1), 250 × 210 × 220 mm (Prusa MK4) or 256 × 256 × 260 mm (Bambu P3C)." },
+        "printer": { "enum": ["bambu-a1", "bambu-x2d", "bambu-p3c", "prusa-mk4", "prusa-core-one", "prusa-mini"], "description": "The printer shown at first. Its plate and the height it can print: 256 × 256 × 256 mm (Bambu A1, P1, P2S, X1), 256 × 256 × 260 mm (Bambu X2D and P3C), 250 × 210 × 220 mm (Prusa MK4), 250 × 220 × 270 mm (Prusa CORE One) or 180 × 180 × 180 mm (Prusa MINI)." },
         "filament": { "type": "string", "description": "Its kind comes first, e.g. PLA Crystal." },
         "grams": { "type": "number", "exclusiveMinimum": 0 },
         "printMinutes": { "type": "number", "exclusiveMinimum": 0 },

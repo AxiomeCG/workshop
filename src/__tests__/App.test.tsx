@@ -170,7 +170,7 @@ describe('What is printed', () => {
 
   it('changes the plate with the printer', async () => {
     await open();
-    expect(screen.getByTestId('active-tool').textContent).toBe('Bambu A1 / P1 / X1 · 256 × 256 mm');
+    expect(screen.getByTestId('active-tool').textContent).toBe('Bambu A1 / P1 / P2S / X1 · 256 × 256 mm');
     click('Prusa MK4');
     expect(stage().print!.printer).toBe('prusa-mk4');
     expect(screen.getByTestId('active-tool').textContent).toBe('Prusa MK4 · 250 × 210 mm');
