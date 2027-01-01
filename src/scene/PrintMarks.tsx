@@ -3,7 +3,7 @@
 import { Line } from '@react-three/drei';
 import { useThree } from '@react-three/fiber';
 import { useEffect, useMemo } from 'react';
-import { BufferAttribute, BufferGeometry, DataTexture, DoubleSide, LinearFilter, Vector3, type Quaternion } from 'three';
+import { BufferAttribute, BufferGeometry, DataTexture, DoubleSide, LinearFilter, Vector3, type PointsMaterial, type Quaternion } from 'three';
 import type { Vec3 } from '../model/assemblySchema';
 import type { Mark } from '../print/notices';
 import { MarkTag } from './MarkTag';
@@ -37,8 +37,15 @@ const DISC = (() => {
   return disc;
 })();
 
+/** Toward the eye by a hair, and not aside: half of a dot would be in the face that it lies on. */
+const inFront: PointsMaterial['onBeforeCompile'] = (shader) => {
+  shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n\tgl_Position = projectionMatrix * vec4( mvPosition.xyz * 0.997, 1.0 );');
+};
+
 /** More numbers than that are an outline at each layer: thick lines would hide the part. */
 const MANY = 600;
+/** More numbers than that are dots all over a face. Fewer are places, each by itself. */
+const FEW = 12;
 const pointsOf = (numbers: number[]) => new BufferGeometry().setAttribute('position', new BufferAttribute(Float32Array.from(numbers), 3));
 
 /** Strong where it is in sight, and faint through the part. */
@@ -48,6 +55,8 @@ function MarkOnPart({ mark: { atMm, faces, lines, points }, title }: { mark: Mar
   const ratio = useThree((state) => state.viewport.dpr);
   const skin = useMemo(() => (faces ? pointsOf(faces) : null), [faces]);
   const dots = useMemo(() => pointsOf(points ?? (faces || lines ? [] : atMm)), [points, faces, lines, atMm]);
+  const isFace = (points?.length ?? 0) > FEW;
+  const dot = { map: DISC, color: accent, size: (isFace ? 3.5 : 10) * ratio, sizeAttenuation: false, transparent: true, depthWrite: false, toneMapped: false };
   useEffect(() => () => skin?.dispose(), [skin]);
   useEffect(() => () => dots.dispose(), [dots]);
   return (
@@ -63,9 +72,14 @@ function MarkOnPart({ mark: { atMm, faces, lines, points }, title }: { mark: Mar
         </>
       )}
       {lines && lines.length > 0 && <Line segments points={lines} color={accent} lineWidth={lines.length > MANY ? 1.8 : 3.5} depthTest={false} transparent toneMapped={false} raycast={noHit} renderOrder={7} />}
-      <points name="mark-points" geometry={dots} raycast={noHit} renderOrder={7}>
-        <pointsMaterial map={DISC} color={accent} size={(points ? 3.5 : 10) * ratio} sizeAttenuation={false} depthTest={false} transparent toneMapped={false} />
+      <points geometry={dots} raycast={noHit} renderOrder={7}>
+        <pointsMaterial {...dot} opacity={isFace ? 0.16 : 1} depthTest={false} />
       </points>
+      {isFace && (
+        <points geometry={dots} raycast={noHit} renderOrder={8}>
+          <pointsMaterial {...dot} onBeforeCompile={inFront} />
+        </points>
+      )}
       {title && (
         <group position={atMm}>
           <MarkTag title={title} />

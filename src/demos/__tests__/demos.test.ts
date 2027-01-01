@@ -240,7 +240,7 @@ describe('the crystal holder', () => {
   it('has room around its tube, and two high sides that bend across their layers', async () => {
     const { notices, fits } = reportOf((await demo('crystal-holder').load()) as Assembly);
     expect(fits).toMatchObject([{ id: 'tube-in-case', answer: 'good', gapMm: 0.35 }]);
-    // Its 18 g are those of a case printed solid, which is the clearest.
+    // Its 18 g are those of a case printed solid: the file does not say so.
     expect(notices.map(({ code, level }) => [code, level])).toEqual([['tongue', 'warn'], ['mass', 'note']]);
     expect(notices[1]!.message).toMatch(/18 g if it is all solid/);
   });
