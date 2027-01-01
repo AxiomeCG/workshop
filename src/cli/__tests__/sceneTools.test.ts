@@ -359,6 +359,21 @@ describe('the library', () => {
     expect(await readdir(join(libraryDir, 'cat'))).toEqual(['1', 'state.json']);
   });
 
+  it('does not keep a mechanism that only does what it expects because something was changed or left out on the way', async () => {
+    const draft = (massKg: number, joint: object, expected: object, trace?: object) => {
+      const item = { body: 'free', massKg, shapes: [{ box: [0.02, 0.02, 0.02] }] };
+      const example = { durationS: 1, items: [{ id: 'a', use: 'slider', atM: [0, trace ? 0.03 : 1, 0] }], joints: [{ id: 'a', slide: 'a', axis: [1, 0, 0], ...joint }], ...(trace && { traces: [{ id: 'ink', by: 'a', on: 'floor', atM: [0, -0.03, 0], ...trace }] }), expect: [expected] };
+      return folderOf({ elements: { slider: { name: 'Slider', description: 'A cube on a rail.', rights: 'Test, MIT.', item, example } }, items: [{ id: 'one', use: 'slider' }] });
+    };
+    // A weight that swings there and back in half a second is not stopped.
+    const swings = await draft(1, { spring: { nPerM: (4 * Math.PI) ** 2, damping: 0 }, motor: { mostN: 2, speedMS: 0.5 } }, { joint: 'a', check: 'stalls' });
+    // 10 N push a spring of 5000 N/m by 2 mm, and a line that may be 5 mm long is not 7 mm long.
+    const stiff = await draft(0.02, { spring: { nPerM: 5000, damping: 1 }, motor: { mostN: 10, speedMS: 0.05 } }, { joint: 'a', measure: 'endM', least: 0.006 });
+    const inked = await draft(0.05, { motor: { mostN: 50, speedMS: 1 } }, { trace: 'ink', measure: 'lengthM', least: 0.007 }, { mostM: 0.005 });
+    for (const folder of [swings, stiff, inked]) await expect(keepElement(folder, 'slider', libraryDir)).rejects.toThrow(/does not do what it expects, so it is not kept/);
+    expect((await searchLibrary(libraryDir, 'slider')).elements).toEqual([]);
+  });
+
   it('does not propose what was retired, and the scenes that use it still work', async () => {
     const before = (await tryScene(BIG_CAT, libraryDir)).report;
     await retireElement('cat', 'A better one is there.', libraryDir);

@@ -146,13 +146,13 @@ describe('the line that a thing leaves', () => {
     joints: [{ id: 'along', slide: 'pen', axis: [1, 0, 0], motor: { mostN: 5, speedMS: 0.1 } }],
     traces: [{ id: 'line', by: 'pen', atM: [0, -0.03, 0], on: 'paper', widthM: 0.002 }],
   };
-  /** What is drawn of it: the strips of the line, in the world. */
-  const strips = () => {
-    const mesh = named('paper').children.find((child) => (child as InstancedMesh).isInstancedMesh) as InstancedMesh;
+  /** What is drawn of it: the strips of the line, in the world. The line of a floor is in the room, next to the things. */
+  const strips = (on = named('paper')) => {
+    const mesh = on.children.find((child) => (child as InstancedMesh).isInstancedMesh) as InstancedMesh;
     return Array.from({ length: mesh.count }, (_, i) => {
       const place = new Matrix4();
       mesh.getMatrixAt(i, place);
-      place.premultiply(named('paper').matrix.clone().compose(named('paper').position, named('paper').quaternion, new Vector3(1, 1, 1)));
+      place.premultiply(on.matrix.clone().compose(on.position, on.quaternion, new Vector3(1, 1, 1)));
       return { middle: new Vector3().setFromMatrixPosition(place), sizeM: new Vector3().setFromMatrixScale(place), up: new Vector3().setFromMatrixColumn(place, 2) };
     });
   };
@@ -177,5 +177,17 @@ describe('the line that a thing leaves', () => {
     await show(scene, { run: 1, on: false, slow: false });
     await pass(0.1);
     expect(strips()).toEqual([]);
+  });
+
+  it('lies on the floor too, and not in the air over it', async () => {
+    const scene = await load({ ...pen, items: [{ ...pen.items[1], atM: [-0.1, 0.0301, 0] }], traces: [{ ...pen.traces[0], on: 'floor' }], durationS: 2 });
+    await show(scene, { run: 0, on: true, slow: false });
+    await pass(1);
+    const drawn = strips(named('pen').parent!);
+    expect(drawn.length).toBeGreaterThan(0);
+    for (const { middle, up } of drawn) {
+      expect(up.y).toBeCloseTo(1, 6);
+      expect(middle.y).toBeCloseTo(0.0001, 5);
+    }
   });
 });
