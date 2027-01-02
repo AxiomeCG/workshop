@@ -788,6 +788,44 @@ describe('a thing with a bounce', () => {
     }
   });
 
+  it.each([0, 0.0005, 0.005, 0.05])('stays on a light arm at its stop that it is put on, from %d m', async (fromM) => {
+    // 20 times as heavy as the arm, near its axis, in its middle and near its end: the stop bears it all.
+    for (const [kg, atM] of [[1, 0.1], [1, 0.15], [1, 0.2], [0.5, 0.2]] as const) {
+      const now = await play({
+        items: [{ id: 'arm', body: 'free', massKg: 0.05, atM: [0, 0.5, 0], shapes: [{ box: [0.24, 0.01, 0.06], atM: [0.12, 0, 0] }] }, { id: 'load', body: 'free', massKg: kg, friction: 1, atM: [atM, 0.525 + fromM, 0], shapes: [{ box: [0.04, 0.04, 0.04] }] }],
+        joints: [pivot('arm', { axis: [0, 0, 1], limitsDeg: [0, 90] })],
+      });
+      until(now, 1.5, () => expect(now.pose('load').position.y).toBeLessThan(0.526 + fromM));
+      const { x, y } = now.pose('load').position;
+      expect(Math.hypot(x - atM, y - 0.525)).toBeLessThan(0.002);
+      expect(now.jointValue('arm')).toBeCloseTo(0, 4);
+      now.destroy();
+    }
+  });
+
+  it.each([[0.001, 2], [0.001, 0.4], [0.02, 2]])('is not in what bears it at its stop: %d kg, and %d kg on it', async (plateKg, ballKg) => {
+    const now = await play({ items: [{ id: 'plate', body: 'free', massKg: plateKg, atM: [0, 0.5, 0], shapes: [{ box: [0.16, 0.01, 0.16] }] }, ball(ballKg, 0, [0, 0.5252, 0])], joints: [slide('plate', { ...upright, limitsM: [0, 0.1] })] });
+    until(now, 2);
+    expect(now.pose('ball').position.y).toBeCloseTo(0.525, 4);
+    now.destroy();
+  });
+
+  it('leaves its stop with what lies on it when something lifts it from below', async () => {
+    // A slow ram does not hit it: it only pushes.
+    for (const speedMS of [0.02, 0.09, 0.3]) {
+      const now = await play({
+        items: [{ id: 'plate', body: 'free', massKg: 0.1, atM: [0, 0.5, 0], shapes: [{ box: [0.16, 0.01, 0.16] }] }, ball(1, 0, [0, 0.525, 0]), { id: 'ram', body: 'free', massKg: 0.2, atM: [0, 0.47, 0], shapes: [{ box: [0.04, 0.04, 0.04] }] }],
+        joints: [slide('plate', { ...upright, limitsM: [0, 0.4] }), slide('ram', { ...upright, motor: { mostN: 60, speedMS } })],
+      });
+      // It has 5 mm to go to get there. Then 200 g take 1.1 kg along, and 60 N get them all back to its speed.
+      until(now, 0.005 / speedMS + 0.5);
+      const late = (speedMS * (1 - 0.2 / 1.3)) ** 2 / 2 / (60 / 1.3 - G);
+      // It is felt one step later at most.
+      expect(Math.abs(now.jointValue('plate') - 0.5 * speedMS + late)).toBeLessThan(speedMS / 60);
+      now.destroy();
+    }
+  });
+
   it('pushes away a plate that a spring holds up against its stop', async () => {
     // 50 g from 0.3 m and 100 g go on together at a third of its speed, against 500 N/m that press with 5 N from the start.
     const [k, kg, speed] = [500, 0.15, Math.sqrt(2 * G * 0.3) / 3];

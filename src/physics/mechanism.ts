@@ -50,7 +50,7 @@ const WINS = 1.001;
 const JAMS = 0.9;
 /** What is slower than this hardly goes, in radians or meters for a second. */
 const GOES = 0.02;
-/** What comes faster than this, in meters for a second, to a part that is at its stop, and would push it there, finds it as solid as the stop is. */
+/** What comes faster than this, in meters for a second, hits a part. Slower, it only pushes it. */
 const HITS = 0.1;
 /** Two of a group that hit something as fast as this, in meters for a second, in the same part of a step or in the next one: only after that does the one feel what the other one met. */
 const STRIKES = { ms: 0.1, parts: 2 };
@@ -498,14 +498,13 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       const along = at(goes(axle, part), arm).go.normalize();
       return new Vector3().copy(body.getLinearVelocity()).sub(at(part.now, arm).go).dot(along);
     }));
-  /** It is still, at a stop, and something comes that pushes it there. Before it is still, so much weight would throw back what comes. */
-  const isHit = (axle: Axle, seconds: number): boolean => {
+  /** It is still, at a stop, and nothing that it meets takes it away from there. Before it is still, it would throw back what comes. */
+  const isSolid = (axle: Axle, seconds: number): boolean => {
     if (!moves(axle) || [speeds, end].some((one) => Math.abs(product(axle.row, one)) > SETTLED)) return false;
     const [low, high] = roomOf(axle, seconds);
-    if (low < -AT_STOP && high > AT_STOP) return false;
-    const comes = comesAt(axle);
-    const toStop = (speed: number) => (speed < 0 ? low > -AT_STOP : high < AT_STOP);
-    return comes.some((speed) => Math.abs(speed) > HITS && toStop(speed)) && comes.every((speed) => Math.abs(speed) < HITS || toStop(speed));
+    const toStop = (way: number) => (way < 0 ? low > -AT_STOP : high < AT_STOP);
+    const bears = keepsOn(axle);
+    return (toStop(-1) || toStop(1)) && (bears === 0 || toStop(bears)) && comesAt(axle).every((speed) => Math.abs(speed) < HITS || toStop(speed));
   };
   /** Whether it gets to something that may move, and that this slows it down: it bears much more than before. */
   const strikes = (axle: Axle): boolean => {
@@ -535,9 +534,9 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     return share * Math.max(0, left);
   };
   /** How many times heavier the item of a joint is with all that stands behind it. And when what hangs on it weighs much more, enough for Box3D to solve that. */
-  const heavierWith = (axle: Axle, hit: boolean): number => {
-    const { item, on } = axle;
-    const [behind, own] = [hit ? Infinity : standsBehind(axle), ofOne(axle, item)];
+  const heavierWith = (axle: Axle): number => {
+    const { item, on, solid } = axle;
+    const [behind, own] = [solid ? Infinity : standsBehind(axle), ofOne(axle, item)];
     const most = within(Math.max(1 + behind / own, (LIGHTEST * (weighs(axle) + behind)) / own), 1, IMMOVABLE.times);
     if (!on) return most;
     // What holds it takes it along: that way, it is to weigh no more than all that goes there.
@@ -585,7 +584,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       end = answered(pushes, end);
 
       for (const axle of tree) {
-        const heavier = meets.has(axle) ? heavierWith(axle, isHit(axle, seconds)) : 1;
+        axle.solid = meets.has(axle) && isSolid(axle, seconds);
+        const heavier = meets.has(axle) ? heavierWith(axle) : 1;
         if (Math.abs(heavier / axle.item.heavier - 1) > 1e-3) axle.item.weigh((axle.item.heavier = heavier));
       }
       const change = plus(end, speeds, -1);
@@ -632,6 +632,11 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         axle.due = axle.along(axle.on?.due ?? NONE, axle.item.due);
         if (!meets.has(axle) && !standsOn) {
           axle.lend();
+          continue;
+        }
+        if (axle.solid) {
+          Object.assign(axle, { rests: false, spare: IMMOVABLE.effort });
+          axle.lend({ speed: 0, most: IMMOVABLE.effort, room: [-Infinity, Infinity] });
           continue;
         }
         // A motor holds against what hits it from that moment on, and not from the next part of a step on.

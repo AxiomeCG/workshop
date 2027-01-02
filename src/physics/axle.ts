@@ -51,8 +51,8 @@ export type Axle = Bears & {
   hold: (firm: boolean) => void;
   /** Gives the joint of Box3D a speed to keep with some effort, and a way to go until it stops. Or takes them back. */
   lend: (what?: { speed: number; most: number; room: [number, number] }) => void;
-  /** Whether it has some effort to give there, the effort that took, all that its group could spare, and the share of it that it took. Then which way that helps, whether it is held at a stop that its motor would take it away from, if it had more, and whether others of its group touch something too. */
-  lends: boolean; lent: () => number; spare: number; used: number; way: 1 | -1; rests: boolean; shares: boolean;
+  /** Whether it has some effort to give there, the effort that took, all that its group could spare, and the share of it that it took. Then which way that helps, whether it is held at a stop that its motor would take it away from, if it had more, or is as solid as the stop that it is at, and whether others of its group touch something too. */
+  lends: boolean; lent: () => number; spare: number; used: number; way: 1 | -1; rests: boolean; solid: boolean; shares: boolean;
   /** For how many parts of a step more a hit counts as just now. */
   struck: number;
   /** How fast it goes, when what holds it and its item go so. */
@@ -200,7 +200,7 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
   let limited = false;
   let firm = false;
   const axle: Axle = {
-    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, way: 1, rests: false, shares: false, struck: 0, due: 0, off: 0, pushed: 0, lends: false, needs: false, needed: 0, bore: [0, 0], holds: 0, effort: 0, peak: 0, held: null,
+    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, way: 1, rests: false, solid: false, shares: false, struck: 0, due: 0, off: 0, pushed: 0, lends: false, needs: false, needed: 0, bore: [0, 0], holds: 0, effort: 0, peak: 0, held: null,
     told: 'pivot' in joint ? (joint.motor?.speedDegS ?? 0) * RAD : (joint.motor?.speedMS ?? 0),
     seat() {
       reach();
