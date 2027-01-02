@@ -689,15 +689,15 @@ describe('what holds, lifts or presses something', () => {
     now.destroy();
   });
 
-  it('stays where it is when its jaws press on a crate, also with much friction in their slides, which holds and does not push', async () => {
+  it.each([[0.02, 30], [0.1, 10]])('stays where it is when its jaws press on a crate, also with friction in their slides, which holds and does not push: at %d m/s, with %d N of it', async (speedMS, frictionN) => {
     const jaw = (id: string, x: number) => block(id, [x, 0.03, 0], [0.02, 0.02, 0.02], { massKg: 0.05 });
     const now = await play({
       items: [jaw('a', -0.05), jaw('b', 0.05), block('crate', [0, 0.03, 0], [0.06, 0.06, 0.06], { massKg: 1 })],
-      joints: [slide('a', { motor: { mostN: 100, speedMS: 0.02 }, frictionN: 30 }), slide('b', { follows: { joint: 'a', ratio: -1 }, frictionN: 30 })],
+      joints: [slide('a', { motor: { mostN: 100, speedMS }, frictionN }), slide('b', { follows: { joint: 'a', ratio: -1 }, frictionN })],
     });
-    until(now, 0.7);
+    until(now, 0.01 / speedMS + 0.3);
     const was = now.jointValue('a');
-    until(now, 2.7, () => {
+    until(now, 0.01 / speedMS + 2.3, () => {
       expect(Math.abs(now.jointValue('a') - was)).toBeLessThan(2e-5);
       expect(jointOf(now.report()).motor!.effort).toBeCloseTo(100, 0);
     });

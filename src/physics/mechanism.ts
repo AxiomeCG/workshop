@@ -680,7 +680,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       // What touched nothing went as it was worked out, and Box3D is not asked.
       const met = moving.filter((part) => part.loose() && (touched.has(part) || was.has(part)));
       for (const axle of tree) {
-        if (!touched.has(axle.item)) Object.assign(axle, { needs: false, needed: 0, pushed: 0, helped: false, presses: false });
+        if (!touched.has(axle.item)) Object.assign(axle, { needs: false, needed: 0, pushed: 0, presses: false });
         else {
           // What is near something and is not held back needs no more than it gets: it would go too fast, and push all the others.
           const gains = axle.due - axle.speed;
@@ -689,9 +689,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
           const needs = Math.abs(without) > (axle.shares ? HELD_BACK : AS_TOLD) * (Math.abs(axle.due) + Math.abs(gains)) && !(without * gains > 0 && Math.abs(without) < EARLY * Math.abs(gains));
           // Once it was held back, it is helped for a little longer: what it pushed away comes back, and would slow it down each time.
           if (needs || axle.needed === 0) axle.pushed = without;
-          // With some help it went on, and without it is held back again at once: what it presses on gives way just a little.
-          axle.presses = axle.shares && needs && !axle.needs && axle.helped;
-          axle.helped = axle.needs;
+          // Without any help it is held back at once: what it presses on gives way just a little.
+          axle.presses = axle.shares && needs && !axle.needs;
           axle.needs = needs || (axle.needed > 0 && !axle.shares);
           axle.needed = needs ? HELPS : Math.max(0, axle.needed - 1);
         }
@@ -872,7 +871,7 @@ const keepsOn = ({ bore: [now, before], holds }: Bears): number => {
   const both = (one: number, other: number) => (one * other > 0 ? Math.min(Math.abs(one), Math.abs(other)) : 0);
   return Math.sign(now) * Math.max(both(now, before), both(now, -holds));
 };
-/** How much more one that presses on something bore when it had some help, a part of a step before the last one. */
+/** How much more one that presses on something bore a part of a step before the last one, when it may have had some help. */
 const boreMore = ({ bore: [, before], holds, presses }: Axle): number => (presses && before * (before + holds) > 0 ? before + holds : 0);
 /** A cam keeps its follower still at its top and at its bottom. */
 const moves = (axle: Axle): boolean => axle.eases * ofOne(axle, axle.item) > SETTLED;
