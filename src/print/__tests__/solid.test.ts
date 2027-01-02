@@ -1,8 +1,8 @@
 // @vitest-environment node
-import { BufferGeometry, Float32BufferAttribute, Quaternion, TorusKnotGeometry, Vector3 } from 'three';
+import { BufferGeometry, CylinderGeometry, Float32BufferAttribute, Quaternion, TorusKnotGeometry, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { crossedBy, faultOf, hullOf, isInside, layDown, longest, narrowest, prepare, sectionsAt, solidOf, type Corner, type Solid } from '../solid';
-import { box, crossed, done, fine, holed, insideOut, otherwise, pin, together, without } from './shapes';
+import { box, crossed, done, extrude, fine, holed, insideOut, otherwise, pin, together, without } from './shapes';
 
 const read = (geometry: BufferGeometry): Solid => {
   const solid = done(solidOf(geometry));
@@ -67,6 +67,20 @@ describe('solidOf', () => {
     // One of them, and the same cube with its faces split otherwise.
     expect(again(together(cube, without(cube, 0)))).toBe(11);
     expect(again(together(cube, otherwise(16, 16, 16)))).toBe(12);
+  });
+
+  it('finds a body that is there again with other triangles, by where its faces are', () => {
+    const why = (mesh: BufferGeometry) => done(faultOf(read(mesh)));
+    const cube = box(16, 16, 16);
+    const meshed = (each: number) => fine(16, 16, 16, [8, 8, 8], each);
+    for (const twice of [together(cube, meshed(2)), together(meshed(2), cube), together(meshed(3), meshed(2)), together(pin(5, 20, [40, 0, 0]), cube, meshed(5))]) expect(why(twice)).toBe('again');
+    // The same with a hollow in each, and a round one whose rings are split.
+    const hollow = (each: number) => together(fine(24, 24, 24, [8, 8, 8], each), insideOut(cube));
+    expect(why(together(hollow(1), hollow(2)))).toBe('again');
+    expect(why(together(pin(5, 20), new CylinderGeometry(5, 5, 20, 64, 3).translate(0, 10, 0).scale(0.001, 0.001, 0.001)))).toBe('again');
+    // A hollow is no copy, nor is a body in it, nor two that only have the same box and as much in them.
+    const wedge = (corner: [number, number]) => extrude([[0, 0], [16, 0], corner], 16);
+    for (const once of [meshed(2), hollow(2), together(hollow(2), box(8, 8, 8, [4, 4, 4])), together(wedge([16, 16]), wedge([0, 16])), together(cube, box(16, 16, 16, [0, 0, 4]))]) expect(why(once)).toBeNull();
   });
 
   it('keeps bodies apart that share an edge or a face, each with two faces at every edge of its own', () => {

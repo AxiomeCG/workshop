@@ -46,6 +46,31 @@ function seat(gap: number, aside: number): Pick<Pair, 'a' | 'b'> {
   return { a: { mesh: new CylinderGeometry(at(6), at(0), 6, 64).translate(aside, 3, 0).scale(0.001, 0.001, 0.001) }, b: { mesh: new LatheGeometry(ring, 64).scale(0.001, 0.001, 0.001) } };
 }
 
+/** A square bar on its edge in a guide: so far from its two walls, and so far under and over two ribs that go across its edges aslant, drawn aside by so much. */
+function ribbed(wall: number, rib: number, aside = 0): Pick<Pair, 'a' | 'b'> {
+  const up: [number, number, number] = [1, 0, 0];
+  const out = Math.sqrt(18);
+  const [x, y] = [out + wall, out + rib];
+  const guide = cutThrough([[-8, -13], [8, -13], [8, 13], [-8, 13]], [[[x, 9], [0, y], [-x, 9], [-x, -9], [0, -y], [x, -9]]], 22, -11);
+  const at = guide.getAttribute('position');
+  for (let i = 0; i < at.count; i++) if (at.getX(i) === 0) at.setX(i, aside / 1000 + at.getZ(i) * Math.tan((12 * Math.PI) / 180));
+  return { a: { mesh: box(6, 6, 30, [-3, -3, -15]).rotateZ(Math.PI / 4), up }, b: { mesh: guide, up } };
+}
+/** Along z. Its highest and its lowest line are edges, 4 mm from its middle. */
+const lying = (sides: number) => new CylinderGeometry(4, 4, 24, sides).rotateX(Math.PI / 2).scale(0.001, 0.001, 0.001);
+/** Two round bars, one over the other and across it: nothing is on the other side. */
+const across = (gap: number, sides = 64, deg = 90): Pick<Pair, 'a' | 'b'> => ({ a: { mesh: lying(sides).rotateY((deg * Math.PI) / 180).translate(0, (8 + gap) / 1000, 0), up: [0, 0, 1] }, b: { mesh: lying(sides), up: [0, 0, 1] } });
+/** Seen from above, from y = `low` up. */
+const flat = (outline: [number, number][], tall: number, low: number) => extrude(outline, tall).rotateX(-Math.PI / 2).translate(0, low / 1000, 0);
+/** A bar that lies on the floor of its rail, 0.2 mm from each wall, over a slit that goes across this floor aslant. */
+function overSlit(deg: number, over = 0): Pick<Pair, 'a' | 'b'> {
+  const rise = Math.tan((deg * Math.PI) / 180);
+  const long = 9 * rise + 8;
+  const halves = ([-1, 1] as const).map((side) => flat(side < 0 ? [[-9, -long], [9, -long], [9, 9 * rise - 1.5], [-9, -9 * rise - 1.5]] : [[-9, 1.5 - 9 * rise], [9, 1.5 + 9 * rise], [9, long], [-9, long]], 4, -4));
+  const walls = [5.2, -9].map((x) => box(3.8, 6, 2 * long, [x, -0.5, -long]));
+  return { a: { mesh: box(10, 6, 2 * long + 4, [-5, over, -long - 2]) }, b: { mesh: together(...halves, box(18, 3, 2 * long, [-9, -6.5, -long]), ...walls) } };
+}
+
 const PAIRS: Record<string, Pair> = {
   'a bar in a slot': { a: { mesh: box(9.6, 8, 30, [0.2, 2, 0]) }, b: slot, kind: 'slide', answer: 'good', gapMm: 0.2 },
   'a bar that rests in its slot': { a: { mesh: box(9.6, 8, 30, [0, 0, 0]) }, b: slot, kind: 'slide', answer: 'good', gapMm: 0.2 },
@@ -83,6 +108,21 @@ const PAIRS: Record<string, Pair> = {
   'the same solid': { a: cube, b: beside(0.02), kind: 'touch', answer: 'overlap' },
   'a little in each other': { a: cube, b: beside(15.58), kind: 'touch', answer: 'overlap' },
   'many faces against few': { a: { mesh: fine(16, 16, 16, [8, 8, 8], 7) }, b: beside(16.2), kind: 'slide', answer: 'good', gapMm: 0.2 },
+  // The printer takes 0.3 mm from the ribs, and nothing from the walls: that way, it is up while it is printed.
+  'a bar between walls, and under ribs that go aslant': { ...ribbed(0.19, 0.21), kind: 'slide', errors: MEASURED, answer: 'too-tight', gapMm: 0.21, held: true },
+  'the same, with the ribs drawn a little aside': { ...ribbed(0.19, 0.21, 0.233), kind: 'slide', errors: MEASURED, answer: 'too-tight', gapMm: 0.21, held: true },
+  'the same, with room under the ribs': { ...ribbed(0.19, 0.35, 0.233), kind: 'slide', errors: MEASURED, answer: 'good', gapMm: 0.19, held: true },
+  'a bar that only ribs hold': { ...ribbed(1.4, 0.2, 0.1), kind: 'slide', answer: 'good', gapMm: 0.2, held: true },
+  'round bars across each other, too near': { ...across(0.13), kind: 'slide', answer: 'too-tight', gapMm: 0.13, held: false },
+  'round bars across each other, as far as they should be': { ...across(0.2), kind: 'slide', answer: 'good', gapMm: 0.2, held: false },
+  'round bars across each other, that should move freely': { ...across(0.2), kind: 'free', answer: 'too-tight', gapMm: 0.2, held: false },
+  'eight-sided bars that nearly touch, nearly along each other': { ...across(0.045, 8, 12), kind: 'touch', answer: 'good', gapMm: 0.045 },
+  'a bar on its edge, over a ridge that goes aslant': { a: { mesh: extrude([[0, -5], [5, 0], [0, 5], [-5, 0]], 20, -10).rotateY((105 * Math.PI) / 180) }, b: { mesh: extrude([[0, -5.1], [-3, -9.1], [3, -9.1]], 24, -12).rotateY(Math.PI / 2) }, kind: 'slide', answer: 'too-tight', gapMm: 0.1, held: false },
+  'blocks that touch, edge across edge': { a: { mesh: box(24, 16, 16, [-12, -16, -16]) }, b: { mesh: box(24, 16, 16, [-12, 0, 0]).applyQuaternion(new Quaternion().setFromAxisAngle(new Vector3(0, 1, 1).normalize(), Math.PI / 12)) }, kind: 'free', answer: 'too-tight', gapMm: 0, held: false },
+  // The floor that it lies on does not count, nor does the edge of the slit in it.
+  'a bar that lies over a slit': { ...overSlit(10), kind: 'slide', answer: 'good', gapMm: 0.2, held: true },
+  'a bar that lies over a slit that goes more aslant': { ...overSlit(30), kind: 'slide', answer: 'good', gapMm: 0.2, held: true },
+  'a bar a hair over such a slit': { ...overSlit(20, 0.0003), kind: 'slide', answer: 'good', gapMm: 0.2, held: true },
   'too far': { a: cube, b: beside(20), kind: 'slide', answer: 'out-of-reach' },
   'an open mesh': { a: cube, b: { mesh: without(beside(16).mesh, 4) }, kind: 'touch', answer: 'unchecked' },
 };

@@ -8,7 +8,7 @@ import { geometryToStl } from '../../model/stlExport';
 import { cutClosed } from '../cut';
 import { hasCrowdedEdges, solidOf, type Solid } from '../solid';
 import { cutTestPiece, filesOfPieces, type Refusal, type TestPiece } from '../testPiece';
-import { box, crossed, done, extrude, holed, insideOut, otherwise, pin, together, without } from './shapes';
+import { box, crossed, done, extrude, fine, holed, insideOut, otherwise, pin, together, without } from './shapes';
 
 const SETTING = { layerMm: 0.2, supports: false, filament: 'PLA' };
 const AS_DRAWN = new Quaternion();
@@ -173,6 +173,22 @@ describe('no test piece', () => {
   it('comes out of a mesh whose faces are there twice: it would be there twice as well', () => {
     const cube = box(16, 16, 16);
     for (const mesh of [together(cube, cube), together(cube, otherwise(16, 16, 16)), together(cube, without(cube, 0))]) expect(why(mesh, [8, 8, 8])).toMatch(/Faces of “Piece” are there twice/);
+  });
+
+  it('comes out of a body that is there again with other triangles, whatever the size of the cube', () => {
+    for (const sizeMm of [12, 16, 20, 25]) expect([sizeMm, why(together(box(16, 16, 16), fine(16, 16, 16, [8, 8, 8], 2)), [8, 8, 8], sizeMm)]).toEqual([sizeMm, expect.stringMatching(/Faces of “Piece” are there twice/)]);
+  });
+
+  it('comes out of two bodies that are one in the cube, though neither is a copy of the other: it would be there twice', () => {
+    for (const each of [1, 3]) {
+      const bars = together(box(16, 40, 16), fine(16, 60, 16, [8, 20, 8], each));
+      for (const sizeMm of [12, 20]) expect([each, sizeMm, why(bars, [8, 20, 8], sizeMm)]).toEqual([each, sizeMm, expect.stringMatching(/Two bodies of “Piece” are in the same place there/)]);
+      // Under the shorter one, there is only the other.
+      expect([each, why(bars, [8, -5, 8], 9)]).toEqual([each, 'there is one']);
+    }
+    // A hollow stays one, also when it is cut.
+    const hollow = cutWell(together(fine(40, 40, 40, [20, 20, 20], 2), insideOut(box(10, 10, 10, [15, 15, 15]))), [20, 20, 20], 30);
+    expect(volumeOf(hollow.geometry)).toBeCloseTo(30 ** 3 - 10 ** 3, 0);
   });
 
   it('comes out of a part that goes across itself', () => {

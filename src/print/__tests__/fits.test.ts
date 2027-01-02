@@ -530,9 +530,11 @@ describe('a part that nothing holds from the other side', () => {
     const block = side('block', box(20, 12, 12, [-10, -12, -12]));
     for (const yaw of [10, 15]) {
       for (const tilt of [2, 5, 10]) {
-        // Its corner is 0.0009 mm into the block.
-        const leaning = side('leaning', box(16, 10, 10).applyQuaternion(turn(new Vector3(0, 1, 0), yaw)).applyQuaternion(turn(new Vector3(1, 0, 0), tilt)).translate(0, -9e-7, -9e-7));
-        expect([yaw, tilt, answers('press', block, leaning, {}, wide), answers('press', leaning, block, {}, wide)]).toEqual([yaw, tilt, 'unchecked', 'unchecked']);
+        // Its corner is on the block, or so far into it.
+        for (const inMm of [0, 1e-4, 3e-4, 9e-4]) {
+          const leaning = side('leaning', box(16, 10, 10).applyQuaternion(turn(new Vector3(0, 1, 0), yaw)).applyQuaternion(turn(new Vector3(1, 0, 0), tilt)).translate(0, -inMm / 1000, -inMm / 1000));
+          expect([yaw, tilt, inMm, answers('press', block, leaning, {}, wide), answers('press', leaning, block, {}, wide)]).toEqual([yaw, tilt, inMm, 'unchecked', 'unchecked']);
+        }
       }
     }
   });
@@ -668,5 +670,14 @@ describe('parts that are printed in place, and hardly in each other', () => {
     for (const apart of [0.03, 0, -0.03]) expect(beside(apart)).toMatchObject({ answer: 'good', fuses: { code: 'may-fuse', level: 'warn' } });
     expect(beside(-0.08)).toMatchObject({ answer: 'overlap', fuses: null, notice: { level: 'error' } });
     expect(ask('press', ...inSlot(-0.03), { printedInPlace: true }).fuses).not.toBeNull();
+  });
+
+  it('may come out as one far from the place of their fit: the gap is the one there, and the two lie on the plate with all of themselves', () => {
+    // 0.4 mm apart up to the middle, and `rest` from there on.
+    const rail = (rest: number) => side('rail', extrude([[8.4, -30], [20, -30], [20, 30], [8 + rest, 30], [8 + rest, 0], [8.4, 0]], 16, -8));
+    const at = (rest: number) => ask('free', side('block', box(16, 60, 16, [-8, -30, -8])), rail(rest), { printedInPlace: true, atM: [0.008, -0.02, 0] });
+    expect(at(0.02)).toMatchObject({ answer: 'good', gapMm: 0.4, fuses: { code: 'may-fuse', level: 'warn', message: expect.stringMatching(/ 0\.02 mm apart where they are the nearest/) } });
+    expect(at(0)).toMatchObject({ answer: 'good', gapMm: 0.4, fuses: { code: 'may-fuse' } });
+    expect(at(0.5)).toMatchObject({ answer: 'good', gapMm: 0.4, fuses: null });
   });
 });

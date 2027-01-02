@@ -4,7 +4,7 @@ import { Quaternion, Vector3, type BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 import type { Notice } from '../notices';
 import { checkPart, type PartSetting } from '../partChecks';
-import { box, crossed, done, extrude, holed, insideOut, pin, together, without } from './shapes';
+import { box, crossed, done, extrude, fine, holed, insideOut, pin, together, without } from './shapes';
 
 const PLA: PartSetting = { layerMm: 0.2, supports: false, filament: 'PLA' };
 const AS_DRAWN = new Quaternion();
@@ -49,6 +49,8 @@ describe('a mesh', () => {
     expect(notice.message).toMatch(/^Faces of “Piece” are there twice: 12 of them\. .* Nothing else was checked on it\.$/);
     expect(notice.marks[0]!.faces).toHaveLength(12 * 9);
     expect(check(together(cube, cube))).toMatchObject({ notices: [{ code: 'double-faces' }], plastic: null });
+    // All of the second body, also when its triangles are others.
+    expect(check(together(cube, fine(20, 20, 20, [10, 10, 10], 2)))).toMatchObject({ notices: [{ code: 'double-faces', evidence: [{ name: 'There again', value: 48 }] }], plastic: null });
     // Bodies that only stand on each other, or are in one another, have no face twice.
     expect(told(together(box(20, 5, 20), box(20, 5, 10, [0, 5, 0])))).toEqual([]);
   });
