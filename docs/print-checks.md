@@ -126,6 +126,7 @@ Print the clip before the whole box. `Test piece` cuts a cube out of a part, aro
 ## What it does not see
 
 - Another place with more room, when there is no more of it on the way there. The gap is then said to be smaller than it could be, and never larger.
+- With `atM`, a spot that is too narrow right before the 10 mm end, where what stops the part is past them. A bar with 0.16 mm under it and over it, and a ramp of 10° that comes down on it from 9.55 mm on, has 0.08 mm left where the 10 mm end: for `slide`, which takes 0.15, it is `good` at 0.16. Without `atM`, it is `too-tight`. So leave `atM` out once as well, where a shape goes on past that limit. Right there, an answer may also be `unchecked` once the two parts are named the other way around.
 - How well this does on threads that go into each other, and on surfaces that are curved two ways against each other, as a ball in its cup: they are measured like all the rest, but the checks were hardly tried on them. Print a test piece of these first.
 - The shape that a mesh stands for: a round part is measured by its flats, and a coarse mesh has other gaps than the part that was drawn.
 - How strong a part is, and how well its layers hold together.
