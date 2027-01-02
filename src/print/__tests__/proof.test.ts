@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { judgeFit, type FitAnswer } from '../fits';
 import { inWayOf, readPair, type Meeting, type PairReading, type PairSide } from '../pairs';
 import { chanceOf, draw, FAMILY_NAMES, type Drawn } from './randomPairs';
-import { box, cutThrough, done, insideOut, together } from './shapes';
+import { box, cutThrough, done, extrude, insideOut, together } from './shapes';
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -58,6 +58,18 @@ describe('what is held against every triangle', () => {
         const size = 10 + 2 * mm;
         const closed = together(inMeters(new BoxGeometry(20, 20, 20)), insideOut(inMeters(new BoxGeometry(10, 10, 10))));
         expect([mm, each, Math.min(...alone(inMeters(new BoxGeometry(size, size, size, each, each, each)), closed))]).toEqual([mm, each, expect.closeTo(-mm, 3)]);
+      }
+    }
+  });
+
+  it('is not the end of one body where another one goes on', () => {
+    for (const inMm of [0.02, 0.04]) {
+      // A blade with a sharp edge up and down, between plates that are each made of two bodies side by side.
+      const blade = side('blade', extrude([[0, 5 + inMm], [-1.2, 0], [0, -5 - inMm], [1.2, 0]], 12, -6).rotateY(Math.PI / 2));
+      for (const joint of [0, 0.03, 0.2]) {
+        const plate = (y: number) => [box(20, 4, 10 + joint, [-10, y, -10]), box(20, 4, 10 - joint, [-10, y, joint])];
+        const found = done(inWayOf(done(readPair(blade, side('plates', together(...plate(5), ...plate(-9))), { kind: 'press' })), new Vector3(), () => -0.001, {}));
+        expect([inMm, joint, found.length > 0, found.filter(({ way }) => Math.abs(way.y) < 0.999).map(({ way, mm }) => [...way.toArray(), mm])]).toEqual([inMm, joint, true, []]);
       }
     }
   });
