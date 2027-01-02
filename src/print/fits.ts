@@ -238,8 +238,8 @@ export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'a
     return {
       ...base, answer: 'out-of-reach', atMm: apart && vec(apart.ends[0]), fuses,
       notice: notice('out-of-reach', 'error', apart?.ends ?? null, {
-        message: `${names[0]} and ${names[1]} should go into each other, and nothing of one is within ${REACH_MM} mm of the other.`,
-        fix: 'Look at where they are in the assembled model, and at their sizes.',
+        message: `${names[0]} and ${names[1]} should go into each other, and ${fit.atM ? `within ${PLACE_MM} mm of the place that was given ` : ''}nothing of one is within ${REACH_MM} mm of the other.`,
+        fix: `Look at ${fit.atM ? '`atM` of this fit, at ' : ''}where they are in the assembled model, and at their sizes.`,
       }, apart ? [mesh('Apart', apart.mm)] : []),
     };
   }

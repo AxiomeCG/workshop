@@ -45,15 +45,16 @@ const BESIDE = 8;
 const ALONG = Math.sin((5 * Math.PI) / 180);
 
 const known = new WeakMap<Solid, Soup>();
-/** With a `place`, only what is in a ball around it. */
-export function* soupOf(solid: Solid, place: { at: Vector3; mm: number } | null = null): Generator<void, Soup, void> {
-  const before = place ? undefined : known.get(solid);
+/** With a `place`, only what is in a ball around it. With a `face`, only that one. */
+export function* soupOf(solid: Solid, place: { at: Vector3; mm: number } | null = null, face: number | null = null): Generator<void, Soup, void> {
+  const isAll = !place && face === null;
+  const before = isAll ? known.get(solid) : undefined;
   if (before) return before;
   const { points, faces } = solid;
-  const loose: number[] | Float64Array = place ? [] : new Float64Array(faces.length * 3);
+  const loose: number[] | Float64Array = isAll ? new Float64Array(faces.length * 3) : [];
   const [looks, own]: [number[], number[]] = [[], []];
   const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()];
-  for (let h = 0; h < faces.length; h += 3) {
+  for (let h = (face ?? 0) * 3; h < (face === null ? faces.length : face * 3 + 3); h += 3) {
     if (h % AT_ONCE === 0) yield;
     for (const [k, to] of [a, b, c].entries()) to.fromArray(points, faces[h + k]! * 3);
     const look = b.clone().sub(a).cross(c.clone().sub(a)).normalize();
@@ -63,28 +64,35 @@ export function* soupOf(solid: Solid, place: { at: Vector3; mm: number } | null 
       own.push(h / 3);
       continue;
     }
-    const inside = inBall([a.clone(), b.clone(), c.clone()], place!);
-    for (let k = 2; k < inside.length; k++) {
-      for (const corner of [inside[0]!, inside[k - 1]!, inside[k]!]) loose.push(corner.x, corner.y, corner.z);
+    const inside = place ? inBall([a.clone(), b.clone(), c.clone()], place) : [a, b, c];
+    for (const three of halved(0, inside.length - 1)) {
+      for (const k of three) loose.push(inside[k]!.x, inside[k]!.y, inside[k]!.z);
       looks.push(look.x, look.y, look.z);
       own.push(h / 3);
     }
   }
   const soup = yield* sorted(loose, looks, own);
-  if (!place) known.set(solid, soup);
+  if (isAll) known.set(solid, soup);
   return soup;
 }
 
-/** What is left of a polygon in a ball, and up to half a millimeter around it: it is cut off where the ball ends, as long as a corner is farther out. */
+/** So much of a ball may be left out where it ends: any nearer to that, a large face would be in hundreds of pieces. */
+const RIM_MM = 0.01;
+/** What is left of a polygon in a ball: nothing beside it, and all that is not right at its rim. It is cut off there, as long as a corner is out of it. */
 function inBall(polygon: Vector3[], { at, mm }: { at: Vector3; mm: number }): Vector3[] {
   let left = polygon;
-  for (let round = 0; round < 24 && left.length > 2; round++) {
+  while (left.length > 2) {
     const far = left.reduce((one, other) => (other.distanceToSquared(at) > one.distanceToSquared(at) ? other : one));
-    if (far.distanceTo(at) <= mm + 0.5) break;
+    if (far.distanceTo(at) <= mm) break;
     const way = far.clone().sub(at).normalize();
-    left = cutOff(left, way, at.dot(way) + mm);
+    left = cutOff(left, way, at.dot(way) + mm - RIM_MM);
   }
   return left;
+}
+/** A polygon as triangles, by the numbers of its corners: a large one, and ever smaller ones to its sides. Those of a fan would all go across those of another one. */
+function halved(from: number, to: number): [number, number, number][] {
+  const middle = (from + to) >> 1;
+  return to - from < 2 ? [] : [[from, middle, to], ...halved(from, middle), ...halved(middle, to)];
 }
 /** What is left of a polygon that goes no farther than that along a way. */
 const cutOff = (polygon: Vector3[], way: Vector3, mostMm: number): Vector3[] =>

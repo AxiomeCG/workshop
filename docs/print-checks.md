@@ -87,7 +87,7 @@ The answer is `overlap`, `too-tight`, `good`, `too-loose`, `out-of-reach` or `un
 
 What that proves is about the two meshes, in the place where they are judged, and nothing more: see [what it does not see](#what-it-does-not-see).
 
-It does not hang on which part is named first, on how the model is turned or where it stands, nor on how a shape is split into triangles. Only the gap may change with that, by 0.002 mm at most in what was tried: one that is right at a limit may fall on either side of it.
+It does not hang on which part is named first, on how the model is turned or where it stands, nor on how a shape is split into triangles. Only the gap may change with that, by a few thousandths of a millimeter: one that is right at a limit may fall on either side of it. Where two ways leave as little once the errors of your printer are off, the answer may name the one or the other, each with its own gap.
 
 **How the gap is read**
 
@@ -99,7 +99,7 @@ It does not hang on which part is named first, on how the model is turned or whe
 - Without sides to hold it, as with two faces, the gap is the nearest one, as it is drawn.
 - The answer says so in both cases, and a `press` or a `snug` fit is then `unchecked`: nothing keeps it there. Sides that lean by less than 6° do.
 - `overlap` and `out-of-reach` are an `error` on any printer. Parts that are to go into each other, with nothing of one within 3 mm of the other, are `out-of-reach` too. `too-tight` and `too-loose` are a `warn`: they depend on the gaps above, which are `default`.
-- `atM` is for two parts that meet in several places: only what is within 10 mm of it counts for the answer. That they are in each other somewhere else is still told, and so is that they may come out as one.
+- `atM` is for two parts that meet in several places: only what is within 10 mm of it counts for the answer, and both ends of a gap have to be there. A lever that misses its stop by 0.6 mm is `out-of-reach`, also when it touches something 10.05 mm away. A face that goes across that limit counts up to it, but for the last hundredth of a millimeter. That they are in each other somewhere else is still told, and so is that they may come out as one.
 - `"printedInPlace": true` is for parts that leave the plate already assembled: under 0.35 mm anywhere, they may come out as one (`may-fuse`, `warn`), also when they touch or are in each other by no more than what is left alone. So may two bodies of one mesh that are 0.05 to 0.35 mm apart.
 
 **Without a fit**

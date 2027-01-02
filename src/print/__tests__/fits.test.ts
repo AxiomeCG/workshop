@@ -618,8 +618,8 @@ describe('a part that nothing holds from the other side', () => {
     const over = [side('a', box(16, 16, 16)), side('b', box(16, 16, 16, [0, 16.2, 0]))] as const;
     expect(ask('slide', ...over).remark).toMatch(/^Nothing holds it .* as it is drawn\. Along the height of the print it has 0\.2 mm: that comes out in steps/);
     expect(ask('slide', ...inSlot(0.2))).toMatchObject({ held: true, remark: null });
-    // Around one place, no more is known than what is there.
-    expect(ask('slide', ...inSlot(0.2), { atM: [0, 0.006, 0.015] }).remark).toBeNull();
+    // Around one place, no more is known than what is there: here both sides are, 1 and 9 mm away.
+    expect(ask('slide', ...inSlot(0.2), { atM: [0.001, 0.006, 0.015] }).remark).toBeNull();
     const wide = [side('bar', box(29.6, 8, 30, [0.2, 2, 0])), side('rail', extrude([[-10, -10], [40, -10], [40, 20], [30, 20], [30, 0], [0, 0], [0, 20], [-10, 20]], 30))] as const;
     expect(ask('slide', ...wide, { atM: [0, 0.006, 0.015] }).remark).toMatch(/^Nothing holds it from the other side within 10 mm of the place that was given: /);
   });
