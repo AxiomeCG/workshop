@@ -13,8 +13,8 @@ export type Part = Place & {
   center: Vector3; inertia: Matrix3; middle: Vector3; turning: Matrix3;
   /** How it goes for 1 of each free way, what the thing that carries it all adds to that, and how it goes now. */
   ways: Motion[]; carried: Motion; now: Motion;
-  /** For Box3D: where it was put, how many times heavier it is, how it was told to go, and how it will at the end of this part of a step if it meets nothing. */
-  put: Place; heavier: number; weigh: (times: number) => void; told: Motion; due: Motion;
+  /** For Box3D: where it was put, how many times heavier it is, and how it will go at the end of this part of a step if it meets nothing. */
+  put: Place; heavier: number; weigh: (times: number) => void; due: Motion;
   /** What it met in the last part of a step, and all that it takes from its joints. */
   met: Motion; takes: Motion;
   /** It goes so far in a part of a step that Box3D has to look at its whole way, and it was stopped there once in front of something that it did not feel yet. Then whether it went on all the same. */
@@ -86,7 +86,7 @@ export function createPart(id: string, { name, body }: Found, moved: NonNullable
   const { at: place, turn } = placeOf(body);
   const { massKg, upright, held, weigh: heavier } = moved === 'alone' ? { massKg: 0, upright: false, held: () => true, weigh: () => {} } : moved;
   const part: Part = {
-    id, name, body, massKg, upright, fast: false, waits: false, jumps: false, shoved: 0, whirls: 0, sinks: [], sunk: 0, bearsN: 0, seen: {}, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
+    id, name, body, massKg, upright, fast: false, waits: false, jumps: false, shoved: 0, whirls: 0, sinks: [], sunk: 0, bearsN: 0, seen: {}, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, due: NONE, met: NONE, takes: NONE,
     center: new Vector3().copy(body.getWorldCenterOfMass()).sub(place).applyQuaternion(turn.clone().invert()), inertia: moved === 'alone' ? new Matrix3().set(0, 0, 0, 0, 0, 0, 0, 0, 0) : inertiaOf(body, held()),
   };
   // Its weight is given to it here.
@@ -95,7 +95,7 @@ export function createPart(id: string, { name, body }: Found, moved: NonNullable
   return part;
 }
 
-/** Where Box3D has a part, and how fast it goes there. It is asked once, until `seen` is empty again. */
+/** Where Box3D has a part, and how fast it goes there. It is asked once, until the part is put somewhere again. */
 export const seenAt = (part: Part): Place => (part.seen.place ??= placeOf(part.body));
 export const seenGoing = (part: Part): Motion => (part.seen.motion ??= motionOf(part.body));
 export const middleOf = ({ center }: Part, { at: place, turn }: Place): Vector3 => center.clone().applyQuaternion(turn).add(place);

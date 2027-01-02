@@ -35,6 +35,7 @@ export const sum = (...all: (readonly [Motion, number])[]): Motion => {
   }
   return result;
 };
+export const same = (a: Motion, b: Motion) => a.go.equals(b.go) && a.spin.equals(b.spin);
 export const dot = (a: Motion, b: Motion) => a.go.dot(b.go) + a.spin.dot(b.spin);
 /** How a point goes that is this far from the middle of what goes so. */
 export const at = ({ go, spin }: Motion, arm: Vector3): Motion => ({ go: spin.clone().cross(arm).add(go), spin });

@@ -17,7 +17,7 @@ import { movedBy, nameFrom, type SceneJoint } from '../model/sceneFile';
 import { createAxle, createPart, goes, knock, middleOf, ofOne, seenAt, seenGoing, sizeOf, weigh, type Axle, type Bears, type Found, type Part } from './axle';
 import { GRAVITY } from './beamStress';
 import type { Pose } from './box3dWorld';
-import { at, AXES, balanced, dot, inverse, motionOf, NONE, placeOf, plus, product, RAD, sum, times, together, transposed, turnBetween, turnBy, vec, type Motion } from './motion';
+import { at, AXES, balanced, dot, inverse, motionOf, NONE, placeOf, plus, product, RAD, same, sum, times, together, transposed, turnBetween, turnBy, vec, type Motion } from './motion';
 
 /** With joints, a step is cut in so many parts of so many sub-steps. Contacts are as stiff as Box3D takes them then: they give way as the parts are light, and those of a mechanism are. */
 export const JOINTED = { parts: 4, subSteps: 8, contactHertz: 1000 };
@@ -121,6 +121,8 @@ export type JointResult = {
 };
 
 export type Mechanism = {
+  /** Right before some events, that may push its items or let go of them. */
+  listen(): void;
   /** Before each part of a step, of so many seconds. */
   drive(seconds: number): void;
   /** After it. `touches`: what moves and an item touches, or is about to; null when it touches nothing at all. */
@@ -211,6 +213,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   /** How fast each free way goes, and how fast it will at the end of this part of a step if nothing is met. */
   let speeds: Float64Array = new Float64Array(0);
   let end = speeds;
+  /** How fast each part went right before some events. */
+  let heard: Map<Part, Motion> | null = null;
   /** What each free way has to move, with each other one, and how fast each one gets for a knock along each other one. Then the same over a part of a step, in which stiff springs hold back. */
   let masses = speeds;
   let answers = speeds;
@@ -246,7 +250,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     const had = new Map(free.map((way, i) => [way, speeds[i]!]));
     swung = null;
     free = [...leading, ...roots.filter((root) => root.loose()).flatMap((root) => adrift.get(root)!)];
-    speeds = Float64Array.from(free, (way) => had.get(way) ?? (way.motion ? dot(way.motion, motionOf(way.part.body)) : 0));
+    // What is let go of starts at rest.
+    speeds = Float64Array.from(free, (way) => had.get(way) ?? 0);
     leading.forEach(({ axle }, i) => (axle.row = Float64Array.from(free, (_, k) => (k === i ? 1 : 0))));
   };
   /** Puts each part where its joints say, and works out how all can go from there. */
@@ -400,7 +405,6 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       part.body.setTransform(vec(part.put.at), { x, y, z, w });
       const fast = !touched.has(part) && (part.now.go.length() + part.now.spin.length() * sizeOf(part)) * partS > JUMPS.m;
       if (fast !== part.fast) part.body.setBullet((part.fast = fast));
-      part.told = motionOf(part.body);
     }
     for (const part of moving) part.seen = {};
     for (const axle of axles) axle.speed = product(axle.row, speeds);
@@ -446,8 +450,11 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   /** How much slower parts that are heavier in Box3D than they really are make all go there, out of what each of them lacks to go along with what carries it. */
   const lagging = (lacks: ReadonlyMap<Part, Motion>): Motion[] => {
     const ways = [...tree.map((axle) => moving.map((part) => (axle.parts.has(part) ? goes(axle, part) : NONE))), ...free.flatMap(({ motion }, i) => (motion ? [moving.map((part) => part.ways[i]!)] : []))];
-    const heavy = ways.map((way) => way.map((one, k) => knock(moving[k]!, one)));
-    const weights = Float64Array.from({ length: ways.length ** 2 }, (_, n) => moving.reduce((all, part, k) => all + part.heavier * dot(ways[Math.floor(n / ways.length)]![k]!, heavy[n % ways.length]![k]!), 0));
+    const heavy = ways.map((way) => way.map((one, k) => (one === NONE ? NONE : knock(moving[k]!, one))));
+    const weights = Float64Array.from({ length: ways.length ** 2 }, (_, n) => {
+      const [way, other] = [ways[Math.floor(n / ways.length)]!, heavy[n % ways.length]!];
+      return moving.reduce((all, part, k) => (way[k] === NONE || other[k] === NONE ? all : all + part.heavier * dot(way[k]!, other[k]!)), 0);
+    });
     const lack = Float64Array.from(ways, (way) => moving.reduce((all, part, k) => all + dot(way[k]!, lacks.get(part) ?? NONE), 0));
     const by = times(inverse(weights, ways.length), lack, ways.length);
     return moving.map((_, k) => sum(...ways.map((way, i) => [way[k]!, by[i]!] as const)));
@@ -557,9 +564,14 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   };
 
   return {
+    listen() {
+      heard = new Map(moving.map((part) => [part, part.loose() ? motionOf(part.body) : NONE]));
+    },
     drive(seconds) {
       partS = seconds;
-      // What an event did since the last part of a step: it let go of something, pushed something, or carries it another way.
+      // What an event did since the last part of a step: it pushed something, let go of something, or carries it another way.
+      const knocked = heard && new Map([...heard].map(([part, was]) => [part, part.loose() ? sum([motionOf(part.body), 1], [was, -1]) : NONE]));
+      heard = null;
       if (roots.some((root) => root.loose() !== free.some(({ part }) => part === root))) {
         layOut();
         stand();
@@ -567,11 +579,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       }
       const before = new Map(moving.map((part) => [part, part.carried]));
       carry();
-      const events = felt((part) => {
-        const pushed = part.loose() ? sum([motionOf(part.body), 1], [part.told, -1]) : NONE;
-        return sum([knock(part, pushed), part.heavier], [knock(part, sum([before.get(part)!, 1], [part.carried, -1])), part.loose() ? 1 : 0]);
-      });
-      if (events.some((one) => one !== 0)) {
+      if (knocked || roots.some((root) => !same(before.get(root)!, root.carried))) {
+        const events = felt((part) => sum([knock(part, knocked?.get(part) ?? NONE), part.heavier], [knock(part, sum([before.get(part)!, 1], [part.carried, -1])), part.loose() ? 1 : 0]));
         speeds = plus(speeds, times(answers, events, free.length));
         // All that hangs together goes on with it from here, or Box3D would have a hit where there was none.
         moving.forEach(goesOn);
@@ -674,7 +683,6 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       }
     },
     read(touches) {
-      for (const part of moving) part.seen = {};
       const was = touched;
       touching = new Map(moving.flatMap((part) => ((bodies) => (bodies ? [[part, bodies] as const] : []))(touches(part.id))));
       touched = new Set([...touching.keys()].flatMap((part) => [...near.get(part)!]));
@@ -698,8 +706,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         }
       }
       const from = speeds;
-      // When they are carried round, half of what that changes in this part counts already, which is as much as it was in the last one.
-      let far: Float64Array = end.map((one, i) => (one + (swung ? swung[i]! / 2 : 0)) * partS);
+      // When they are carried round, half of what that changes in this part counts already, which is as much as it was in the last one. What pushes answers that with what it has left.
+      let far: Float64Array = (swung ? answered(pushes.map((push) => ({ ...push })), plus(end, swung, 1 / 2)) : end).map((one) => one * partS);
       for (const part of moving) part.met = met.includes(part) ? knock(part, sum([seenGoing(part), part.heavier], [part.due, -part.heavier])) : NONE;
       free.forEach((one, i) => one.motion && (one.bore = touched.has(one.part) ? [moving.reduce((by, part) => by + dot(part.ways[i]!, part.met), 0) - one.holds, one.bore[0]] : [0, 0]));
       for (const axle of tree) axle.bore = meets.has(axle) ? [[...axle.parts].reduce((by, part) => by + dot(goes(axle, part), part.met), 0) - axle.holds - axle.lent() * partS, axle.bore[0]] : [0, 0];

@@ -827,7 +827,9 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
         mechanism!.tell(joint, 0);
         stops.delete(joint);
       }
-      while (waiting[0] && waiting[0].atS <= nowS() + STEP_S / 2) start(waiting.shift()!);
+      const due = () => waiting.length > 0 && waiting[0]!.atS <= nowS() + STEP_S / 2;
+      if (due()) mechanism?.listen();
+      while (due()) start(waiting.shift()!);
       carry();
       aim();
       if (mechanism?.held()) handS = nowS() + STEP_S;

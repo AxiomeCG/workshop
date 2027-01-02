@@ -318,6 +318,58 @@ it('puts what is carried where it was told, however fast', async () => {
   now.destroy();
 });
 
+describe('what goes along its joint while its base does something else', () => {
+  const on = (joint: object, events: object[], { baseKg = 1, kg = 0.1 } = {}) =>
+    play({ items: [cube('base', [0, 2, 0], { body: 'held', massKg: baseKg }), cube('a', [0, 2.1, 0], { massKg: kg })], joints: [{ ...joint, on: 'base' }], events });
+
+  it.each([
+    { what: 'when it was pushed', joint: slide('a'), events: [{ atS: 0.5, push: 'a', impulseNs: [0.05, 0, 0] }], end: (0.05 / 0.1) * 0.5 },
+    { what: 'with a motor', joint: slide('a', { motor: { mostN: 20, speedMS: 0.3 } }), events: [], end: 0.3 },
+    { what: 'with a motor that turns it', joint: pivot('a', { motor: { mostNm: 5, speedDegS: 90 } }), events: [], end: 90 * RAD },
+  ])('goes as far on a base that is carried fast, $what', async ({ joint, events, end }) => {
+    // Up by 1 m in half a second: by 6 m/s in the middle of it.
+    const now = await on(joint, [...events, { atS: 0.5, move: 'base', toM: [0, 3, 0], forS: 0.5 }]);
+    until(now, 1);
+    expect(Math.abs(now.jointValue('a') / end - 1)).toBeLessThan(1e-4);
+    expect(now.report().warnings).toBeUndefined();
+    now.destroy();
+  });
+
+  it.each([
+    { what: 'a slide', joint: slide('a', { motor: { mostN: 200, speedMS: 0.3 } }), end: 0.3 },
+    { what: 'a pivot', joint: pivot('a', { motor: { mostNm: 50, speedDegS: 90 } }), end: 90 * RAD },
+  ])('keeps the speed of its motor on a base that is turned fast: $what', async ({ joint, end }) => {
+    // By 170 degrees in 0.3 s, which throws it outward with up to 20 N.
+    const now = await on(joint, [{ atS: 0.5, move: 'base', toM: [0, 2, 0], turnDeg: [0, 170, 0], forS: 0.3 }]);
+    until(now, 0.8, () => expect(Math.abs(now.jointValue('a') / (end * now.nowS()) - 1)).toBeLessThan(1e-3));
+    now.destroy();
+  });
+
+  it.each([
+    { push: 'a', baseKg: 1, kg: 0.1 },
+    { push: 'base', baseKg: 1, kg: 0.1 },
+    { push: 'base', baseKg: 0.1, kg: 1 },
+  ])('feels a push at the moment when its base is let go of: on "$push", $baseKg kg under $kg kg', async ({ push, baseKg, kg }) => {
+    const [forS, by] = [0.25, 0.05];
+    const after = async (impulseNs: number[]) => {
+      const now = await on(slide('a'), [{ atS: 0.5, drop: 'base' }, { atS: 0.5, push, impulseNs }], { baseKg, kg });
+      until(now, 0.5 + forS);
+      const [base, one] = [now.pose('base').position, now.pose('a').position];
+      now.destroy();
+      return { base, one };
+    };
+    // Along the slide each one goes its own way.
+    const along = await after([by, 0, 0]);
+    expect(along.base.x).toBeCloseTo(push === 'base' ? (by / baseKg) * forS : 0, 4);
+    expect(along.one.x).toBeCloseTo(push === 'a' ? (by / kg) * forS : 0, 4);
+    // Across it, both go together. They fall ahead of the formula by half a part of a step.
+    const up = await after([0, by, 0]);
+    const wants = 2 + (by / (baseKg + kg)) * forS - (G * forS * (forS + PART_S)) / 2;
+    expect(up.base.y).toBeCloseTo(wants, 4);
+    expect(up.one.y).toBeCloseTo(wants + 0.1, 4);
+  });
+});
+
 describe('what goes by something, or against it', () => {
   it('keeps its speed 1 mm over a plate that it does not touch', async () => {
     const now = await play({ items: [cube(), { id: 'plate', body: 'fixed', atM: [0.5, 0.984, 0], shapes: [{ box: [3, 0.01, 0.1] }] }], joints: [slide('a')], events: [{ atS: 0, push: 'a', impulseNs: [0.05, 0, 0] }] });
