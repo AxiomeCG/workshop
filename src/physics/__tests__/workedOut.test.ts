@@ -602,13 +602,16 @@ describe('what holds, lifts or presses something', () => {
     expect(report.warnings).toContainEqual(expect.stringContaining('A and B hit something at the same moment'));
   });
 
-  it('is unsure as well when the second hit comes while the first one is still felt', async () => {
-    // 720 g at 0.222 m/s into 2.19 kg, and 0.55 mm later into 71 g, which goes off three times too fast.
-    const { items, joints } = rams({}, { friction: 0 }, 0.020447);
-    const weighs: Record<string, number> = { a: 0.108, b: 0.236, 'crate-0': 2.19, 'crate-1': 0.0714 };
+  it.each([
+    // The light crate goes off three or four times too fast. The second time, it is only grazed at first.
+    { kg: [0.108, 0.236, 0.376], crates: [2.19, 0.0714], gapM: 0.020447, laterM: 0.000549, speedMS: 0.222 },
+    { kg: [0.0344, 0.104, 0.218], crates: [2.5, 0.0621], gapM: 0.022996, laterM: 0.00155, speedMS: 1.15 },
+  ])('is unsure as well when the second hit comes while the first one is still felt: $crates kg, $laterM m later', async ({ kg, crates, gapM, laterM, speedMS }) => {
+    const { items, joints } = rams({}, { friction: 0 }, gapM);
+    const weighs: Record<string, number> = { a: kg[0]!, b: kg[1]!, 'crate-0': crates[0]!, 'crate-1': crates[1]! };
     const now = await play({
-      room: floor(0), items: [...items.map((item) => ({ ...item, massKg: weighs[item.id], ...(item.id === 'crate-1' && { atM: [item.atM[0]! + 0.000549, item.atM[1]!, item.atM[2]!] }) })), block('more', [0, 0.05, 1], [0.04, 0.04, 0.04], { massKg: 0.376, friction: 0 })],
-      joints: [...joints, slide('more', { follows: { joint: 'a', ratio: 1 } })], events: [{ atS: 0, push: 'a', impulseNs: [0.72 * 0.222, 0, 0] }],
+      room: floor(0), items: [...items.map((item) => ({ ...item, massKg: weighs[item.id], ...(item.id === 'crate-1' && { atM: [item.atM[0]! + laterM, item.atM[1]!, item.atM[2]!] }) })), block('more', [0, 0.05, 1], [0.04, 0.04, 0.04], { massKg: kg[2], friction: 0 })],
+      joints: [...joints, slide('more', { follows: { joint: 'a', ratio: 1 } })], events: [{ atS: 0, push: 'a', impulseNs: [kg.reduce((all, one) => all + one) * speedMS, 0, 0] }],
     });
     until(now, 0.5);
     expect(now.report().warnings).toContainEqual(expect.stringContaining('A and B hit something at the same moment'));

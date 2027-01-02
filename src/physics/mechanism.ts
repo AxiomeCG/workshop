@@ -220,7 +220,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   let unbalanced = 0;
   const stuck = new Set<Set<Part>>();
   /** Of each group, two that hit something at the same time. */
-  const struck = new Map<Set<Axle>, [string, string]>();
+  const struck = new Map<Set<Axle>, string[]>();
   const slowed = new Map<Set<Part>, number>();
   /** What touches something and what that is, all that feels it, and the joints that move what touches. */
   let touching = new Map<Part, readonly Body[]>();
@@ -506,10 +506,10 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     const toStop = (speed: number) => (speed < 0 ? low > -AT_STOP : high < AT_STOP);
     return comes.some((speed) => Math.abs(speed) > HITS && toStop(speed)) && comes.every((speed) => Math.abs(speed) < HITS || toStop(speed));
   };
-  /** Whether it gets to something that may move, and that this slows it down: it did not bear that before. */
+  /** Whether it gets to something that may move, and that this slows it down: it bears much more than before. */
   const strikes = (axle: Axle): boolean => {
     const [now, before] = axle.bore;
-    if (!meets.has(axle) || Math.abs(before) > AS_TOLD * Math.abs(now) || Math.abs(axle.off) < AS_TOLD * Math.abs(axle.due)) return false;
+    if (!meets.has(axle) || Math.abs(now) < 2 * Math.abs(before) || Math.abs(axle.off) < AS_TOLD * Math.abs(axle.due)) return false;
     const speed = Math.abs(axle.due) * (axle.kind === 'pivot' ? goes(axle, axle.item).go.length() + sizeOf(axle.item) : 1);
     return speed > STRIKES.ms && [...touching].some(([part, bodies]) => axle.parts.has(part) && bodies.length > 0);
   };
@@ -677,7 +677,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       free.forEach((one, i) => one.motion && (one.bore = touched.has(one.part) ? [moving.reduce((by, part) => by + dot(part.ways[i]!, part.met), 0) - one.holds, one.bore[0]] : [0, 0]));
       for (const axle of tree) axle.bore = meets.has(axle) ? [[...axle.parts].reduce((by, part) => by + dot(goes(axle, part), part.met), 0) - axle.holds - axle.lent() * partS, axle.bore[0]] : [0, 0];
       for (const axle of tree) axle.struck = strikes(axle) ? STRIKES.parts : Math.max(0, axle.struck - 1);
-      for (const axle of tree) if (axle.struck === STRIKES.parts) for (const one of tied.get(axle)!) if (one.struck > 0 && besides(one, axle)) struck.set(tied.get(axle)!, [one.item.name, axle.item.name]);
+      for (const axle of tree) if (axle.struck === STRIKES.parts) for (const one of tied.get(axle)!) if (one.struck > 0 && besides(one, axle)) struck.set(tied.get(axle)!, tree.filter((some) => some === one || some === axle).map(({ item }) => item.name));
       const lost = met.length > 0 ? takenBack(new Map(met.map((part) => [part, part.met])), end, 1) : null;
       speeds = lost ? plus(end, lost) : end;
       // What is only near something goes as far as if it were not.
@@ -800,7 +800,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         ...links.filter(({ leaps }) => leaps).map(({ follower: { item } }) => `the cam that moves ${item.name} goes by too fast to be followed, and what it takes to go over it is not sure`),
         ...moving.filter(({ jumps }) => jumps).map(({ name }) => `${name} goes so fast that it may have gone through something`),
         ...moving.filter(({ whirls }) => whirls > 0).map(({ name, whirls }) => `${name} turns ${Math.round(whirls)} times a second next to something, which is too fast to be followed`),
-        ...[...struck.values()].map(([one, other]) => `${one} and ${other} hit something at the same moment, and share what goes with them: how fast each thing goes on from there is not sure`),
+        ...[...struck.values()].map((both) => `${both.join(' and ')} hit something at the same moment, and share what goes with them: how fast each thing goes on from there is not sure`),
         ...[...stuck].map((set) => `what goes round with ${first(set)} got stuck while it was going, or is too fast to be followed`),
         ...[...slowed].filter(([, share]) => share > FOLLOWS.slowed).map(([set]) => `what carries ${first(set)} turns too fast to be followed`),
         ...(unbalanced > 0 ? ['what pushes on the joints could not be balanced at each moment'] : []),
