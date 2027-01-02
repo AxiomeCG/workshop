@@ -378,6 +378,8 @@ describe('what goes by something, or against it', () => {
 });
 
 describe('what holds, lifts or presses something', () => {
+  /** How far a rack of 50 mm a turn goes in one radian. */
+  const RACK_M = 0.05 / (2 * Math.PI);
   const block = (id: string, atM: number[], size: number[], more: object = {}) => ({ id, body: 'free', massKg: 0.1, atM, friction: 0.6, shapes: [{ box: size }], ...more });
   /** Two rams on gears, with something in front of each of them. */
   const rams = (motor: object, crate: object, gapM = 0) => ({
@@ -492,6 +494,34 @@ describe('what holds, lifts or presses something', () => {
     now.destroy();
   });
 
+  it.each([[0.98, -1], [1.1, 1], [1.5, 1]])('lifts 1 kg with the help of 600 g that go down: %d of what is left moves it that way', async (share, way) => {
+    const needs = 0.4 * G;
+    const plates = ['a', 'b'].flatMap((id, k) => [block(id, [0.3 * k, 1, 0], [0.1, 0.01, 0.1]), block(`load-${id}`, [0.3 * k, 1.035, 0], [0.06, 0.06, 0.06], { massKg: k ? 0.6 : 1 })]);
+    const now = await play({ items: plates, joints: [slide('a', { ...upright, motor: { mostN: needs * share, speedMS: 0.05 } }), slide('b', { ...upright, follows: { joint: 'a', ratio: -1 } })] });
+    until(now, 1);
+    const was = now.jointValue('a');
+    until(now, 2);
+    const { end } = jointOf(now.report());
+    // What is missing for it makes 1.8 kg fall, by that much from one second to two.
+    expect(end - was).toBeCloseTo(way > 0 ? 0.05 : (1.5 * needs * (share - 1)) / 1.8, way > 0 ? 4 : 2);
+    if (way > 0) {
+      expect(jointOf(now.report()).motor!.effort).toBeCloseTo(needs, 2);
+      expect(jointOf(now.report(), 'b').follows!.effort).toBeCloseTo(0.7 * G, 2);
+    } else expect(end).toBeLessThan(0);
+    now.destroy();
+  });
+
+  it.each([[0.95, 0], [1.1, 0.05], [2, 0.05]])('rises on its own legs, geared to one motor, from its own weight on: %d of that goes up at %d m/s', async (share, speed) => {
+    const legs = [-0.1, 0.1].map((x, i) => block(`leg-${i}`, [x, 0.1, 0], [0.02, 0.2, 0.3], { massKg: 0.05 }));
+    const now = await play({ items: [block('top', [0, 0.2, 0], [0.3, 0.02, 0.3], { massKg: 1 }), ...legs], joints: legs.map(({ id }, i) => slide(id, { on: 'top', axis: [0, -1, 0], ...(i === 0 ? { motor: { mostN: G * share, speedMS: 0.05 } } : { follows: { joint: 'leg-0', ratio: 1 } }) })) });
+    until(now, 1);
+    const was = now.pose('top').position.y;
+    until(now, 2);
+    expect(now.pose('top').position.y - was).toBeCloseTo(speed, 3);
+    expect(jointOf(now.report(), 'leg-0').motor!.effort).toBeCloseTo(G * Math.min(share, 1), 1);
+    now.destroy();
+  });
+
   it.each([0.01, 0.06, 0.09])('pushes with all that the motor of a car has, over the radius of its four wheels: %d N·m', async (mostNm) => {
     // It stands free on the floor, and a pad on a spring tells how hard it pushes. It weighs 700 g: its wheels slip from 6.9 N on.
     const wheels = [[0.05, 0.04], [0.05, -0.04], [-0.05, 0.04], [-0.05, -0.04]].map(([x, z], i) => ({ id: `wheel-${i}`, body: 'free', massKg: 0.05, friction: 1, atM: [x!, 0.02, z!], shapes: [{ ball: 0.02 }] }));
@@ -514,6 +544,56 @@ describe('what holds, lifts or presses something', () => {
     const [ram, ...crates] = [now.jointValue('a'), ...[0, 1].map((k) => now.pose(`crate-${k}`).position.x)].map((one, i) => (one - was[i]!) / 0.5) as [number, number, number];
     for (const speed of [ram, ...crates]) expect(Math.abs(speed / (0.1 / 2.2) - 1)).toBeLessThan(0.02);
     expect(0.2 * ram + crates[0] + crates[1]).toBeCloseTo(0.1, 4);
+    now.destroy();
+  });
+
+  it.each([1, 0.2])('is hit by two that share what goes with them, and is unsure of what comes of that: 1.1 kg at 0.5 m/s, and crates of 1 kg and %d kg', async (otherKg) => {
+    const { items, joints } = rams({}, { friction: 0 }, 0.02);
+    const weighs: Record<string, number> = { a: 0.05, b: 0.05, 'crate-0': 1, 'crate-1': otherKg };
+    const now = await play({
+      room: floor(0), items: [...items.map((item) => ({ ...item, massKg: weighs[item.id] })), block('more', [0, 0.05, 1], [0.04, 0.04, 0.04], { massKg: 1, friction: 0 })],
+      joints: [...joints, slide('more', { follows: { joint: 'a', ratio: 1 } })], events: [{ atS: 0, push: 'a', impulseNs: [0.55, 0, 0] }], expect: [{ joint: 'a', measure: 'endM', least: 0.01 }],
+    });
+    const places = () => [now.jointValue('a'), ...[0, 1].map((k) => now.pose(`crate-${k}`).position.x)];
+    until(now, 0.5);
+    const was = places();
+    until(now, 1);
+    const went = places().map((one, i) => (one - was[i]!) / 0.5);
+    // Nothing is won or lost of how hard they came, and not much more is left in it than if all went on together.
+    const all = [1.1, 1, otherKg];
+    expect(all.reduce((sum, kg, i) => sum + kg * went[i]!, 0)).toBeCloseTo(0.55, 3);
+    expect(all.reduce((sum, kg, i) => sum + kg * went[i]! ** 2, 0)).toBeLessThan((1.06 * 0.55 ** 2) / (1.1 + 1 + otherKg));
+    expect(now.report()).toMatchObject({ ok: false, expected: [{ status: 'UNSURE' }], warnings: ['A and B hit something at the same moment, and share what goes with them: how fast each thing goes on from there is not sure.'] });
+    now.destroy();
+  });
+
+  it('is hit once by an arm that its own crank carries', async () => {
+    const arm = { ...block('arm', [0.1, 0.05, 0], [0.1, 0.02, 0.02], { massKg: 0.02, friction: 0 }), shapes: [{ box: [0.1, 0.02, 0.02], atM: [0.05, 0, 0] }] };
+    const report = await run({
+      room: floor(0), items: [block('a', [0, 0.05, 0], [0.2, 0.02, 0.02], { massKg: 0.02, friction: 0 }), arm, block('crate', [0.14, 0.05, 0.12], [0.1, 0.1, 0.1], { friction: 0 })],
+      joints: [pivot('a', { axis: [0, -1, 0], motor: { mostNm: 2, speedDegS: 1080 } }), pivot('arm', { on: 'a', axis: [0, -1, 0], follows: { joint: 'a', ratio: 0.3 } })], durationS: 0.5,
+    });
+    expect(report.items.find(({ id }) => id === 'crate')!.maxMovedM).toBeGreaterThan(0.02);
+    expect(report.warnings ?? []).not.toContainEqual(expect.stringContaining('at the same moment'));
+  });
+
+  it.each([[0.1, 0, 0.1 / RACK_M], [0.3, 0, 0.3 / RACK_M], [0.6, 0.05, 5.1 * G]])('gives through its link what its motor does, and not what its own stop bears: %d N·m on a rack under 5 kg', async (mostNm, speed, effort) => {
+    const now = await play({
+      items: [block('a', [0.5, 0.5, 0], [0.05, 0.05, 0.05]), block('rack', [0, 0.3, 0], [0.1, 0.02, 0.1]), block('load', [0, 0.34, 0], [0.06, 0.06, 0.06], { massKg: 5 })],
+      joints: [pivot('a', { motor: { mostNm, speedDegS: 360 } }), slide('rack', { ...upright, limitsM: [0, 0.2], follows: { joint: 'a', perTurnM: 0.05 } })],
+    });
+    until(now, 1);
+    const was = now.jointValue('rack');
+    until(now, 2);
+    expect(now.jointValue('rack') - was).toBeCloseTo(speed, 4);
+    expect(jointOf(now.report(), 'rack').follows!.effort).toBeCloseTo(effort, 1);
+    now.destroy();
+  });
+
+  it('tells what a motor gives while a cam keeps its follower still', async () => {
+    const now = await play({ items: [block('a', [0.5, 0.5, 0], [0.05, 0.05, 0.05]), block('lift', [0, 0.3, 0], [0.1, 0.02, 0.1]), block('load', [0, 0.34, 0], [0.06, 0.06, 0.06])], joints: [pivot('a', { motor: { mostNm: 0.1, speedDegS: 180 } }), slide('lift', { ...upright, follows: { joint: 'a', cam: [[0, 0], [60, 0], [180, 0.02], [240, 0.02]] } })] });
+    until(now, 2, () => expect(jointOf(now.report()).motor!.effort).toBeGreaterThanOrEqual(0));
+    expect(jointOf(now.report()).motor!.peak).toBeGreaterThan(0.01);
     now.destroy();
   });
 
@@ -580,6 +660,26 @@ describe('a thing with a bounce', () => {
     expect(now.report()).toMatchObject({ ok: true });
     expect(now.report().warnings).toBeUndefined();
     now.destroy();
+  });
+
+  it.each([[0.1, 0, 0.024099], [0.02, 5, 0.02402]])('stays at its stop when it is hit right as it gets there: %d kg, with a spring of %d N/m behind it', async (massKg, nPerM, stopM) => {
+    // It goes by 1 mm in each part of a step, or faster and faster, and gets to its stop as the ball gets to it.
+    for (const aheadM of [0.09, 0.1002, 0.1038, 0.105]) {
+      const now = await play({
+        room: { sizeM: [6, 3, 6], floor: '#888888', walls: { back: '#ffffff' }, friction: 0 },
+        items: [{ id: 'plate', body: 'free', massKg, friction: 0, atM: [0, 0.1, 0], shapes: [{ box: [0.01, 0.16, 0.16] }] }, ball(0.05, 0, [-0.025 - aheadM, 0.02, 0])],
+        joints: [slide('plate', { limitsM: [-0.5, stopM], ...(nPerM && { spring: { nPerM, restM: 0.2, damping: 0 } }) })], events: [{ atS: 0, push: 'plate', impulseNs: [massKg * 0.24, 0, 0] }, { atS: 0, push: 'ball', impulseNs: [0.062, 0, 0] }],
+      });
+      let was = now.pose('ball').position.x;
+      until(now, 0.3, () => {
+        const is = now.pose('ball').position.x;
+        // It came at 1.24 m/s, and nothing here gives it any more.
+        expect(Math.abs(is - was) * 60).toBeLessThan(1.25);
+        was = is;
+      });
+      expect(now.jointValue('plate')).toBeCloseTo(stopM, 3);
+      now.destroy();
+    }
   });
 
   it('pushes away a plate that a spring holds up against its stop', async () => {

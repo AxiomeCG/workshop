@@ -135,6 +135,9 @@ Expect a failure when that is the point: a table that `tips-over`. A result near
 
 - something goes too fast to be followed: a spring that swings more than 20 times a second with a `damping` under 1, a cam that lifts in less than 0.05 s, what turns 30 times a second next to something, what hangs on something that is carried round more than 7 times a second, two things that fly by each other;
 - something on a joint was pushed more than 2 mm out of its place: what pushed it may have gone into it, or through it;
+- something with a `bounce` came back from a part that gives way on its joint: there, it comes back slower than it should. A part at its stop is as solid as the stop;
+- two parts that are linked hit loose things at the same moment, faster than 0.1 m/s: how fast each of these goes on from there may be far off;
+- something stood on a part that turns for so long that it crept more than 2 mm away from the axis;
 - a loop came more than 2 mm apart, or got stuck while it was going;
 - the play ends before the last event;
 - a line had its 10 m, and the file does not say `mostM`, or it had its 6,000 points.
@@ -189,3 +192,5 @@ A `cylinder` and a `cone` meet other things with 16 flat sides, and the results 
 Give parts and motors the weights and the efforts of real ones. What is ten times as heavy as a part on a joint, or more, pushes it aside at a hard hit, and may go through it: a box of 1 kg that fell by half a meter went through a plate of 50 g. A pen that pushes a crate of 1 kg swings in and out of it by some 3 mm when it weighs 20 g and its carriage too, and stays within 0.1 mm of it at 50 g on a carriage of 100 g. Once a part was pushed aside by more than 2 mm, the result is `UNSURE`.
 
 What falls or slides freely is some 2 ms ahead of the formula: by 6 mm after half a second down a slope of 37°. A spring that swings up to 20 times a second goes as far as it should to 4 %. Nothing turns more than 30 times a second next to a mechanism, or 7.5 times in a scene without joints, where the results do not say so: there, a ball with a radius of 3 cm never rolls faster than 1.4 m/s.
+
+What comes slower than 1 m/s does not bounce: after a fall of less than 10 cm, a thing may stay where it lands, whatever its `bounce`. What stands on something that turns creeps away from the axis: 10 cm from it, by 5 mm over half a turn in a second. In a scene without joints that is 5 cm, and the results do not say so.

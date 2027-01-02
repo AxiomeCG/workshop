@@ -22,7 +22,7 @@ export type Part = Place & {
   /** The farthest that what it met pushed it out of the place where its joints hold it, in meters, and the most turns it made in a second next to something when that was too fast for Box3D. */
   shoved: number; whirls: number;
 };
-/** What the things that were met gave it, in the last part of a step and in the one before. And what it is given to hold that, when several joints of a group bear something. */
+/** What the things that were met gave it, in the last part of a step and in the one before. And what it is given to hold that, when several joints of a group touch something. */
 export type Bears = { bore: [number, number]; holds: number };
 export type Axle = Bears & {
   joint: SceneJoint; kind: 'pivot' | 'slide'; item: Part; on: Part | null;
@@ -51,8 +51,10 @@ export type Axle = Bears & {
   hold: (firm: boolean) => void;
   /** Gives the joint of Box3D a speed to keep with some effort, and a way to go until it stops. Or takes them back. */
   lend: (what?: { speed: number; most: number; room: [number, number] }) => void;
-  /** Whether it has some effort to give there, the effort that took, all that its group could spare, and the share of it that it took. Then which way that helps, and whether it is held at a stop that its motor would take it away from, if it had more. */
-  lends: boolean; lent: () => number; spare: number; used: number; way: 1 | -1; rests: boolean;
+  /** Whether it has some effort to give there, the effort that took, all that its group could spare, and the share of it that it took. Then which way that helps, whether it is held at a stop that its motor would take it away from, if it had more, and whether others of its group touch something too. */
+  lends: boolean; lent: () => number; spare: number; used: number; way: 1 | -1; rests: boolean; shares: boolean;
+  /** For how many parts of a step more a hit counts as just now. */
+  struck: number;
   /** How fast it goes, when what holds it and its item go so. */
   along: (on: Motion, item: Motion) => number;
   /** How fast it goes in Box3D, how fast it is to go there at the end of this part of a step, how far off that it was then, and would have been without what it was lent, and whether it takes some effort: now, or a moment ago. */
@@ -198,7 +200,7 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
   let limited = false;
   let firm = false;
   const axle: Axle = {
-    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, way: 1, rests: false, due: 0, off: 0, pushed: 0, lends: false, needs: false, needed: false, bore: [0, 0], holds: 0, effort: 0, peak: 0, held: null,
+    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, way: 1, rests: false, shares: false, struck: 0, due: 0, off: 0, pushed: 0, lends: false, needs: false, needed: false, bore: [0, 0], holds: 0, effort: 0, peak: 0, held: null,
     told: 'pivot' in joint ? (joint.motor?.speedDegS ?? 0) * RAD : (joint.motor?.speedMS ?? 0),
     seat() {
       reach();
