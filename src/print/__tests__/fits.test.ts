@@ -169,12 +169,15 @@ describe('parts that have to touch', () => {
   });
 
   it('counts how far an edge is in an edge, and not how thick it is what both have', () => {
-    const lying = (turnDeg: number, y: number) => box(10, 10, 40, [-5, -5, -20]).rotateZ(Math.PI / 4).rotateY((turnDeg * Math.PI) / 180).translate(0, y / 1000, 0);
-    for (const turnDeg of [90, 35, 12]) {
-      for (const inMm of [0.03, 0.06, 0.08, 0.14, 0.4]) {
-        const answer = ask('touch', side('under', lying(0, 0)), side('over', lying(turnDeg, 10 * Math.SQRT2 - inMm)));
-        expect([turnDeg, inMm, answer]).toEqual([turnDeg, inMm, expect.objectContaining({ answer: inMm > 0.05 ? 'overlap' : 'good' })]);
-        if (inMm > 0.05 && inMm < 0.15) expect([turnDeg, inMm, answer.overlapMm]).toEqual([turnDeg, inMm, expect.closeTo(inMm, 2)]);
+    /** A ridge that goes up to there, so sharp. */
+    const ridge = (sharpDeg: number) => extrude([[0, 0], [-8 * Math.tan((sharpDeg * Math.PI) / 360), -8], [8 * Math.tan((sharpDeg * Math.PI) / 360), -8]], 40, -20);
+    for (const sharpDeg of [90, 60, 30, 20]) {
+      for (const turnDeg of [90, 35, 12]) {
+        for (const inMm of [0.03, 0.06, 0.14, 0.17, 0.4]) {
+          const over = ridge(sharpDeg).rotateZ(Math.PI).rotateY((turnDeg * Math.PI) / 180).translate(0, -inMm / 1000, 0);
+          const { answer, overlapMm } = ask('touch', side('under', ridge(sharpDeg)), side('over', over));
+          expect([sharpDeg, turnDeg, inMm, answer, overlapMm]).toEqual([sharpDeg, turnDeg, inMm, ...(inMm > 0.05 ? ['overlap', expect.closeTo(inMm, 2)] : ['good', overlapMm])]);
+        }
       }
     }
   });

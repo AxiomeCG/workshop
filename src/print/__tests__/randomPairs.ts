@@ -175,11 +175,12 @@ const ROUND = 24;
 const turnOf = (chance: Chance): Quaternion => new Quaternion(...([0, 1, 2, 3].map(() => chance() * 2 - 1) as [number, number, number, number])).normalize();
 const wayOf = (chance: Chance): Vector3 => new Vector3(0, 0, 1).applyQuaternion(turnOf(chance));
 const among = <T>(chance: Chance, all: readonly T[]): T => all[Math.floor(chance() * all.length)]!;
-/** Corners on an oval, at any place or all as far from each other. */
+/** Corners on an oval, at any place or all as far from each other. Some are thin, with a sharp edge up and down. */
 function outlineOf(chance: Chance, sides: number): [number, number][] {
-  const [wide, tall, first] = [3 + chance() * 3, 3 + chance() * 3, chance() * 2 * Math.PI];
-  const isEven = chance() < 0.5;
-  const shares = Array.from({ length: sides }, () => (isEven ? 1 : 0.4 + chance()));
+  const isThin = chance() < 0.3;
+  const [wide, tall, first] = isThin ? [0.8 + chance() * 1.2, 4 + chance() * 2, Math.PI / 2 - (2 * Math.PI) / sides] : [3 + chance() * 3, 3 + chance() * 3, chance() * 2 * Math.PI];
+  const isEven = !isThin && chance() < 0.5;
+  const shares = Array.from({ length: sides }, () => (isEven || isThin ? 1 : 0.4 + chance()));
   const sum = shares.reduce((a, b) => a + b, 0);
   let angle = first;
   return shares.map((share) => {
@@ -207,7 +208,7 @@ function loose(chance: Chance, isCrossed: boolean): Draw {
   // Across each other by no less than 12°, so that they do pass each other within their length.
   const turns = isCrossed ? [new Quaternion(), new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0.21 + chance() * (Math.PI - 0.42))] : [turnOf(chance), turnOf(chance)];
   const [a, b] = turns.map((turn) => turned(block(), turn)) as [Block, Block];
-  const wanted = kind === 'touch' ? among(chance, [-1.2, -0.3, -0.15, -0.08, -0.03, 0, 0.02, 0.04, 0.07, 0.2, 0.6]) : roomFor(chance, kind);
+  const wanted = kind === 'touch' ? among(chance, [-1.2, -0.3, -0.2, -0.12, -0.08, -0.03, 0, 0.02, 0.04, 0.07, 0.2, 0.6]) : roomFor(chance, kind);
   if (kind !== 'touch' && wanted < -0.04) return null;
   const { block: other, way } = setApart(a, b, isCrossed ? new Vector3(0, 1, 0) : wayOf(chance), wanted);
   const gapMm = apart(a, other).mm;
