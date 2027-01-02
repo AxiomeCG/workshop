@@ -168,6 +168,18 @@ describe('parts that have to touch', () => {
     expect(ask('touch', bar, bracket, { atM: [0.04, 0.06, 0.005] })).toMatchObject({ answer: 'out-of-reach', gapMm: null });
   });
 
+  it('is not in a wall that it only passes below, over the floor of another body', () => {
+    // A tip 0.004 mm over a floor that leans by 6°, and 0.09 mm past a wall that ends right above it: straight back from the tip is the floor, and not the wall.
+    const tip = extrude([[5.09, 0], [-5, 3], [-5, 1.3]], 10, -5);
+    const floor = box(40, 5, 40, [-20, -5, -20]).rotateZ((-6 * Math.PI) / 180).translate(0.00509, -0.000004, 0);
+    for (const wall of [box(5, 10, 20, [5, 0.1, -10]), box(5, 10, 20, [5, 0.06, -10])]) {
+      for (const turn of [0, 1, 2]) {
+        const sides = [tip, together(floor, wall)].map((mesh, i) => side(['tip', 'rest'][i]!, mesh.clone().rotateX(turn).rotateY(turn * 0.7))) as [PairSide, PairSide];
+        expect([turn, ask('touch', ...sides)]).toEqual([turn, expect.objectContaining({ answer: 'good', gapMm: expect.closeTo(0.004, 3) })]);
+      }
+    }
+  });
+
   it('counts how far an edge is in an edge, and not how thick it is what both have', () => {
     /** A ridge that goes up to there, so sharp. */
     const ridge = (sharpDeg: number) => extrude([[0, 0], [-8 * Math.tan((sharpDeg * Math.PI) / 360), -8], [8 * Math.tan((sharpDeg * Math.PI) / 360), -8]], 40, -20);

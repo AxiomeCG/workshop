@@ -282,6 +282,8 @@ function tilted(chance: Chance): Draw {
   const blocks = ways.map((_, i) => bar([corner(i - 1, 0), corner(i - 1, 5), corner(i, 5), corner(i, 0)], 2 * tall));
   const at = new Vector3(least.at.x, least.at.y, 0);
   const drawn = moved(a, at.addScaledVector(new Vector3(chance() - 0.5, chance() - 0.5, 0), Math.max(0, roomMm) * 0.8));
+  // Aside, it may be drawn deeper in a wall than what is left alone.
+  if (walls.some(({ way, mm }) => mm + farthest(a, way) - farthest(drawn, way) < -0.04)) return null;
   return { blocks: [[drawn], blocks], kind, made, answer: saidOf(kind, roomMm, true), gapMm: null };
 }
 
