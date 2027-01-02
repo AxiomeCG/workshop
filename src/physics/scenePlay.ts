@@ -157,6 +157,8 @@ const FLOOR = 'floor';
 const vec = ([x, y, z]: readonly number[]): Vec => ({ x: x!, y: y!, z: z! });
 const triple = ({ x, y, z }: Vec): [number, number, number] => [x, y, z];
 const rounded = (value: number, digits = 2): number => Number(value.toFixed(digits)) + 0;
+/** What a motor or a link gives. A small motor has very little of it: four digits that count, and not four after the point. */
+const roundedEffort = (value: number): number => (Math.abs(value) < 1 ? rounded(Number(value.toPrecision(4)), 9) : rounded(value, 4));
 
 /** The speed that takes a thing over a height and down to another place, without air. */
 export function launchSpeed(from: Vec, to: Vec, overM: number): Vec {
@@ -672,7 +674,7 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
       const far = (value: number) => (turns ? `${rounded(value, 1)}°` : lengthIn({}, value).measured);
       return {
         label: one.label ?? `${name} stalls`, status: stalls ? 'PASS' : 'FAIL', source: 'physics', wanted: `over the last half second, its motor gives its ${most}${force} and does not move it`,
-        measured: asked === 0 ? 'its motor is told to stand still at the end' : `${rounded(effort, 4)}${force} of ${most}, and it went ${far(went)} of the ${far(toGo)} that it was told to go`,
+        measured: asked === 0 ? 'its motor is told to stand still at the end' : `${roundedEffort(effort)}${force} of ${most}, and it went ${far(went)} of the ${far(toGo)} that it was told to go`,
       };
     }
     const travel = one.measure === 'travelDeg' || one.measure === 'travelM';
@@ -848,11 +850,11 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
 
 function roundedJoint({ motor, follows, ...joint }: JointResult): JointResult {
   const digits = joint.unit === 'degrees' ? 2 : 5;
-  const [far, force] = [(value: number) => rounded(value, digits), (value: number) => rounded(value, 4)];
+  const far = (value: number) => rounded(value, digits);
   return {
     ...joint, end: far(joint.end), lowest: far(joint.lowest), highest: far(joint.highest), ...(joint.apartM !== undefined && { apartM: rounded(joint.apartM, 5) }),
-    ...(motor && { motor: { effort: force(motor.effort), peak: force(motor.peak), most: motor.most, told: far(motor.told), speed: far(motor.speed) } }),
-    ...(follows && { follows: { ...follows, effort: force(follows.effort) } }),
+    ...(motor && { motor: { effort: roundedEffort(motor.effort), peak: roundedEffort(motor.peak), most: motor.most, told: far(motor.told), speed: far(motor.speed) } }),
+    ...(follows && { follows: { ...follows, effort: roundedEffort(follows.effort) } }),
   };
 }
 

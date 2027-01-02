@@ -67,7 +67,9 @@ describe('what turns and slides', () => {
     const lifted = await run({ items: [cube(), cube('b', [0.1, 1, 0])], joints: [pivot('a', { motor: { mostNm: 0.1, speedDegS: 90 } }), slide('b', { ...upright, spring: { nPerM: 100, damping: 0 }, follows: { joint: 'a', cam: CAM } })] });
     expect(jointOf(lifted, 'b').end).toBeCloseTo(0.01, 4);
     expect(jointOf(lifted, 'b').follows!.effort).toBeCloseTo(0.1 * G + 1, 2);
-    expect(jointOf(lifted).motor!.effort).toBeCloseTo(((0.1 * G + 1) * 0.03) / Math.PI, 4);
+    // What the motor gives is that of the last part of a step, when the spring was not quite as tight yet.
+    const slope = 0.03 / Math.PI;
+    expect(Math.abs(jointOf(lifted).motor!.effort - (0.1 * G + 1) * slope)).toBeLessThan(100 * (slope * 90 * RAD * PART_S) * slope + 1e-6);
 
     const rubbed = await run({ items: [cube()], joints: [slide('a', { frictionN: 0.8, motor: { mostN: 5, speedMS: 0.2 } })] });
     expect(jointOf(rubbed).end).toBeCloseTo(0.2, 3);
@@ -139,6 +141,15 @@ describe('a motor that is stopped', () => {
     const report = await run({ items: [cube()], joints: [pivot('a', { limitsDeg: [-30, 0], motor: { mostNm: 0.1, speedDegS } })], expect: [stalls] });
     expect(jointOf(report)).toMatchObject({ end: 0, motor: { effort: 0.1, peak: 0.1, speed: 0 } });
     expect(statuses(report)).toEqual(['PASS']);
+  });
+
+  it('says what a small motor gives, and not that it gives nothing or too much', async () => {
+    for (const [mostNm, ratio, linked] of [[0.00127, -2, 0.000635], [0.00004, -2, 0.00002]] as const) {
+      const report = await run({ items: [cube('a', [0, 1, 0], { massKg: 0.001 }), cube('b', [0.1, 1, 0], { massKg: 0.001 })], joints: [pivot('a', { motor: { mostNm, speedDegS: 20 } }), pivot('b', { limitsDeg: [-3, 0], follows: { joint: 'a', ratio } })], expect: [stalls] });
+      expect(jointOf(report).motor).toMatchObject({ effort: mostNm, peak: mostNm });
+      expect(jointOf(report, 'b').follows!.effort).toBe(linked);
+      expect(report.expected[0]).toMatchObject({ status: 'PASS', measured: `${mostNm} N·m of ${mostNm}, and it went 0° of the 10° that it was told to go` });
+    }
   });
 
   it('goes from one stop to the other, however slowly, and gives all it has at both', async () => {
