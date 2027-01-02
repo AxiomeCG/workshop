@@ -23,6 +23,7 @@ export type Part = Place & {
   shoved: number; whirls: number;
   /** How far what it bears is in it, in meters: in the last parts of a step, and the farthest that it was for that long. Then what it bore there, in newtons. */
   sinks: number[]; sunk: number; bearsN: number;
+  seen: { place?: Place; motion?: Motion };
 };
 /** What the things that were met gave it, in the last part of a step and in the one before. And what it is given to hold that, when several joints of a group touch something. */
 export type Bears = { bore: [number, number]; holds: number };
@@ -85,7 +86,7 @@ export function createPart(id: string, { name, body }: Found, moved: NonNullable
   const { at: place, turn } = placeOf(body);
   const { massKg, upright, held, weigh: heavier } = moved === 'alone' ? { massKg: 0, upright: false, held: () => true, weigh: () => {} } : moved;
   const part: Part = {
-    id, name, body, massKg, upright, fast: false, waits: false, jumps: false, shoved: 0, whirls: 0, sinks: [], sunk: 0, bearsN: 0, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
+    id, name, body, massKg, upright, fast: false, waits: false, jumps: false, shoved: 0, whirls: 0, sinks: [], sunk: 0, bearsN: 0, seen: {}, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
     center: new Vector3().copy(body.getWorldCenterOfMass()).sub(place).applyQuaternion(turn.clone().invert()), inertia: moved === 'alone' ? new Matrix3().set(0, 0, 0, 0, 0, 0, 0, 0, 0) : inertiaOf(body, held()),
   };
   // Its weight is given to it here.
@@ -94,6 +95,9 @@ export function createPart(id: string, { name, body }: Found, moved: NonNullable
   return part;
 }
 
+/** Where Box3D has a part, and how fast it goes there. It is asked once, until `seen` is empty again. */
+export const seenAt = (part: Part): Place => (part.seen.place ??= placeOf(part.body));
+export const seenGoing = (part: Part): Motion => (part.seen.motion ??= motionOf(part.body));
 export const middleOf = ({ center }: Part, { at: place, turn }: Place): Vector3 => center.clone().applyQuaternion(turn).add(place);
 /** Where the middle of a part is now, and how it resists to being turned there. */
 export function weigh(part: Part): void {
@@ -229,9 +233,9 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
       axle.value = value;
       return apart;
     },
-    gives: () => between(placeOf(a), placeOf(b)).apart,
+    gives: () => between(on ? seenAt(on) : fixed, seenAt(item)).apart,
     along: (from, to) => (turns ? axle.axis.dot(to.spin) - axle.axis.dot(from.spin) : axle.axis.dot(to.go) - axle.axis.dot(on ? at(from, item.middle.clone().sub(on.middle)).go : from.go)),
-    goes: () => axle.along(on ? motionOf(a) : NONE, motionOf(b)),
+    goes: () => axle.along(on ? seenGoing(on) : NONE, seenGoing(item)),
     hold(all) {
       if (all !== firm) for (const by of holds) by(all ? HOLDS.on : HOLDS.off);
       firm = all;
