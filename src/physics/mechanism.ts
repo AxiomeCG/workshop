@@ -591,7 +591,14 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       free.forEach((one, i) => one.motion && (given[i]! -= one.holds = sharing.has(near.get(one.part)!) ? -keepsOn(one) : 0));
       end = plus(speeds, times(gains, given, free.length));
       for (const push of pushes) Object.assign(push, push.aim(seconds), { by: 0 });
-      end = answered(pushes, end);
+      // What a group presses on can hold it back with all that it bore, each joint with its share. It stops it then, and never throws it back, as a weight would.
+      const pressing = [...new Set(tied.values())].flatMap((group) => {
+        const ones = tree.filter((axle) => group.has(axle) && moves(axle)).map((axle) => ({ axle, more: boreMore(axle) })).filter(({ more }) => more !== 0);
+        const most = ones.reduce((all, { axle, more }) => all + more * ratio(axle, ones[0]!.axle), 0);
+        return most === 0 ? [] : [{ ones, all: most, axle: ones[0]!.axle, by: 0, goal: 0, least: Math.min(0, most), most: Math.max(0, most) }];
+      });
+      end = answered([...pushes, ...pressing], end);
+      for (const { ones, all, by } of pressing) for (const { axle, more } of ones) axle.holds -= more * (by / all);
 
       for (const axle of tree) {
         axle.solid = meets.has(axle) && isSolid(axle, seconds);
@@ -762,12 +769,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       speeds = speeds.map((one, i) => one * rights.get(near.get(free[i]!.part)!)!);
       for (const part of moving) {
         const [axle, on] = [hangs.get(part), touching.get(part)];
-        if (!axle || !on || !part.loose()) {
-          part.sinks = [];
-          continue;
-        }
-        const firm = part.massKg * part.heavier * (CONTACT.swings * (on.length > 0 ? 1 : 2)) ** 2;
-        part.sinks = [loadOn(axle) / firm, ...part.sinks].slice(0, CONTACT.lasts);
+        const firm = part.massKg * part.heavier * (CONTACT.swings * (on?.length === 0 ? 2 : 1)) ** 2;
+        part.sinks = [axle && on && part.loose() ? loadOn(axle) / firm : 0, ...part.sinks].slice(0, CONTACT.lasts);
         const sinks = part.sinks.length < CONTACT.lasts ? 0 : Math.min(...part.sinks);
         if (sinks > part.sunk) Object.assign(part, { sunk: sinks, bearsN: sinks * firm });
       }
@@ -864,12 +867,13 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
 /** Whether neither of two joints moves the item of the other one. */
 const besides = (one: Axle, other: Axle): boolean => !one.parts.has(other.item) && !other.parts.has(one.item);
 const boreOf = ({ bore: [now, before] }: Bears): number => Math.max(Math.abs(now), Math.abs(before));
-/** What a joint bears: what it met in both of the last two parts of a step, or was given to hold and still meets. A hit is over in one. But one that presses on something bears all that it did with some help. */
-const keepsOn = ({ bore: [now, before], holds, presses }: Bears): number => {
-  if (presses) return before;
+/** What a joint bears: what it met in both of the last two parts of a step, or was given to hold and still meets. A hit is over in one. */
+const keepsOn = ({ bore: [now, before], holds }: Bears): number => {
   const both = (one: number, other: number) => (one * other > 0 ? Math.min(Math.abs(one), Math.abs(other)) : 0);
   return Math.sign(now) * Math.max(both(now, before), both(now, -holds));
 };
+/** How much more one that presses on something bore when it had some help, a part of a step before the last one. */
+const boreMore = ({ bore: [, before], holds, presses }: Axle): number => (presses && before * (before + holds) > 0 ? before + holds : 0);
 /** A cam keeps its follower still at its top and at its bottom. */
 const moves = (axle: Axle): boolean => axle.eases * ofOne(axle, axle.item) > SETTLED;
 const mostOf = (joint: SceneJoint): number => ('pivot' in joint ? joint.motor?.mostNm : joint.motor?.mostN) ?? 0;

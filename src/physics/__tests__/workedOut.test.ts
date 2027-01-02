@@ -471,8 +471,8 @@ describe('what holds, lifts or presses something', () => {
     };
     const weak = await push(9.3);
     expect(weak).toMatchObject({ motor: { effort: 9.3, speed: 0 }, stalls: 'PASS' });
-    // They give way a little as the rams get to them, and then stand still.
-    expect(Math.abs(weak.beganM)).toBeLessThan(5e-4);
+    // They give way by a hair as the rams get to them, and then stand still.
+    expect(Math.abs(weak.beganM)).toBeLessThan(1e-4);
     expect(weak.wentM).toBeCloseTo(0, 6);
     expect(weak.link).toBeCloseTo(4.65, 2);
     const strong = await push(10.4);
@@ -686,6 +686,21 @@ describe('what holds, lifts or presses something', () => {
     expect(jointOf(now.report()).motor!.effort / mostN).toBeCloseTo(1, 1);
     const inItM = mostN / 2 / kg / (2 * Math.PI * 240) ** 2 / (crateKg ? 1 : 4);
     expect(Math.abs(now.jointValue('a') - 0.01 - inItM)).toBeLessThan(0.1 * inItM + 1e-5);
+    now.destroy();
+  });
+
+  it('stays where it is when its jaws press on a crate, also with much friction in their slides, which holds and does not push', async () => {
+    const jaw = (id: string, x: number) => block(id, [x, 0.03, 0], [0.02, 0.02, 0.02], { massKg: 0.05 });
+    const now = await play({
+      items: [jaw('a', -0.05), jaw('b', 0.05), block('crate', [0, 0.03, 0], [0.06, 0.06, 0.06], { massKg: 1 })],
+      joints: [slide('a', { motor: { mostN: 100, speedMS: 0.02 }, frictionN: 30 }), slide('b', { follows: { joint: 'a', ratio: -1 }, frictionN: 30 })],
+    });
+    until(now, 0.7);
+    const was = now.jointValue('a');
+    until(now, 2.7, () => {
+      expect(Math.abs(now.jointValue('a') - was)).toBeLessThan(2e-5);
+      expect(jointOf(now.report()).motor!.effort).toBeCloseTo(100, 0);
+    });
     now.destroy();
   });
 
@@ -1067,6 +1082,9 @@ describe('what was not worked out as it was asked for', () => {
     const fixed = await warned(ram(0.01, 100, { body: 'fixed', massKg: undefined }));
     expect([fixed.statuses, light(fixed.warnings)]).toEqual([['PASS'], [bears('Ram', 10, 100, true, 1 / 4)]]);
     expect(await warned(ram(0.05, 20))).toMatchObject({ statuses: ['PASS'], warnings: undefined });
+    // A crate that it drives on takes all of 40 N for a moment, and 1.8 N from there on.
+    const driven = ram(0.01, 40, { massKg: 0.3, friction: 0.6 });
+    expect(await warned({ ...driven, joints: [slide('ram', { motor: { mostN: 40, speedMS: 0.5 } })], durationS: 0.5 })).toMatchObject({ statuses: ['PASS'], warnings: undefined });
     // With 1 kg that goes with it, it is not light any more.
     const { items, joints, expect: wanted } = ram(0.01, 100);
     expect(await warned({ items: [...items, cube('more', [0, 0.05, 1], { massKg: 1 })], joints: [...joints, slide('more', { follows: { joint: 'ram', ratio: 1 } })], expect: wanted })).toMatchObject({ statuses: ['PASS'], warnings: undefined });

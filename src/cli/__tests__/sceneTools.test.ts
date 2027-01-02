@@ -104,6 +104,15 @@ describe('the scenes of the repository', () => {
     expect(report.joints![1]!.end).toBeCloseTo(report.joints![0]!.end / 2, 1);
     expect(statuses(await changed('two-gears', (scene) => (scene.events = [])))[0]).toBe('FAIL');
   }, 30_000);
+
+  it.each([
+    ['comes a little earlier', (scene: any) => (scene.events[0].atS = 2.9)],
+    ['meets twice the motor', (scene: any) => (joint(scene, 'small').motor.mostNm = 0.3)],
+  ])('has two gears that the cube stops as well when it %s', async (_, change) => {
+    const report = await changed('two-gears', change);
+    expect(statuses(report)).toEqual(['PASS', 'PASS', 'PASS']);
+    expect(report.warnings).toBeUndefined();
+  }, 30_000);
 });
 
 describe('docs/scenes.md', () => {
