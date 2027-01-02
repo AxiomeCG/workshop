@@ -687,6 +687,20 @@ describe('which of the two goes around the other', () => {
     }
   });
 
+  it('is not stopped aside where a face of the plate has a sharp corner', () => {
+    // Three pegs of three sides: between the holes the plate has long thin triangles, and right at their corners two edges of these are nearly in one place.
+    const corners = (size: number, i: number) => [0.5, 1.5, 2.5].map((third) => (third / 3) * 2 * Math.PI + 0.9135541).map((way): [number, number] => [i * 32.64635 + 2 * size * Math.cos(way), (i % 2) * 1.37 + 2 * size * Math.sin(way)]);
+    for (const inMm of [0.0407, 0.049]) {
+      const pegs = together(...[0, 1, 2].map((i) => extrude(corners(6.66225, i), 22.65, -2.5)), box(102, 30, 4, [-18, -15, 20.15]));
+      const plate = cutThrough([[-26.3232, -25], [91.6159, -25], [91.6159, 25.3], [-26.3232, 25.1]], [0, 1, 2].map((i) => corners(6.66225 - inMm, i)), 5.8722, -2.9361);
+      for (const time of [0, 1, 2, 3, 4, 5]) {
+        const turn = new Quaternion().setFromAxisAngle(new Vector3(1, time * 0.3, 0.2).normalize(), time * 0.7);
+        const [a, b] = [pegs, plate].map((mesh) => side(mesh === pegs ? 'pegs' : 'plate', mesh.clone().applyQuaternion(turn), { up: new Vector3(0, 0, 1).applyQuaternion(turn) })) as [PairSide, PairSide];
+        expect([inMm, time, ask('press', a, b)]).toEqual([inMm, time, expect.objectContaining({ answer: 'good', gapMm: expect.closeTo(-inMm, 3) })]);
+      }
+    }
+  });
+
   it('goes by what is near, and not by what passes over it farther away', () => {
     // Three sides of a pin are pressed by 0.017, and its bar is 2 mm over the plate.
     const [pins, plate] = pinned(3, -0.017);
