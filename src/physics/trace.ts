@@ -45,10 +45,10 @@ type Seen = { body: Body; place: () => Pose };
 export function createInk(trace: SceneTrace, by: Seen, on: Seen, surface: readonly Shape[]): Ink {
   const { atM = [0, 0, 0], mostM = LENGTH_M, wanted = [] } = trace;
   /** A point of the world, as seen from a body. */
-  const from = ({ body }: Seen, point: Vec) => at3(point).sub(at3(body.getPosition())).applyQuaternion(new Quaternion().copy(body.getRotation() as Quaternion).invert());
-  const middle = from(by, by.body.getWorldCenterOfMass());
+  const seenFrom = ({ body }: Seen, point: Vec) => at3(point).sub(at3(body.getPosition())).applyQuaternion(new Quaternion().copy(body.getRotation() as Quaternion).invert());
+  const middle = seenFrom(by, by.body.getWorldCenterOfMass());
   /** The body of the floor has its middle under it. */
-  const origin = from(on, on.place().position);
+  const origin = seenFrom(on, on.place().position);
   const points: InkPoint[] = [];
   /** The length up to the last point but one, which stays. */
   let sureM = 0;
@@ -61,6 +61,8 @@ export function createInk(trace: SceneTrace, by: Seen, on: Seen, surface: readon
   const full = () => lengthM() >= mostM - 1e-9 || points.length >= MOST_POINTS;
   /** Its point went on when it was full. */
   let wentOn = false;
+  /** How far off it is, as long as nothing was drawn since. */
+  let off: number | null = null;
   /** As far on the way from one point to the next as there is length left. */
   const asFar = (start: Vector3, end: Vector3): Vector3 => {
     const [far, left] = [start.distanceTo(end), mostM - sureM];
@@ -109,6 +111,7 @@ export function createInk(trace: SceneTrace, by: Seen, on: Seen, surface: readon
       return trace.mostM === undefined ? `a line ends after ${LENGTH_M} m unless it has its \`mostM\`, and nothing that its point did later is in it` : null;
     },
     draw() {
+      off = null;
       const end = () => {
         sureM += live();
         drawing = false;
@@ -137,32 +140,47 @@ export function createInk(trace: SceneTrace, by: Seen, on: Seen, surface: readon
       between.push(at);
     },
     offM() {
-      if (points.length === 0 || wanted.length === 0) return null;
+      if (points.length === 0 || wanted.length === 0 || off !== null) return off;
       const [drawn, asked] = [lines(), wanted.map((line) => line.map((point: Vec3) => new Vector3(...point)))];
-      return Math.max(farthest(drawn, asked), farthest(asked, drawn));
+      return (off = Math.max(farthest(drawn, asked), farthest(asked, drawn)));
     },
   };
 }
 
 /** How far some lines go from others at most. */
 export function farthest(from: readonly (readonly Vector3[])[], to: readonly (readonly Vector3[])[]): number {
-  const pieces = to.flatMap((line) => (line.length === 1 ? [new Line3(line[0], line[0])] : line.slice(1).map((end, i) => new Line3(line[i], end))));
+  const all = to.flatMap((line) => (line.length === 1 ? [new Line3(line[0], line[0])] : line.slice(1).map((end, i) => new Line3(line[i], end))));
   const near = new Vector3();
   let most = 0;
-  const look = (at: Vector3) => {
-    const offs = Float64Array.from(pieces, (piece) => piece.closestPointToPoint(at, true, near).distanceTo(at));
+  /** How far a place is from each of some pieces. The nearest one counts. */
+  const look = (at: Vector3, pieces: readonly Line3[]): number[] => {
+    const offs = pieces.map((piece) => piece.closestPointToPoint(at, true, near).distanceTo(at));
     most = Math.max(most, offs.reduce((least, one) => Math.min(least, one), Infinity));
-    return { at, offs };
+    return offs;
   };
-  type Looked = ReturnType<typeof look>;
-  /** Going straight, one is never farther from a straight piece than at one of the two ends of the way. So one looks in between only where that leaves room for more. */
-  const between = (a: Looked, b: Looked) => {
-    const room = a.offs.reduce((least, one, i) => Math.min(least, Math.max(one, b.offs[i]!)), Infinity);
-    if (room <= most + OFF_M || a.at.distanceTo(b.at) < OFF_M) return;
-    const middle = look(a.at.clone().lerp(b.at, 0.5));
-    between(a, middle);
-    between(middle, b);
+  /**
+   * Going straight, one is never farther from a straight piece than at one of the two ends of the way: one looks in between only where that
+   * leaves room for more. And a piece that is farther than this room from one end, by more than the way is long, is nowhere the nearest.
+   */
+  const between = (a: Vector3, b: Vector3, offA: number[], offB: number[], pieces: readonly Line3[]) => {
+    const ends = offA.map((one, i) => Math.max(one, offB[i]!));
+    const room = ends.reduce((least, one) => Math.min(least, one), Infinity);
+    const wayM = a.distanceTo(b);
+    if (room <= most + OFF_M || wayM < OFF_M) return;
+    const kept = ends.flatMap((one, i) => (one - wayM <= room ? [i] : []));
+    const middle = a.clone().lerp(b, 0.5);
+    const some = kept.map((i) => pieces[i]!);
+    const off = look(middle, some);
+    between(a, middle, kept.map((i) => offA[i]!), off, some);
+    between(middle, b, off, kept.map((i) => offB[i]!), some);
   };
-  for (const line of from) line.map(look).forEach((one, i, all) => i > 0 && between(all[i - 1]!, one));
+  for (const line of from) {
+    let before = look(line[0]!, all);
+    for (const [i, at] of line.slice(1).entries()) {
+      const now = look(at, all);
+      between(line[i]!, at, before, now, all);
+      before = now;
+    }
+  }
   return most;
 }

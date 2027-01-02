@@ -53,8 +53,17 @@ const HAND = { perS: 20, fastest: { pivot: 1440 * RAD, slide: 1 }, mostN: 20 };
 const SPRING_DAMPING = 0.1;
 /** Box3D lets nothing turn farther than this in one of its steps, in radians, nor go faster than this, in meters for a second. What is this near to it may be held back. */
 export const FASTEST = { turn: Math.PI / 4, goMS: 400, nearly: 0.9 };
-/** What is faster than the parts of a step can follow: how often a spring may swing in a second for its swings to be right to 4 %. How far off what a cam gives at the start of one its follower may end, as a share of all its way: more, and it would be over a rise before that costs anything. How far what carries the parts may turn in one. Then the share of a speed that may be taken away to keep things from winning some. */
-const FOLLOWS = { swings: 20, cam: 0.02, carried: 0.2, slowed: 0.01 };
+/** What is faster than this cannot be followed from one part of a step to the next. */
+const FOLLOWS = {
+  /** How often a spring swings in a second: up to there, its swings are right to 4 %. */
+  swings: 20,
+  /** How far from where its slope says a cam takes its follower, as a share of all its way. Any farther, and it would be over a rise before that costs anything. */
+  cam: 0.02,
+  /** How far what carries the parts turns, in radians. */
+  carried: 0.2,
+  /** The share of a speed that was taken away in all, to keep things from winning some. */
+  slowed: 0.01,
+};
 /** What goes farther than this in a part of a step may be past something before that is felt. Box3D stops it in front of that: then it goes less than this share of its way. */
 export const JUMPS = { m: 0.005, share: 0.95 };
 /** A joint whose halves come farther apart than this has a load that it cannot take: what it does then says little. */
@@ -441,7 +450,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       unbalanced++;
       return now;
     }
-    return acting.reduce((sum, push, i) => plus(sum, push.axle.answer, (push.by = found[i]!)), from);
+    return acting.reduce((speeds, push, i) => plus(speeds, push.axle.answer, (push.by = found[i]!)), from);
   };
   /** Nothing goes past a stop, whatever it met. Out of how far the free ways go, or how fast they do once they are as far as `gone`. */
   const stopped = (from: Float64Array, { gone, seconds }: { gone?: Float64Array; seconds: number }): Float64Array =>
@@ -581,9 +590,9 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       // What Box3D stopped in front of something waits there, with all that goes with it, and meets that in the next part of a step.
       for (const part of moving) {
         const by = part.fast && part.loose() && !touched.has(part) ? within(share(part), 0, 1) : 1;
-        const before = part.waits;
-        part.waits = by < JUMPS.share && !before;
-        part.jumps ||= by < JUMPS.share && before;
+        const waited = part.waits;
+        part.waits = by < JUMPS.share && !waited;
+        part.jumps ||= by < JUMPS.share && waited;
         if (part.waits) far = far.map((one, i) => (near.get(free[i]!.part) === near.get(part) ? one * by : one));
       }
       // Half way each time, or two that want it all would take it in turns.

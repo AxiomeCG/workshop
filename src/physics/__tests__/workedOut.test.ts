@@ -3,7 +3,7 @@
  * Mechanisms whose answers were worked out by hand, with the formulas of a textbook, before they were played. What a scene says
  * of itself is only as good as this: `PASS` is for what really holds, with the values that its author gave.
  */
-import { Quaternion, Vector3 } from 'three';
+import { Line3, Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { camCurve } from '../../model/camCurve';
 import { buildScene } from '../../model/loadScene';
@@ -12,6 +12,7 @@ import { easeInOutCubic } from '../../model/stepAnimation';
 import { loadBox3D } from '../box3dWorld';
 import { balanced } from '../motion';
 import { createScenePlay, runScene, type ScenePlay, type SceneReport } from '../scenePlay';
+import { farthest } from '../trace';
 
 const G = 9.81;
 const RAD = Math.PI / 180;
@@ -454,6 +455,31 @@ describe('a line', () => {
     until(now, 1);
     for (const { at } of now.ink('ink')) expect(Math.abs(at.y)).toBeLessThan(1e-6);
     now.destroy();
+  });
+
+  it('is as far from another one as the worst of all its places, also between its points', () => {
+    let state = 1;
+    const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    const lines = () => Array.from({ length: 1 + Math.floor(random() * 3) }, () => Array.from({ length: 1 + Math.floor(random() * 9) }, () => new Vector3(random() / 10, random() / 100, random() / 10)));
+    const places = 300;
+    for (let seed = 0; seed < 60; seed++) {
+      const [from, to] = [lines(), lines()];
+      const pieces = to.flatMap((line) => line.map((end, i) => new Line3(line[Math.max(0, i - 1)], end)));
+      let [seen, longest] = [0, 0];
+      for (const line of from) {
+        line.forEach((end, i) => {
+          const start = line[Math.max(0, i - 1)]!;
+          longest = Math.max(longest, start.distanceTo(end));
+          for (let k = 0; k <= places; k++) {
+            const at = start.clone().lerp(end, k / places);
+            seen = Math.max(seen, Math.min(...pieces.map((piece) => piece.closestPointToPoint(at, true, new Vector3()).distanceTo(at))));
+          }
+        });
+      }
+      const off = farthest(from, to);
+      expect(off, `${seed}`).toBeGreaterThan(seen - 2e-6);
+      expect(off, `${seed}`).toBeLessThan(seen + longest / places / 2 + 1e-9);
+    }
   });
 
   it('goes round with the disc that turns under it', async () => {
