@@ -205,6 +205,13 @@ describe('no test piece', () => {
     // Two bars across each other, whole and cut.
     const bars = (long: number) => together(box(10, 16, long, [-5, -8, -long / 2]), box(long, 16, 10, [-long / 2, -8, -5]));
     for (const long of [20, 60]) expect([long, why(bars(long), [0, 0, 0], 30)]).toEqual([long, refused]);
+    // No corner is in the other one where an edge goes through an edge, and hardly one where a tip only dips into a face.
+    const onEdge = (turn: number, y: number) => box(6, 6, 30, [-3, -3, -15]).rotateZ(Math.PI / 4).rotateY(turn).translate(0, y / 1000, 0);
+    const feet = [box(20, 4, 4, [-10, -4.5, -12]), box(20, 4, 4, [-10, -4.5, 8])];
+    const crossed = (inMm: number) => together(onEdge(0, 0), ...feet, onEdge(Math.PI / 2, 6 * Math.SQRT2 - inMm));
+    for (const inMm of [0.01, 0.03, 0.04]) expect([inMm, why(crossed(inMm), [0, 4, 0], 60)]).toEqual([inMm, refused]);
+    const tip = box(6, 6, 6, [-3, -3, -3]).rotateZ(Math.PI / 4).rotateX(Math.atan(Math.SQRT1_2)).translate(0, (8 + 3 * Math.sqrt(3) - 0.2) / 1000, 0);
+    expect(why(together(cube, tip), [0, 0, 0], 60)).toEqual(refused);
     // All of one in the other.
     expect(why(together(cube, box(4, 4, 4, [-2, -2, -2])), [0, 0, 0], 36)).toEqual(refused);
     // At the end of a bar there is only that one, and a hollow may have another body in it.

@@ -39,6 +39,23 @@ describe('pairs drawn by chance', () => {
   });
 });
 
+describe('a fit that is asked about one place', () => {
+  it('goes by nothing that has an end farther than 10 mm from it', () => {
+    for (let n = 0; n < 24; n++) {
+      const chance = chanceOf(9100 + n);
+      const drawn = draw(chance);
+      // So far from one of the places that they meet by: right at the 10 mm, on either side of it.
+      const spots = readingOf(drawn).meetings?.map(({ ends }) => ends[0]) ?? [];
+      if (spots.length === 0) continue;
+      const way = new Vector3(chance() - 0.5, chance() - 0.5, chance() - 0.5).normalize();
+      const at = spots[Math.floor(chance() * spots.length)]!.clone().addScaledVector(way, 9.5 + chance());
+      const { meetings, apart } = done(readPair(drawn.sides[0], drawn.sides[1], { kind: drawn.kind, atM: [at.x / 1000, at.y / 1000, at.z / 1000] }));
+      const ends = [...(meetings ?? []).flatMap((one) => one.ends), ...(apart?.ends ?? [])];
+      expect([n, drawn.text, ends.map((end) => end.distanceTo(at)).filter((mm) => mm > 10.000001)]).toEqual([n, drawn.text, []]);
+    }
+  });
+});
+
 describe('a fit that is judged', () => {
   it('is held against every triangle there, whatever was found before', () => {
     // 0.19 mm from its two walls is enough along the height of the print. Across the plate, this printer takes 0.3 mm, and there are 0.21 up to the ribs.
