@@ -516,8 +516,10 @@ describe('what was not worked out as it was asked for', () => {
   });
 
   it('is unsure of a spring that swings too fast, and sure of one that does not swing', async () => {
-    const stiff = (damping: number) => ({ items: [cube()], joints: [slide('a', { ...upright, spring: { nPerM: 20_000, damping } })], expect: [{ joint: 'a', measure: 'travelM', most: 0.001 }] });
-    // 71 times a second.
+    const stiff = (damping: number, nPerM = 20_000) => ({ items: [cube()], joints: [slide('a', { ...upright, spring: { nPerM, damping } })], expect: [{ joint: 'a', measure: 'travelM', most: 0.01 }] });
+    // 10 times a second, then 30, and 71.
+    expect(await warned(stiff(0.5, 395))).toMatchObject({ ok: true, statuses: ['PASS'], warnings: undefined });
+    expect(await warned(stiff(0.5, 3553))).toMatchObject({ ok: false, statuses: ['UNSURE'], warnings: [expect.stringMatching(/^The spring of A swings 30 times a second, which is too fast to be followed/)] });
     expect(await warned(stiff(0.5))).toMatchObject({ ok: false, statuses: ['UNSURE'], warnings: [expect.stringMatching(/^The spring of A swings 71 times a second, which is too fast to be followed: where it comes to rest is right/)] });
     expect(await warned(stiff(1))).toMatchObject({ ok: true, statuses: ['PASS'], warnings: undefined });
   });
