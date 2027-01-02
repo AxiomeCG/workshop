@@ -83,7 +83,7 @@ The answer is `overlap`, `too-tight`, `good`, `too-loose`, `out-of-reach` or `un
 2. All that stops one part against the other, every way around, was judged by what that way needs.
 3. Nothing kept it from being measured: both meshes have an inside, and where it matters their shapes say which of the two goes around the other.
 
-**Two steps say it, and the second one does not trust the first.** Points on both meshes look for the place where a part has the most room, and for what stops it there. Then every pair of triangles that is near enough to matter is measured in that place, by formula: from corner to face and from edge to edge. This step knows nothing of the points. What is nearer than it may be was missed: it is added, and the place is looked for again. `good` is only said once nothing is. When that has no end, or when it goes by a place where no plane fits between the two to say which way they stop each other, the answer is `unchecked`.
+**Two steps say it, and the second one does not trust the first.** Points on both meshes look for the place where a part has the most room, and for what stops it there. Then every pair of triangles that is near enough to matter is measured in that place, by formula: from corner to face and from edge to edge. Parts that are pressed are in each other a little: there, it also measures what is all inside of the other part and goes through none of its faces. This step knows nothing of the points. What is nearer than it may be was missed: it is added, and the place is looked for again. `good` is only said once nothing is. When that has no end, or when it goes by a place where no plane fits between the two to say which way they stop each other, the answer is `unchecked`.
 
 What that proves is about the two meshes, in the place where they are judged, and nothing more: see [what it does not see](#what-it-does-not-see).
 
@@ -125,6 +125,7 @@ Print the clip before the whole box. `Test piece` cuts a cube out of a part, aro
 
 ## What it does not see
 
+- Another place with more room, when there is no more of it on the way there. The gap is then said to be smaller than it could be, and never larger.
 - The shape that a mesh stands for: a round part is measured by its flats, and a coarse mesh has other gaps than the part that was drawn.
 - How strong a part is, and how well its layers hold together.
 - What your slicer does: walls, infill, speed, heat, supports and the marks they leave.

@@ -41,6 +41,8 @@ const EDGE = 1e-6;
 const ASLANT = 1e-4;
 /** A point that is so deep in an inner corner is no more than so many times as far beside its sides, unless they are less than 15° apart. */
 const BESIDE = 8;
+/** A face that turns from a way by less than 5° goes along it. */
+const ALONG = Math.sin((5 * Math.PI) / 180);
 
 const known = new WeakMap<Solid, Soup>();
 /** With a `place`, only what is in a ball around it. */
@@ -274,9 +276,20 @@ function wayOut(a: Soup, i: number, b: Soup, j: number): { way: Vector3; mm: num
   }
   return { way: new Vector3(x, y, z), mm };
 }
-/** Where two triangles touch or go through each other, and are less than that apart: each corner that is straight over the other one, and each two edges that go across each other. */
-function crossings(withinMm: number): Omit<Near, 'faces'>[] {
+/** How far apart the lines are that two edges lie on: most are left out by that. */
+function apartOf(i: number, j: number): number {
+  const [k, l] = [(i + 3) % 9, (j + 3) % 9];
+  const [ux, uy, uz] = [P[k]! - P[i]!, P[k + 1]! - P[i + 1]!, P[k + 2]! - P[i + 2]!];
+  const [vx, vy, vz] = [Q[l]! - Q[j]!, Q[l + 1]! - Q[j + 1]!, Q[l + 2]! - Q[j + 2]!];
+  const [x, y, z] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+  return Math.abs((P[i]! - Q[j]!) * x + (P[i + 1]! - Q[j + 1]!) * y + (P[i + 2]! - Q[j + 2]!) * z) / Math.hypot(x, y, z);
+}
+/** Where two triangles touch or go through each other, and are less than that apart: each corner that is straight over the other one, and each two edges that go across each other. With `looks`, only where both look that way: of all the faces that meet in a place, one does. */
+function crossings(withinMm: number, looks?: [Vector3, Vector3]): Omit<Near, 'faces'>[] {
   const found: Omit<Near, 'faces'>[] = [];
+  const add = (one: Omit<Near, 'faces'>, besideAt: () => Near['beside']) => {
+    if (!looks || (looks[0].dot(one.way) > ALONG && looks[1].dot(one.way) < -ALONG)) found.push({ ...one, beside: besideAt() });
+  };
   const corner = (T: Float64Array, k: number) => new Vector3(T[k], T[k + 1], T[k + 2]);
   const [own, other] = [P, Q].map((T) => [corner(T, 0), corner(T, 3), corner(T, 6)]) as [Vector3[], Vector3[]];
   /** A hair from a place to the middle of a triangle: on its plane, and off the line that its end is on. */
@@ -289,22 +302,23 @@ function crossings(withinMm: number): Omit<Near, 'faces'>[] {
     const [u, v] = [b.clone().sub(a), c.clone().sub(a)];
     const out = u.clone().cross(v);
     const twice2 = out.lengthSq();
+    const [far, long] = [out.dot(a), Math.sqrt(twice2)];
     for (const at of corners) {
-      const from = at.clone().sub(a);
-      const mm = from.dot(out) / Math.sqrt(twice2);
+      const mm = (out.dot(at) - far) / long;
       if (!(mm < withinMm)) continue;
+      const from = at.clone().sub(a);
       const [s, r] = [from.clone().cross(v).dot(out) / twice2, u.clone().cross(from).dot(out) / twice2];
       const way = out.clone().normalize();
       const on = at.clone().addScaledVector(way, -mm);
       const isOver = s >= -EDGE && r >= -EDGE && s + r <= 1 + EDGE;
       if (!isOver && !(new Triangle(a, b, c).closestPointToPoint(on, new Vector3()).distanceTo(on) <= -mm * BESIDE)) continue;
-      const beside = isOver ? undefined : besideOf(isOwn ? 1 : 0, on);
-      found.push(isOwn ? { way: way.negate(), mm, ends: [at, on], beside } : { way, mm, ends: [on, at], beside });
+      add(isOwn ? { way: way.negate(), mm, ends: [at, on] } : { way, mm, ends: [on, at] }, () => (isOver ? undefined : besideOf(isOwn ? 1 : 0, on)));
     }
   }
   for (const i of [0, 1, 2]) {
     for (const j of [0, 1, 2]) {
       const [from, to] = [own[i]!, other[j]!];
+      if (!(-apartOf(i * 3, j * 3) < withinMm)) continue;
       const [u, v, r] = [own[(i + 1) % 3]!.clone().sub(from), other[(j + 1) % 3]!.clone().sub(to), from.clone().sub(to)];
       const across = u.clone().cross(v);
       if (across.length() < ASLANT * u.length() * v.length()) continue;
@@ -318,7 +332,7 @@ function crossings(withinMm: number): Omit<Near, 'faces'>[] {
         const mm = ends[1].clone().sub(ends[0]).dot(way);
         if (!(mm < withinMm)) continue;
         if (part !== null && !(Math.max(over[0] * u.length(), over[1] * v.length()) <= -mm * BESIDE)) continue;
-        found.push({ way, mm, ends, beside: part === null ? undefined : besideOf(part, ends[part]) });
+        add({ way, mm, ends }, () => (part === null ? undefined : besideOf(part, ends[part])));
       }
     }
   }
@@ -338,10 +352,11 @@ const isGap = (mm: number): boolean => mm > TINY && ahead((off[0]! - on[0]!) / m
 
 /**
  * Every two triangles that are nearer than that, the first part moved by `by`: where one may stop the other, and how they come
- * apart the soonest. None is left out but those that `skips` names.
+ * apart the soonest. None is left out but those that `skips` names. Parts may also be in each other where no triangle goes
+ * through another one: with `deepMm`, that is seen up to so deep.
  */
-export function* eachNear([a, b]: readonly [Soup, Soup], by: Vector3, withinMm: number, visit: (places: Near[], soonest: Near) => void, skips?: Skips): Generator<void, void, void> {
-  const mostMm = Math.max(TOUCHING_MM, withinMm);
+export function* eachNear([a, b]: readonly [Soup, Soup], by: Vector3, withinMm: number, visit: (places: Near[], soonest: Near) => void, { skips, deepMm = 0 }: { skips?: Skips; deepMm?: number } = {}): Generator<void, void, void> {
+  const mostMm = Math.max(TOUCHING_MM, withinMm, deepMm);
   const look = (i: number, j: number): number => {
     if (isOut(a, i, 0, skips) || isOut(b, j, 1, skips)) return mostMm;
     load(a, i, by, b, j);
@@ -349,10 +364,11 @@ export function* eachNear([a, b]: readonly [Soup, Soup], by: Vector3, withinMm: 
     const mm = Math.sqrt(nearest2());
     const faces: [number, number] = [a.faces[i]!, b.faces[j]!];
     const ends: [Vector3, Vector3] = [new Vector3(...on), new Vector3(...off)];
-    if (mm <= TOUCHING_MM || !isGap(mm)) visit(crossings(withinMm).map((one) => ({ ...one, faces })), { ...wayOut(a, i, b, j), ends, faces });
+    const named = (places: Omit<Near, 'faces'>[]): Near[] => places.map((one) => ({ ...one, faces }));
+    if (mm <= TOUCHING_MM || !isGap(mm)) visit(named(crossings(withinMm)), { ...wayOut(a, i, b, j), ends, faces });
     else if (mm < mostMm) {
       const near: Near = { way: ends[1].clone().sub(ends[0]).divideScalar(mm), mm, ends, faces };
-      visit([near], near);
+      visit([...(mm < withinMm ? [near] : []), ...(mm < deepMm ? named(crossings(Math.min(0, withinMm), [new Vector3().fromArray(a.looks, i * 3), new Vector3().fromArray(b.looks, j * 3)])) : [])], near);
     }
     return mostMm;
   };
