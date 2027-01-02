@@ -16,7 +16,7 @@ import { hullOf, STEP_S, type Pose } from './box3dWorld';
 import { piecesOf, roomBox, roomIn, type Room } from './contactPieces';
 import { TOUCH } from './handBody';
 import type { Felt } from './handProbe';
-import { chainsOf, createMechanism, FASTEST, JOINTED, JUMPS, type JointResult, type Mechanism } from './mechanism';
+import { chainsOf, COUNTS, createMechanism, FASTEST, JOINTED, JUMPS, type JointResult, type Mechanism } from './mechanism';
 import { isOver, type Placed } from './overHole';
 import { HULL_ROOM } from './soundHull';
 import { addRoundSole, addSolid, groundOf, type Ground, type Solid } from './sole';
@@ -57,6 +57,10 @@ const PLACED_S = 0.5;
 const HOP_S = 0.25;
 /** How far under a thing its support may be. */
 const REACH_M = 0.03;
+/** Box3D lets nothing bounce that comes slower than this. */
+const BOUNCES_MS = 1;
+/** What goes along with what it stands on has the same speed, but for this share of it. */
+const SLIDES = 0.1;
 /** Nearer than this, it is on it; slower than this, it is still. */
 const TOUCH_M = 0.005;
 const MOVING_MS = 0.02;
@@ -530,8 +534,10 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
       if (seen.steps > hopSteps) seen.failedAtS ??= (steps - hopSteps) * STEP_S;
     }
   };
-  /** How many things each item touches, or is about to, and what each one on a joint met that may move too. */
-  const touches = new Map<string, number>();
+  /** How many times each item touches each other one, or is about to, and what each one on a joint met that may move too. */
+  const touches = new Map<string, Map<string, number>>();
+  /** What bounced off something that gives way. */
+  const bounced = new Map<string, [string, string]>();
   const met = new Map<string, Set<string>>();
   const hear = () => {
     const { begin, end, hit } = world.getContactEvents();
@@ -541,18 +547,26 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
           const [a, b] = [owners.get(shapeUserDataA!), owners.get(shapeUserDataB!)];
           for (const [id, other] of [[a, b], [b, a]]) {
             if (!id) continue;
-            touches.set(id, (touches.get(id) ?? 0) + by);
+            const all = touches.get(id) ?? new Map<string, number>();
+            touches.set(id, all.set(other ?? '', (all.get(other ?? '') ?? 0) + by));
             if (other && movers.has(other) && mechanism.place(id)) met.set(id, (met.get(id) ?? new Set()).add(other));
           }
         }
       }
-      mechanism.read((id) => (touches.get(id) ?? 0) > 0);
+      mechanism.read((id) => {
+        const now = [...(touches.get(id) ?? [])].filter(([, times]) => times > 0).map(([other]) => other);
+        const all = new Set([...now, ...[...bullets].filter((other) => comesTo(other, id))]);
+        return all.size > 0 ? [...all].flatMap((other) => movers.get(other)?.body ?? []) : null;
+      });
     }
     for (const ink of inks.values()) ink.draw();
     for (const { shapeUserDataA, shapeUserDataB, approachSpeed } of hit) {
       const [a, b] = [owners.get(shapeUserDataA), owners.get(shapeUserDataB)];
       if (!a || !b || a === b) continue;
       const [item, against] = movers.has(a) ? [a, b] : [b, a];
+      if (approachSpeed > BOUNCES_MS && [a, b].some((id) => movers.get(id)?.item.bounce)) {
+        for (const [one, other] of [[a, b], [b, a]] as const) if (mechanism?.givesWay(other)) bounced.set(`${one} ${other}`, [one, other]);
+      }
       const pair = [a, b].sort().join(' ');
       if (approachSpeed > (hits.get(pair)?.speedMS ?? 0)) hits.set(pair, { atS: rounded(nowS() + STEP_S), item, against, speedMS: rounded(approachSpeed), source: 'physics' });
     }
@@ -566,18 +580,41 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
   };
   /** In a scene with joints, what is not on one. */
   const alone = [...movers].filter(([id]) => mechanism && !mechanism.place(id));
+  /** What goes round on something goes straight on in each part of a step, and so away from the axis. How far that took it. */
+  const crept = new Map<string, { on: string; byM: number }>();
+  const creep = (id: string, body: Body) => {
+    const [go, place] = [new Vector3().copy(body.getLinearVelocity()), new Vector3().copy(body.getPosition())];
+    for (const [on, times] of touches.get(id) ?? []) {
+      const under = times > 0 ? movers.get(on)?.body : undefined;
+      if (!under) continue;
+      const spin = new Vector3().copy(under.getAngularVelocity());
+      const along = new Vector3().copy(under.getLinearVelocity()).add(spin.clone().cross(place.clone().sub(under.getWorldCenterOfMass())));
+      // What slides on it goes off anyway.
+      if (along.distanceTo(go) > SLIDES * go.length()) continue;
+      const was = crept.get(id);
+      crept.set(id, { on, byM: (was?.byM ?? 0) + spin.cross(go).length() * COUNTS * (STEP_S / JOINTED.parts) ** 2 });
+    }
+  };
   /** What went as fast as Box3D lets anything go, or nearly: what it touches may have slowed it down since. */
   const fastest = { turns: new Set<string>(), flies: new Set<string>() };
   const turnsAtMost = (FASTEST.turn * JOINTED.parts) / (2 * Math.PI * STEP_S);
   const watch = () => {
-    for (const [id, { body }] of alone) {
+    for (const [id, { body, held }] of alone) {
       const [go, spin] = [body.getLinearVelocity(), body.getAngularVelocity()].map(({ x, y, z }) => Math.hypot(x, y, z)) as [number, number];
       if (spin > FASTEST.nearly * 2 * Math.PI * turnsAtMost) fastest.turns.add(id);
       if (go > FASTEST.nearly * FASTEST.goMS) fastest.flies.add(id);
+      if (!held) creep(id, body);
     }
   };
   /** When one is so fast that it may be past something before that is felt, Box3D looks at its whole way. */
   const bullets = new Set<string>();
+  /** Box3D only tells that it is about to hit something when it does: whether it may in the next two parts of a step. */
+  const comesTo = (fast: string, id: string): boolean => {
+    const [body, other] = [movers.get(fast)!.body, movers.get(id)!.body];
+    const apart = new Vector3().copy(body.getPosition()).sub(other.getPosition());
+    const go = new Vector3().copy(body.getLinearVelocity()).sub(other.getLinearVelocity());
+    return apart.dot(go) < 0 && apart.length() < reachOf(fast) + reachOf(id) + (2 * go.length() * STEP_S) / JOINTED.parts;
+  };
   const aim = () => {
     for (const [id, { body }] of alone) {
       const { x, y, z } = body.getLinearVelocity();
@@ -707,6 +744,8 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
       ...[...movers].filter(([id]) => (mechanism?.shoved(id) ?? 0) > SHOVED.mostM).map(([id]) => `${nameOf(id)} was pushed ${rounded(mechanism!.shoved(id) * 1000, 1)} mm out of its place, and what pushed it may have gone into it or through it${heaviest(id, ': ', '')}`),
       ...[...fastest.turns].map((id) => `${nameOf(id)} turned as fast as anything can here, ${turnsAtMost} times a second, and may have been slowed down`),
       ...[...fastest.flies].map((id) => `${nameOf(id)} went as fast as anything can here, ${FASTEST.goMS} m/s, and may have been slowed down`),
+      ...[...bounced.values()].map(([one, other]) => `${nameOf(one)} bounced off ${nameOf(other)}, which gives way on its joint: there, it comes back slower than its \`bounce\` says`),
+      ...[...crept].filter(([, { byM }]) => byM > SHOVED.mostM).map(([id, { on, byM }]) => `${nameOf(id)} goes round on ${nameOf(on)}, and crept away from its axis by some ${rounded(byM * 1000, 1)} mm, which it would not do in truth`),
       ...[...passed.values()].map(([one, other]) => `${nameOf(one)} and ${nameOf(other)} went by each other so fast that they may have gone through each other`),
       ...(late ? [`the play ends before all has happened: the next event is at ${late.atS} s`] : []),
     ];
