@@ -126,6 +126,7 @@ Print the clip before the whole box. `Test piece` cuts a cube out of a part, aro
 ## What it does not see
 
 - Another place with more room, when there is no more of it on the way there. The gap is then said to be smaller than it could be, and never larger.
+- How well this does on threads that go into each other, and on surfaces that are curved two ways against each other, as a ball in its cup: they are measured like all the rest, but the checks were hardly tried on them. Print a test piece of these first.
 - The shape that a mesh stands for: a round part is measured by its flats, and a coarse mesh has other gaps than the part that was drawn.
 - How strong a part is, and how well its layers hold together.
 - What your slicer does: walls, infill, speed, heat, supports and the marks they leave.
