@@ -4,8 +4,9 @@ import { BoxGeometry, SphereGeometry, Vector3, type BufferGeometry } from 'three
 import { describe, expect, it, vi } from 'vitest';
 import { judgeFit, type FitAnswer } from '../fits';
 import { inWayOf, readPair, type Meeting, type PairReading, type PairSide } from '../pairs';
+import type { PrinterErrors } from '../profile';
 import { chanceOf, draw, FAMILY_NAMES, type Drawn } from './randomPairs';
-import { box, cutThrough, done, extrude, insideOut, together } from './shapes';
+import { box, cutThrough, done, extrude, insideOut, ribbed, together } from './shapes';
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -34,6 +35,21 @@ describe('pairs drawn by chance', () => {
       if (!reading.meetings || say(reading, one).answer === 'good') continue;
       // By chance half of it, and then all of it.
       for (const left of [reading.meetings.filter(() => chance() < 0.5), []]) expect([n, one.text, say({ ...reading, meetings: left }, one).answer]).not.toEqual([n, one.text, 'good']);
+    }
+  });
+});
+
+describe('a fit that is judged', () => {
+  it('is held against every triangle there, whatever was found before', () => {
+    // 0.19 mm from its two walls is enough along the height of the print. Across the plate, this printer takes 0.3 mm, and there are 0.21 up to the ribs.
+    const wide: PrinterErrors = { outsideMm: 0.3, holeMm: -0.2, from: { outside: 'measured', hole: 'measured' } };
+    const { a, b } = ribbed(0.19, 0.21);
+    const [bar, guide] = [a, b].map(({ mesh, up }, i): PairSide => ({ part: { id: 'ab'[i]!, name: 'ab'[i]! }, mesh, bought: false, up: new Vector3(...up) })) as [PairSide, PairSide];
+    for (const [one, other] of [[bar, guide], [guide, bar]] as const) {
+      const reading = done(readPair(one, other, { kind: 'slide' }));
+      const walls = reading.meetings!.filter(({ way }) => Math.abs(way.x) > 0.99);
+      expect(walls.length).toBeGreaterThan(1);
+      for (const meetings of [walls, []]) expect(judgeFit({ ...reading, meetings }, { id: 'fit', kind: 'slide' }, wide, 0.2)).toMatchObject({ answer: 'too-tight', gapMm: 0.21 });
     }
   });
 });

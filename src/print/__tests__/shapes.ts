@@ -75,6 +75,17 @@ export function crossed(depth: number): BufferGeometry {
   return new BufferGeometry().setAttribute('position', new Float32BufferAttribute([...lids, ...sides].flat(), 3));
 }
 
+/** A square bar on its edge in a guide: so far from its two walls, and so far under and over two ribs that go across its edges aslant, drawn aside by so much. */
+export function ribbed(wall: number, rib: number, aside = 0): Record<'a' | 'b', { mesh: BufferGeometry; /** What is up while it is printed. */ up: [number, number, number] }> {
+  const up: [number, number, number] = [1, 0, 0];
+  const out = Math.sqrt(18);
+  const [x, y] = [out + wall, out + rib];
+  const guide = cutThrough([[-8, -13], [8, -13], [8, 13], [-8, 13]], [[[x, 9], [0, y], [-x, 9], [-x, -9], [0, -y], [x, -9]]], 22, -11);
+  const at = guide.getAttribute('position');
+  for (let i = 0; i < at.count; i++) if (at.getX(i) === 0) at.setX(i, aside / 1000 + at.getZ(i) * Math.tan((12 * Math.PI) / 180));
+  return { a: { mesh: box(6, 6, 30, [-3, -3, -15]).rotateZ(Math.PI / 4), up }, b: { mesh: guide, up } };
+}
+
 /** The same mesh without one of its triangles. */
 export function without(geometry: BufferGeometry, triangle: number): BufferGeometry {
   const { array } = (geometry.index ? geometry.toNonIndexed() : geometry).getAttribute('position');

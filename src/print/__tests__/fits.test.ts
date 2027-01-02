@@ -559,6 +559,55 @@ describe('a point in a pit', () => {
   });
 });
 
+describe('a fit that is asked about one place', () => {
+  const HERE = { atM: [0, 0, 0] } satisfies Partial<Fit>;
+  /** 0.6 mm over the rail, and from x = `from` on only `low`. */
+  const lever = (from: number, low: number) => side('lever', extrude([[-20, 0.6], [from, 0.6], [from, low], [20, low], [20, 6], [-20, 6]], 8, -4));
+  const rail = (each = 1) => side('rail', fine(40, 6, 8, [0, -3, 0], each));
+
+  it('goes by what is within 10 mm of it, and by nothing beside that, whichever part is first and however it is split', () => {
+    for (const from of [9.9, 10.05, 10.1, 10.2]) {
+      const isIn = from < 10;
+      for (const each of [1, 2, 4, 8, 16]) {
+        for (const [kind, low, far] of [['touch', 0, 'out-of-reach'], ['slide', 0.2, 'too-loose']] as const) {
+          const wanted = expect.objectContaining({ answer: isIn ? 'good' : far, gapMm: isIn ? low : 0.6 });
+          const pair = [lever(from, low), rail(each)] as const;
+          expect([from, each, kind, ask(kind, ...pair, HERE), ask(kind, pair[1], pair[0], HERE)]).toEqual([from, each, kind, wanted, wanted]);
+        }
+      }
+    }
+  });
+
+  it('is never good by what begins a hair beside that', () => {
+    for (let i = 0; i < 80; i++) {
+      const from = 10.01 + 0.005 * i;
+      // At 0.2 mm, they slide. At 0 they touch, and so they do when they are 0.03 mm in each other.
+      for (const [kind, low] of [['touch', 0], ['touch', -0.03], ['slide', 0.2]] as const) {
+        const pair = [lever(from, low), rail()] as const;
+        expect([from, kind, low, answers(kind, pair[i % 2]!, pair[1 - (i % 2)]!, HERE)]).toEqual([from, kind, low, kind === 'touch' ? 'out-of-reach' : 'too-loose']);
+      }
+    }
+  }, 60_000);
+
+  it('takes both ends of a gap to be there', () => {
+    // Two faces across x, on both sides of x = 10 mm: 0.2 mm apart, or so near that they touch.
+    const faces = (a: number, b: number) => [side('a', box(10, 10, 10, [a - 10, -5, -5])), side('b', box(10, 10, 10, [b, -5, -5]))] as const;
+    for (const [kind, gap] of [['slide', 0.2], ['touch', 0.04]] as const) {
+      const said = (a: number) => [faces(a, a + gap), [...faces(a, a + gap)].reverse() as [PairSide, PairSide]].map(([one, other]) => ask(kind, one, other, HERE));
+      for (const answer of said(10.01 - gap / 2)) expect([kind, answer.answer, answer.notice?.message]).toEqual([kind, 'out-of-reach', expect.stringMatching(/within 10 mm of the place that was given/)]);
+      for (const answer of said(9.9 - gap)) expect([kind, answer.answer, answer.gapMm]).toEqual([kind, 'good', gap]);
+    }
+  });
+
+  it('does not go by an edge that crosses another one beside that', () => {
+    // A roof upside down along x, over a ridge that goes across it at x = `at`, 0.2 mm under it. Else, there are 0.6 mm between the two.
+    const roof = side('roof', extrude([[0, 0], [4, 4], [-4, 4]], 40, -20).rotateY(Math.PI / 2));
+    const ridge = (at: number) => side('ridge', together(extrude([[at, -0.2], [at - 3, -3.2], [at + 3, -3.2]], 8, -4), box(40, 4, 8, [-20, -7.2, -4]), box(10, 2.6, 8, [-5, -3.2, -4])));
+    for (const at of [10.05, 10.2, 10.4]) for (const pair of [[roof, ridge(at)], [ridge(at), roof]] as const) expect([at, ask('slide', ...pair, HERE)]).toEqual([at, expect.objectContaining({ answer: expect.not.stringMatching(/^good$/) })]);
+    for (const pair of [[roof, ridge(9.8)], [ridge(9.8), roof]] as const) expect(ask('slide', ...pair, HERE)).toMatchObject({ answer: 'good', gapMm: 0.2 });
+  });
+});
+
 describe('a part that nothing holds from the other side', () => {
   const faces = (gap: number): [PairSide, PairSide] => [side('a', box(16, 16, 16)), side('b', box(16, 16, 16, [16 + gap, 0, 0]))];
 

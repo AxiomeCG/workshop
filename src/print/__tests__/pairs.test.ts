@@ -7,7 +7,7 @@ import { judgeFit, type Answer } from '../fits';
 import { readPair, type PairSide } from '../pairs';
 import { DEFAULT_ERRORS, type PrinterErrors } from '../profile';
 import { modelOf, reportOf, type Piece } from './model';
-import { box, cutThrough, done, extrude, fine, holed, insideOut, pin, regular, square, together, without } from './shapes';
+import { box, cutThrough, done, extrude, fine, holed, insideOut, pin, regular, ribbed, square, together, without } from './shapes';
 
 // Meshes are measured all over here, while other tests run.
 vi.setConfig({ testTimeout: 20_000 });
@@ -46,16 +46,6 @@ function seat(gap: number, aside: number): Pick<Pair, 'a' | 'b'> {
   return { a: { mesh: new CylinderGeometry(at(6), at(0), 6, 64).translate(aside, 3, 0).scale(0.001, 0.001, 0.001) }, b: { mesh: new LatheGeometry(ring, 64).scale(0.001, 0.001, 0.001) } };
 }
 
-/** A square bar on its edge in a guide: so far from its two walls, and so far under and over two ribs that go across its edges aslant, drawn aside by so much. */
-function ribbed(wall: number, rib: number, aside = 0): Pick<Pair, 'a' | 'b'> {
-  const up: [number, number, number] = [1, 0, 0];
-  const out = Math.sqrt(18);
-  const [x, y] = [out + wall, out + rib];
-  const guide = cutThrough([[-8, -13], [8, -13], [8, 13], [-8, 13]], [[[x, 9], [0, y], [-x, 9], [-x, -9], [0, -y], [x, -9]]], 22, -11);
-  const at = guide.getAttribute('position');
-  for (let i = 0; i < at.count; i++) if (at.getX(i) === 0) at.setX(i, aside / 1000 + at.getZ(i) * Math.tan((12 * Math.PI) / 180));
-  return { a: { mesh: box(6, 6, 30, [-3, -3, -15]).rotateZ(Math.PI / 4), up }, b: { mesh: guide, up } };
-}
 /** Along z. Its highest and its lowest line are edges, 4 mm from its middle. */
 const lying = (sides: number) => new CylinderGeometry(4, 4, 24, sides).rotateX(Math.PI / 2).scale(0.001, 0.001, 0.001);
 /** Two round bars, one over the other and across it: nothing is on the other side. */

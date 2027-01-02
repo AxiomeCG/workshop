@@ -124,10 +124,17 @@ describe('a test piece', () => {
   });
 
   it('takes bodies that touch as one, and keeps what is hollow', () => {
-    const pair = together(box(20, 20, 20), box(20, 10, 10, [10, 5, 5]));
-    expect(cutWell(pair, [5, 10, 10], 40)).toMatchObject({ leftOut: 0 });
+    const pair = cutWell(together(box(20, 20, 20), box(20, 10, 10, [20, 5, 5])), [15, 10, 10], 60);
+    expect(pair).toMatchObject({ leftOut: 0 });
+    expect(volumeOf(inFile(pair.geometry))).toBeCloseTo(8000 + 2000, 0);
     const hollow = cutWell(together(box(40, 20, 20), insideOut(box(30, 10, 10, [5, 5, 5]))), [20, 10, 10], 20);
     expect(hollow.plastic.solidMm3).toBeCloseTo(20 * (400 - 100), 0);
+  });
+
+  it('has the volume of the part that is in the cube, in the file as well', () => {
+    const cube = box(16, 16, 16);
+    const hollow = together(cube, insideOut(box(10, 10, 10, [3, 3, 3])));
+    for (const [mesh, sizeMm, mm3] of [[cube, 36, 4096], [cube, 12, 1728], [hollow, 36, 3096], [hollow, 12, 728]] as const) expect(volumeOf(inFile(cutWell(mesh, [8, 8, 8], sizeMm).geometry))).toBeCloseTo(mm3, 1);
   });
 
   it('is still closed in the file for the slicer', () => {
@@ -189,6 +196,20 @@ describe('no test piece', () => {
     // A hollow stays one, also when it is cut.
     const hollow = cutWell(together(fine(40, 40, 40, [20, 20, 20], 2), insideOut(box(10, 10, 10, [15, 15, 15]))), [20, 20, 20], 30);
     expect(volumeOf(hollow.geometry)).toBeCloseTo(30 ** 3 - 10 ** 3, 0);
+  });
+
+  it('comes out of two bodies that go through each other: what they share would be there twice', () => {
+    const refused = expect.stringMatching(/Two bodies of “Piece” go through each other there/);
+    const cube = box(16, 16, 16, [-8, -8, -8]);
+    for (const aside of [0.01, 0.5, 4, 8, 15]) expect([aside, why(together(cube, fine(16, 16, 16, [aside, 0, 0], 2)), [0, 0, 0], 36)]).toEqual([aside, refused]);
+    // Two bars across each other, whole and cut.
+    const bars = (long: number) => together(box(10, 16, long, [-5, -8, -long / 2]), box(long, 16, 10, [-long / 2, -8, -5]));
+    for (const long of [20, 60]) expect([long, why(bars(long), [0, 0, 0], 30)]).toEqual([long, refused]);
+    // All of one in the other.
+    expect(why(together(cube, box(4, 4, 4, [-2, -2, -2])), [0, 0, 0], 36)).toEqual(refused);
+    // At the end of a bar there is only that one, and a hollow may have another body in it.
+    expect(why(bars(60), [0, 0, 24], 12)).toBe('there is one');
+    expect(why(together(box(30, 30, 30, [-15, -15, -15]), insideOut(box(20, 20, 20, [-10, -10, -10])), box(6, 6, 6, [-3, -10, -3])), [0, 0, 0], 60)).toBe('there is one');
   });
 
   it('comes out of a part that goes across itself', () => {
