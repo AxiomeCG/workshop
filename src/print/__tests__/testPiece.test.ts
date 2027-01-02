@@ -127,6 +127,8 @@ describe('a test piece', () => {
     const pair = cutWell(together(box(20, 20, 20), box(20, 10, 10, [20, 5, 5])), [15, 10, 10], 60);
     expect(pair).toMatchObject({ leftOut: 0 });
     expect(volumeOf(inFile(pair.geometry))).toBeCloseTo(8000 + 2000, 0);
+    // By a strip of 0.07 mm as well: that is how far one would have to go aside, and not how deep it is in the other.
+    expect(cutWell(together(box(20, 20, 20), box(20, 20, 20, [19.93, 20, 0])), [20, 20, 10], 60)).toMatchObject({ leftOut: 0 });
     const hollow = cutWell(together(box(40, 20, 20), insideOut(box(30, 10, 10, [5, 5, 5]))), [20, 10, 10], 20);
     expect(hollow.plastic.solidMm3).toBeCloseTo(20 * (400 - 100), 0);
   });

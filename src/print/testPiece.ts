@@ -6,6 +6,7 @@ import type { PlacedPart } from '../model/printPlates';
 import { cutClosed, toGeometry } from './cut';
 import { round, type Notice } from './notices';
 import { checkPart, type PartName, type PartSetting, type Plastic } from './partChecks';
+import { areThrough } from './pairs';
 import { clustersOf, piecesOf } from './pieces';
 import type { PrintModel } from './printability';
 import { faultOf, gridsOf, isIn, layDown, solidOf, type Fault, type Solid } from './solid';
@@ -80,10 +81,20 @@ export function* cutTestPiece(part: PartName, mesh: BufferGeometry, turn: Quater
   const box = new Box3();
   for (const i of own) box.union(pieces[i]!.box);
   // Where it was cut: put elsewhere, its corners would be rounded again.
-  const geometry = toGeometry(cut.cutPoints, Array.from(cut.faces).filter((_, h) => own.has(cut.bodies[cut.bodyOf[Math.floor(h / 3)]!]!.group)));
+  const geometryOf = (takes: (group: number) => boolean) => toGeometry(cut.cutPoints, Array.from(cut.faces).filter((_, h) => takes(cut.bodies[cut.bodyOf[Math.floor(h / 3)]!]!.group)));
+  const geometry = geometryOf((group) => own.has(group));
   const { again, isCrowded } = yield* solidOf(geometry);
   if (again.length > 0) return { refused: `Two bodies of “${part.name}” are in the same place there, and a file with both would have all of it twice. Join them in your CAD first, or try a place where there is only one.` };
   if (isCrowded) return { refused: `Two bodies of “${part.name}” share an edge there, and a file with both would have four faces at it. Join them in your CAD first, or try a place where there is only one.` };
+  // Each body is closed by itself. What two of them share would still be in the file twice, and one without the other is not what is there.
+  const bodies = new Map<number, BufferGeometry>();
+  for (const one of own) {
+    for (const [other, { box: room }] of pieces.entries()) {
+      if (one === other || (own.has(other) && other < one) || !room.intersectsBox(pieces[one]!.box)) continue;
+      for (const body of [one, other]) if (!bodies.has(body)) bodies.set(body, geometryOf((group) => group === body));
+      if (yield* areThrough([yield* solidOf(bodies.get(one)!), yield* solidOf(bodies.get(other)!)])) return { refused: `Two bodies of “${part.name}” go through each other there, and a file with both would have twice what they share. Join them in your CAD first, or try a place where there is only one.` };
+    }
+  }
 
   const { notices, plastic } = yield* checkPart({ id: part.id, name: `${part.name}, test piece` }, geometry, AS_IT_LIES, setting);
   // That it has no volume is all that can be wrong with a piece that is closed like that.

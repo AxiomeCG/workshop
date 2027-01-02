@@ -148,11 +148,23 @@ export function* lookAtPair(a: PairSide, b: PairSide, withinMm: number): Generat
     const meet = solids[0].box.intersectsBox(solids[1].box) || (yield* areNear(solids, withinMm));
     return { ...look, near: meet, faults: meet ? faults : [] };
   }
-  for (const solid of solids) yield* prepare(solid);
-  const rooms = yield* roomsOf(solids, null, withinMm);
-  const some = yield* overlapOf(solids, [yield* samplesIn(solids[0], rooms[0], null), yield* samplesIn(solids[1], rooms[1], null)], null);
+  const some = yield* inBoth(solids, withinMm);
   const overlap = some && (yield* deepestOf({ solids, place: null, soups: [yield* soupOf(solids[0]), yield* soupOf(solids[1])], by: new Vector3(), goesOff: null, innerAt: () => null }, some));
   return { ...look, overlap, near: overlap ? !isInto(overlap) : yield* areNear(solids, withinMm) };
+}
+
+/** Whether two closed solids go through each other by more than their numbers are rounded, wherever that is: by points, and by every pair of their triangles. Of two that only touch, any such pair is apart some way. */
+export function* areThrough(solids: [Solid, Solid]): Generator<void, boolean, void> {
+  if (yield* inBoth(solids, 0)) return true;
+  let isThrough = false;
+  yield* eachNear([yield* soupOf(solids[0]), yield* soupOf(solids[1])], new Vector3(), -2 * TOUCHING_MM, (_, soonest) => void (isThrough ||= soonest.mm < -2 * TOUCHING_MM));
+  return isThrough;
+}
+
+function* inBoth(solids: [Solid, Solid], withinMm: number): Generator<void, PairReading['overlap'], void> {
+  for (const solid of solids) yield* prepare(solid);
+  const rooms = yield* roomsOf(solids, null, withinMm);
+  return yield* overlapOf(solids, [yield* samplesIn(solids[0], rooms[0], null), yield* samplesIn(solids[1], rooms[1], null)], null);
 }
 
 function* faultsOf(sides: [PairSide, PairSide], solids: [Solid, Solid]): Generator<void, Faulty[], void> {

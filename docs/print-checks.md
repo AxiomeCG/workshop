@@ -121,7 +121,7 @@ What is bought, in the group `hardware`, has the size of its mesh: no correction
 
 ## A test piece
 
-Print the clip before the whole box. `Test piece` cuts a cube out of a part, around the place you touch, or out of both parts of a fit. It is one closed body, the one you touched: what else the cube cuts off is left out, and Workshop says so. It lies on the plate the way the whole part does, so that its layers run the same way, and it says about how much it weighs. Each edge of it has exactly two faces. When it is not closed like that, when two bodies are in the same place in it, or when it would stand on less than 5 mm², there is no file, and Workshop says why. Each part has a file name of its own, also when two ids only differ by a capital.
+Print the clip before the whole box. `Test piece` cuts a cube out of a part, around the place you touch, or out of both parts of a fit. It is one closed body, the one you touched: what else the cube cuts off is left out, and Workshop says so. It lies on the plate the way the whole part does, so that its layers run the same way, and it says about how much it weighs. Each edge of it has exactly two faces. When it is not closed like that, when two bodies are in the same place in it or go through each other, or when it would stand on less than 5 mm², there is no file, and Workshop says why. What two bodies share would be in the file twice, and Workshop does not join them: do that in your CAD. Bodies that only touch each other stay together, and a hollow stays a hollow. Each part has a file name of its own, also when two ids only differ by a capital.
 
 ## What it does not see
 
