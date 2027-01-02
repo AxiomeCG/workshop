@@ -369,13 +369,14 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     free.forEach(({ part }, i) => all.set(near.get(part)!, (all.get(near.get(part)!) ?? 0) + speeds[i]! * pushed[i]!));
     return all;
   };
-  /** Tells Box3D where each part is, and how it goes. */
+  /** Tells Box3D how a part goes. */
   const goesOn = (part: Part) => {
     part.now = sum([part.carried, 1], [along(part, speeds), 1]);
     if (!part.loose()) return;
     part.body.setLinearVelocity(vec(part.now.go));
     part.body.setAngularVelocity(vec(part.now.spin));
   };
+  /** And where each part is. */
   const write = () => {
     // Box3D would never come back from a place that is not a number, and the page would freeze.
     const wild = speeds.findIndex((one) => !(Math.abs(one) < WILD));
