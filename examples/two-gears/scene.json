@@ -1,0 +1,40 @@
+{
+  "schemaVersion": "1.0",
+  "id": "two-gears",
+  "name": "Two gears and a cube",
+  "description": "The small gear has a motor, and the large one turns half as fast. Its peg goes through the gate at the back. Then a wooden cube falls on it, which is too wide for the gate: the peg pushes it against the two posts, and all stops. The motor gives all it has, and no more.",
+  "camera": { "fromM": [0.07, 0.29, 0.28], "lookAtM": [0.004, 0.022, -0.012] },
+  "items": [
+    {
+      "id": "plate", "name": "Plate", "body": "fixed",
+      "shapes": [
+        { "box": [0.24, 0.012, 0.176], "atM": [0, 0.006, -0.01], "roundM": 0.004, "color": "#8A6246" },
+        { "cylinder": [0.004, 0.018], "atM": [-0.064, 0.021, 0], "color": "#C9CDD3", "roughness": 0.35 },
+        { "cylinder": [0.004, 0.018], "atM": [0.032, 0.021, 0], "color": "#C9CDD3", "roughness": 0.35 }
+      ]
+    },
+    {
+      "id": "gate", "name": "Gate", "body": "fixed", "atM": [0.026, 0, 0],
+      "shapes": [
+        { "box": [0.01, 0.052, 0.01], "atM": [0, 0.038, -0.082], "roundM": 0.002, "color": "#5E4434" },
+        { "box": [0.01, 0.008, 0.058], "atM": [0, 0.064, -0.056], "roundM": 0.002, "color": "#5E4434" },
+        { "box": [0.01, 0.033, 0.01], "atM": [0, 0.0435, -0.0625], "roundM": 0.002, "color": "#5E4434" },
+        { "box": [0.01, 0.033, 0.01], "atM": [0, 0.0435, -0.0369], "roundM": 0.002, "color": "#5E4434" }
+      ]
+    },
+    { "id": "small", "name": "Small gear", "use": "gear-16@1", "atM": [-0.064, 0.015, 0] },
+    { "id": "large", "name": "Large gear", "use": "gear-32@1", "atM": [0.032, 0.015, 0], "turnDeg": [0, 5.625, 0] },
+    { "id": "cube", "name": "Cube", "body": "held", "massKg": 0.012, "atM": [0.032, 0.075, 0.048], "turnDeg": [0, 12, 0], "shapes": [{ "box": [0.026, 0.026, 0.026], "roundM": 0.0015, "color": "#EDB445" }] }
+  ],
+  "joints": [
+    { "id": "small", "pivot": "small", "on": "plate", "axis": [0, -1, 0], "frictionNm": 0.002, "motor": { "mostNm": 0.15, "speedDegS": 120 }, "byHand": true },
+    { "id": "large", "pivot": "large", "on": "plate", "axis": [0, 1, 0], "frictionNm": 0.005, "follows": { "joint": "small", "ratio": 0.5 } }
+  ],
+  "events": [{ "atS": 3, "drop": "cube" }],
+  "expect": [
+    { "joint": "small", "check": "stalls", "label": "The cube stops the motor, which gives all it has" },
+    { "joint": "large", "measure": "travelDeg", "least": 300, "most": 480, "label": "The large gear has turned freely until then" },
+    { "item": "cube", "check": "ends-on", "on": "large", "label": "The cube is still on the gear" }
+  ],
+  "durationS": 9
+}

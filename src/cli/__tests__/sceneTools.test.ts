@@ -67,15 +67,63 @@ describe('the scenes of the repository', () => {
     scene.expect = scene.expect.filter(({ item }: any) => item !== 'lamp');
     expect((await tryScene(await folderOf(scene), libraryDir)).report).toMatchObject({ ok: true, atRest: true });
   });
+
+  /** An example with something changed, and its meshes next to it. */
+  const changed = async (example: string, change: (scene: any) => void) => {
+    const folder = await mkdtemp(join(root, 'scene-'));
+    await cp(`examples/${example}`, folder, { recursive: true });
+    const scene = JSON.parse(await readFile(join(folder, 'scene.json'), 'utf8'));
+    change(scene);
+    await writeFile(join(folder, 'scene.json'), JSON.stringify(scene));
+    return (await tryScene(folder, libraryDir)).report;
+  };
+  const statuses = ({ expected }: { expected: { status: string }[] }) => expected.map(({ status }) => status);
+  const joint = (scene: any, id: string) => scene.joints.find((one: any) => one.id === id);
+
+  it('has a machine that draws the star that was wanted, and lifts its pen in between', async () => {
+    const { report } = await tryScene('examples/star-machine', libraryDir);
+    expect(report).toMatchObject({ ok: true, traces: [{ id: 'drawing', lines: 4, full: false }] });
+    expect(report.traces![0]!.offM).toBeLessThan(1e-4);
+    // A pen that stays down draws the ways between its lines too, and a cam that is a little too small another star.
+    expect(statuses(await changed('star-machine', (scene) => (joint(scene, 'up-down').follows.cam = joint(scene, 'up-down').follows.cam.map(([deg, m]: number[], i: number) => [deg, i < 8 ? m : -0.008]).slice(0, -8))))).toEqual(['PASS', 'FAIL', 'FAIL']);
+    expect(statuses(await changed('star-machine', (scene) => (joint(scene, 'left-right').follows.cam = joint(scene, 'left-right').follows.cam.map(([deg, m]: number[]) => [deg, m! * 0.97]))))[1]).toBe('FAIL');
+  }, 30_000);
+
+  it('has a bee that rises and flaps its wings, unless its crank is too weak to lift it', async () => {
+    const { report } = await tryScene('examples/bee-toy', libraryDir);
+    expect(report.ok).toBe(true);
+    // What all that weighs on its cams takes at most, worked out from how steep they are.
+    expect(report.joints![0]!.motor!.peak).toBeCloseTo(0.0364, 3);
+    expect(statuses(await changed('bee-toy', (scene) => (joint(scene, 'crank').motor.mostNm = 0.005)))).toEqual(['FAIL', 'FAIL', 'FAIL', 'FAIL']);
+  }, 30_000);
+
+  it('has two gears that a cube stops: their motor gives all it has, and only then', async () => {
+    const { report } = await tryScene('examples/two-gears', libraryDir);
+    expect(report.ok).toBe(true);
+    expect(report.joints).toMatchObject([{ motor: { effort: 0.15, speed: 0 } }, { follows: { joint: 'small' } }]);
+    expect(report.joints![1]!.end).toBeCloseTo(report.joints![0]!.end / 2, 1);
+    expect(statuses(await changed('two-gears', (scene) => (scene.events = [])))[0]).toBe('FAIL');
+  }, 30_000);
+
+  it.each([
+    ['comes a little earlier', (scene: any) => (scene.events[0].atS = 2.9)],
+    ['meets twice the motor', (scene: any) => (joint(scene, 'small').motor.mostNm = 0.3)],
+  ])('has two gears that the cube stops as well when it %s', async (_, change) => {
+    const report = await changed('two-gears', change);
+    expect(statuses(report)).toEqual(['PASS', 'PASS', 'PASS']);
+    expect(report.warnings).toBeUndefined();
+  }, 30_000);
 });
 
 describe('docs/scenes.md', () => {
   it('has examples that play as they are written', async () => {
     const text = await readFile('docs/scenes.md', 'utf8');
-    const [smallest, lantern] = [...text.matchAll(/```json\n([\s\S]+?)```/g)].map(([, json]) => json!);
-    const folder = await folderOf({});
-    await writeFile(join(folder, 'scene.json'), smallest!);
-    expect((await tryScene(folder, libraryDir)).report.ok).toBe(true);
+    const [smallest, lifter, lantern] = [...text.matchAll(/```json\n([\s\S]+?)```/g)].map(([, json]) => json!);
+    for (const scene of [smallest, lifter]) {
+      const folder = await folderOf({});
+      await writeFile(join(folder, 'scene.json'), scene!);
+      expect((await tryScene(folder, libraryDir)).report.ok).toBe(true);
+    }
     const drafts = await folderOf(JSON.parse(`{${lantern}}`));
     expect((await tryScene(drafts, libraryDir)).report.items[0]!.massKg).toBe(0.3);
     expect((await keepElement(drafts, 'lantern', libraryDir)).use).toBe('lantern@1');
@@ -321,6 +369,21 @@ describe('the library', () => {
     await expect(keep((cat) => (changed(cat), (cat.example.expect = [{ item: 'cat', check: 'tips-over' }])))).rejects.toThrow(/does not do what it expects, so it is not kept\. Cat tips over: 0° at most/);
     await expect(keepElement(await catDraft(() => {}), 'dog', libraryDir)).rejects.toThrow(/there is no draft "dog"\. There is cat\./);
     expect(await readdir(join(libraryDir, 'cat'))).toEqual(['1', 'state.json']);
+  });
+
+  it('does not keep a mechanism that only does what it expects because something was changed or left out on the way', async () => {
+    const draft = (massKg: number, joint: object, expected: object, trace?: object) => {
+      const item = { body: 'free', massKg, shapes: [{ box: [0.02, 0.02, 0.02] }] };
+      const example = { durationS: 1, items: [{ id: 'a', use: 'slider', atM: [0, trace ? 0.03 : 1, 0] }], joints: [{ id: 'a', slide: 'a', axis: [1, 0, 0], ...joint }], ...(trace && { traces: [{ id: 'ink', by: 'a', on: 'floor', atM: [0, -0.03, 0], ...trace }] }), expect: [expected] };
+      return folderOf({ elements: { slider: { name: 'Slider', description: 'A cube on a rail.', rights: 'Test, MIT.', item, example } }, items: [{ id: 'one', use: 'slider' }] });
+    };
+    // A weight that swings there and back in half a second is not stopped.
+    const swings = await draft(1, { spring: { nPerM: (4 * Math.PI) ** 2, damping: 0 }, motor: { mostN: 2, speedMS: 0.5 } }, { joint: 'a', check: 'stalls' });
+    // 10 N push a spring of 5000 N/m by 2 mm, and a line that may be 5 mm long is not 7 mm long.
+    const stiff = await draft(0.02, { spring: { nPerM: 5000, damping: 1 }, motor: { mostN: 10, speedMS: 0.05 } }, { joint: 'a', measure: 'endM', least: 0.006 });
+    const inked = await draft(0.05, { motor: { mostN: 50, speedMS: 1 } }, { trace: 'ink', measure: 'lengthM', least: 0.007 }, { mostM: 0.005 });
+    for (const folder of [swings, stiff, inked]) await expect(keepElement(folder, 'slider', libraryDir)).rejects.toThrow(/does not do what it expects, so it is not kept/);
+    expect((await searchLibrary(libraryDir, 'slider')).elements).toEqual([]);
   });
 
   it('does not propose what was retired, and the scenes that use it still work', async () => {

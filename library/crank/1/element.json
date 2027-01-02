@@ -1,0 +1,168 @@
+{
+  "schemaVersion": "1.0",
+  "id": "crank",
+  "version": 1,
+  "name": "Crank",
+  "description": "An arm with a knob, to turn by hand. Its origin is the middle of its hub, below: put it on the end of a shaft with a `pivot` about its Y axis, `\"byHand\": true`, and let the other joints follow that one. Its knob is 6 cm from the axis, towards +X.",
+  "rights": "Workshop, MIT.",
+  "params": {
+    "massKg": {
+      "default": 0.04,
+      "min": 0.005,
+      "max": 2,
+      "unit": "kg"
+    },
+    "scale": {
+      "default": 1,
+      "min": 0.3,
+      "max": 5,
+      "description": "1 for a toy: its knob is then 6 cm from the axis."
+    },
+    "arm": {
+      "default": "#5E4434",
+      "description": "The color of its arm."
+    },
+    "knob": {
+      "default": "#E4674F",
+      "description": "The color of its knob and its hub."
+    }
+  },
+  "item": {
+    "body": "free",
+    "massKg": "$massKg",
+    "scale": "$scale",
+    "shapes": [
+      {
+        "cylinder": [
+          0.0115,
+          0.013
+        ],
+        "atM": [
+          0,
+          0.0065,
+          0
+        ],
+        "color": "$knob"
+      },
+      {
+        "box": [
+          0.078,
+          0.007,
+          0.015
+        ],
+        "atM": [
+          0.03,
+          0.0075,
+          0
+        ],
+        "roundM": 0.003,
+        "color": "$arm"
+      },
+      {
+        "cylinder": [
+          0.004,
+          0.008
+        ],
+        "atM": [
+          0.06,
+          0.014,
+          0
+        ],
+        "color": "#C9CDD3",
+        "roughness": 0.35
+      },
+      {
+        "capsule": [
+          0.0095,
+          0.033
+        ],
+        "atM": [
+          0.06,
+          0.0335,
+          0
+        ],
+        "color": "$knob"
+      }
+    ]
+  },
+  "example": {
+    "items": [
+      {
+        "id": "post",
+        "name": "Post",
+        "body": "fixed",
+        "shapes": [
+          {
+            "cylinder": [
+              0.009,
+              0.12
+            ],
+            "atM": [
+              0,
+              0.06,
+              0
+            ],
+            "color": "#8A6246"
+          },
+          {
+            "box": [
+              0.14,
+              0.01,
+              0.14
+            ],
+            "atM": [
+              0,
+              0.005,
+              0
+            ],
+            "roundM": 0.003,
+            "color": "#8A6246"
+          }
+        ]
+      },
+      {
+        "id": "crank",
+        "use": "crank",
+        "atM": [
+          0,
+          0.121,
+          0
+        ]
+      }
+    ],
+    "joints": [
+      {
+        "id": "turn",
+        "pivot": "crank",
+        "on": "post",
+        "axis": [
+          0,
+          -1,
+          0
+        ],
+        "frictionNm": 0.005,
+        "motor": {
+          "mostNm": 0.1
+        },
+        "byHand": true
+      }
+    ],
+    "events": [
+      {
+        "atS": 0.2,
+        "drive": "turn",
+        "speedDegS": 180,
+        "forS": 2
+      }
+    ],
+    "expect": [
+      {
+        "joint": "turn",
+        "measure": "endDeg",
+        "least": 359,
+        "most": 361,
+        "label": "It makes one turn, and stays there"
+      }
+    ]
+  }
+}

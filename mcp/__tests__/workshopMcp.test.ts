@@ -412,6 +412,14 @@ describe('workshop_scene', () => {
     expect((await call('workshop_list', {})).data.builds).toEqual([{ slug: 'a-box', name: 'A box', url: data.url }]);
   });
 
+  it('tells what could not be worked out as it was asked for, and that this is no success', async () => {
+    // A weight on a spring that swings 71 times a second.
+    const slide = { id: 'seat', slide: 'box', axis: [0, 1, 0], spring: { nPerM: 200_000, damping: 0.1 } };
+    const { data } = await call('workshop_scene', { sourceDir: await scene({ joints: [slide], expect: [{ joint: 'seat', measure: 'travelM', most: 0.001 }] }) });
+    expect(data).toMatchObject({ ok: false, expected: [{ status: 'UNSURE' }], warnings: [expect.stringMatching(/^The spring of Seat swings 71 times a second, which is too fast to be followed/)] });
+    expect((await call('workshop_scene', { sourceDir: await scene({ joints: [{ ...slide, spring: { nPerM: 200_000, damping: 1 } }], expect: [{ joint: 'seat', measure: 'travelM', most: 0.001 }] }) })).data).toMatchObject({ ok: true, expected: [{ status: 'PASS' }] });
+  });
+
   it('checks the model next to it, and those it is made of, as a model alone: nothing else is published', async () => {
     await cp('library', join(buildsDir, '../library'), { recursive: true });
     await call('workshop_scene', { sourceDir: await scene(), slug: 'a-box' });

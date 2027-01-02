@@ -5,20 +5,22 @@
  */
 
 import type { Body, Box3D, Shape, Vec, World } from 'box3d-wasm/standard';
-import { BoxGeometry, Matrix4, Quaternion, Vector3, type BufferGeometry } from 'three';
+import { BoxGeometry, Line3, Matrix4, Quaternion, Vector3, type BufferGeometry } from 'three';
 import { placeOf, meshOf, turnOf, type LoadedItem, type LoadedScene, type Piece } from '../model/loadScene';
 import type { Vec3 } from '../model/assemblySchema';
 import { wallsOf } from '../model/roomShell';
-import { LIMITS, type Expected, type SceneCamera, type SceneEvent } from '../model/sceneFile';
+import { kindOf, LIMITS, movedBy, nameFrom, type Expected, type ExpectedOfItem, type ExpectedOfJoint, type ExpectedOfTrace, type SceneCamera, type SceneEvent } from '../model/sceneFile';
 import { easeInOutCubic } from '../model/stepAnimation';
 import { GRAVITY } from './beamStress';
 import { hullOf, STEP_S, type Pose } from './box3dWorld';
 import { piecesOf, roomBox, roomIn, type Room } from './contactPieces';
 import { TOUCH } from './handBody';
 import type { Felt } from './handProbe';
+import { chainsOf, COUNTS, createMechanism, FASTEST, JOINTED, JUMPS, type JointResult, type Mechanism } from './mechanism';
 import { isOver, type Placed } from './overHole';
 import { HULL_ROOM } from './soundHull';
 import { addRoundSole, addSolid, groundOf, type Ground, type Solid } from './sole';
+import { createInk, LOOKS_M, TOUCHES_M, type Ink, type InkPoint } from './trace';
 
 const SUB_STEPS = 8;
 const FRICTION = 0.6;
@@ -55,12 +57,22 @@ const PLACED_S = 0.5;
 const HOP_S = 0.25;
 /** How far under a thing its support may be. */
 const REACH_M = 0.03;
+/** Box3D lets nothing bounce that comes slower than this. */
+const BOUNCES_MS = 1;
+/** What goes along with what it stands on has the same speed, but for this share of it. */
+const SLIDES = 0.1;
 /** Nearer than this, it is on it; slower than this, it is still. */
 const TOUCH_M = 0.005;
 const MOVING_MS = 0.02;
+/** With joints, all is at rest once nothing has gone farther than this for so long. Box3D would let a slow crank fall asleep while it turns. */
+const STILL = { forS: 0.5, m: 2e-4, deg: 0.2 };
+/** Of a motor that stalls: how near it is to the most it gives, and how much of the way that it was told to go it still goes, there and back or not. */
+const STALLS = { effort: 0.98, way: 0.02 };
+/** Of something on a joint that meets a thing so many times as heavy: how far that may push it out of its place before it is said, and before nothing is sure any more, as the one may be in the other. And how far what it bears may be in it. */
+const SHOVED = { times: 10, toldM: 5e-4, mostM: 0.002 };
 
 export type Source = 'physics' | 'formula' | 'decorative';
-/** `UNSURE`: it would pass, but on a hole that the physics closes. */
+/** `UNSURE`: it would pass, but on a hole that the physics closes, or in a play that was not worked out as it was asked for. */
 export type Verdict = 'PASS' | 'FAIL' | 'UNSURE';
 export type ExpectResult = { label: string; status: Verdict; measured: string; wanted: string; failedAtS?: number; source: 'physics' };
 export type ItemResult = {
@@ -79,6 +91,7 @@ export type ItemResult = {
 };
 export type Hit = { atS: number; item: string; against: string; speedMS: number; source: 'physics' };
 export type Launch = { atS: number; item: string; speedMS: number; source: 'formula' };
+export type TraceResult = { id: string; lengthM: number; /** The times it was set down. */ lines: number; /** It had its whole length, and left no more. */ full: boolean; /** The most it is away from the lines that were wanted. */ offM?: number; source: 'physics' };
 export type SceneReport = {
   ok: boolean;
   /** How long it lasted, and whether all was at rest by then. */
@@ -89,6 +102,12 @@ export type SceneReport = {
   /** The hardest of each pair. */
   hits: Hit[];
   launches: Launch[];
+  joints?: JointResult[];
+  traces?: TraceResult[];
+  /** The joints that the user has moved by hand: then these results are not those of the scene alone. */
+  byHand?: string[];
+  /** What is not sure in this play, or at risk, in sentences. */
+  warnings?: string[];
   /** What is what in this scene, to tell whoever looks at it. */
   sources: Record<Source, string[]>;
 };
@@ -97,6 +116,8 @@ export type SceneReport = {
 export type Stage = {
   /** Before each step of the world: starts what is due, and carries what is held. */
   before(): void;
+  /** With joints, a step is cut in parts: before each one, of so many seconds. */
+  drive(seconds: number): void;
   /** After it, or each part of it: keeps what hit what. */
   hear(): void;
   /** After all of it: measures. */
@@ -117,13 +138,20 @@ export type Stage = {
   pose(id: string): Pose;
   /** The last camera that was asked for, and how long it takes to go there. */
   shot(): { camera: SceneCamera; forS: number } | null;
+  /** The user takes a joint in hand, this far from its axis, and wants it there: in radians or meters from where it started. */
+  hold(joint: string, value: number, reachM: number): void;
+  letGo(joint: string): void;
+  /** Where a joint is, in radians or meters. */
+  jointValue(joint: string): number;
+  /** The line that a trace has left, from the origin of what it is on. */
+  ink(trace: string): readonly InkPoint[];
   report(): SceneReport;
   /** Why the place where a thing stands now is not sure, in a sentence: there is only a hole or a hollow there. Null when nothing is wrong. */
   doubt(id: string): string | null;
   /** Gives back its handles. The world goes first. */
   free(): void;
 };
-export type ScenePlay = Pick<Stage, 'nowS' | 'done' | 'busy' | 'pose' | 'shot' | 'report'> & {
+export type ScenePlay = Pick<Stage, 'nowS' | 'done' | 'busy' | 'pose' | 'shot' | 'hold' | 'letGo' | 'jointValue' | 'ink' | 'report'> & {
   /** Moves it by `STEP_S`. */
   step(): void;
   destroy(): void;
@@ -133,6 +161,8 @@ const FLOOR = 'floor';
 const vec = ([x, y, z]: readonly number[]): Vec => ({ x: x!, y: y!, z: z! });
 const triple = ({ x, y, z }: Vec): [number, number, number] => [x, y, z];
 const rounded = (value: number, digits = 2): number => Number(value.toFixed(digits)) + 0;
+/** What a motor or a link gives. A small motor has very little of it: four digits that count, and not four after the point. */
+const roundedEffort = (value: number): number => (Math.abs(value) < 1 ? rounded(Number(value.toPrecision(4)), 9) : rounded(value, 4));
 
 /** The speed that takes a thing over a height and down to another place, without air. */
 export function launchSpeed(from: Vec, to: Vec, overM: number): Vec {
@@ -142,7 +172,7 @@ export function launchSpeed(from: Vec, to: Vec, overM: number): Vec {
   return { x: (to.x - from.x) / flightS, y: up, z: (to.z - from.z) / flightS };
 }
 
-type Staged = Pick<LoadedScene, 'room' | 'items' | 'events' | 'expect' | 'durationS' | 'lights'>;
+type Staged = Pick<LoadedScene, 'room' | 'items' | 'events' | 'expect' | 'durationS' | 'lights'> & Partial<Pick<LoadedScene, 'joints' | 'traces'>>;
 type StageOptions = {
   /** Where the origin of the world is in the scene, and how it is turned about Y, in degrees. The events and the results stay those of the scene. */
   origin?: { atM: readonly number[]; turnYDeg: number };
@@ -175,7 +205,8 @@ export const cutIn = ({ items }: Pick<Staged, 'items'>, room: Room, origin: Orig
     return item.pieces.filter(({ touched, shape, geometry }) => touched && !isAsSeen(shape) && !isOutOfReach(item, geometry, own)).map(({ geometry }) => ({ geometry, room: own }));
   });
 
-type Mover = { item: LoadedItem; body: Body; solids: Solid[]; massKg: number; upLocal: Vector3; held: boolean; start: Vec; maxTiltDeg: number; maxMovedM: number };
+type Mover = { item: LoadedItem; body: Body; solids: Solid[]; /** What gives it its weight. */ weights: Weight[]; massKg: number; upLocal: Vector3; held: boolean; start: Vec; maxTiltDeg: number; maxMovedM: number };
+type Weight = { shape: Shape; density: number };
 type Move = { id: string; fromS: number; forS: number; from: Pose; to: Pose };
 
 export function createStage(world: World, scene: Staged, { origin, given, felt }: StageOptions = {}): Stage {
@@ -218,20 +249,28 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
   };
   const ghosts = new Map<string, Pose>();
   const fixed = new Map<string, Pose>();
-  const free = () => [...shapes.splice(0), ...bodies.splice(0)].forEach((handle) => handle.delete());
+  const still = new Map<string, Body>();
+  const { joints = [], traces = [] } = scene;
+  let mechanism: Mechanism | null = null;
+  const inks = new Map<string, Ink>();
+  const free = () => {
+    mechanism?.free();
+    for (const handle of [...shapes.splice(0), ...bodies.splice(0)]) handle.delete();
+  };
 
   const make = (options: Parameters<typeof world.createBody>[0]): Body => {
     const body = world.createBody(options);
     bodies.push(body);
     return body;
   };
-  const ofBody = (body: Body) => () => ({ position: body.getPosition(), rotation: body.getRotation() });
+  const ofBody = (body: Body): Pose => ({ position: body.getPosition(), rotation: body.getRotation() });
   const filterOf = (asSeen: boolean) => (felt ? { filter: asSeen ? TOUCH.solid : TOUCH.hull } : {});
+  const chains = chainsOf(joints);
   /** Gives the hand a piece to feel, wherever it is: what is far from it now may fall on it, or be carried there. */
   const feel = (body: Body, item: LoadedItem, { geometry, shape }: Piece, friction: number) => {
     const { id, name } = item;
     if (!isAsSeen(shape) && !isOutOfReach(item, geometry, roomOf(item, felt!.room, origin))) for (const points of piecesOf(geometry, roomOf(item, felt!.room, origin))) body.createHull({ points, maxVertices: HULL_ROOM, density: 0, friction, filter: TOUCH.felt }).delete();
-    felt!.add({ id, name, geometry, pose: ofBody(body) });
+    felt!.add({ id, name, geometry, pose: () => ofBody(body) });
   };
   const addShape = (body: Body, piece: Pick<Piece, 'shape' | 'geometry'>, surface: { friction: number; restitution: number }, solids: Solid[], ground?: Ground, reachable = true): { shape: Shape; sole?: Shape[] } => {
     const { shape, geometry } = piece;
@@ -263,9 +302,10 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     return made;
   };
   /** Gives a body the shapes of an item, and the mass it says. */
-  const fill = (body: Body, item: LoadedItem, up: Vector3): Solid[] => {
+  const fill = (body: Body, item: LoadedItem, up: Vector3): { solids: Solid[]; weights: Weight[] } => {
     const corners: Solid[] = [];
-    const surface = { friction: item.friction ?? FRICTION, restitution: item.bounce ?? 0 };
+    const chain = chains.get(item.id);
+    const surface = { friction: item.friction ?? FRICTION, restitution: item.bounce ?? 0, ...(chain && { filter: { groupIndex: -chain } }) };
     const solid = item.pieces.filter(({ touched }) => touched);
     // Only what moves stands on something.
     const ground = item.body === 'fixed' || solid.length === 0 ? undefined : groundOf(solid.map(({ geometry }) => geometry), up);
@@ -282,20 +322,22 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     });
     if (felt) for (const piece of solid) feel(body, item, piece, surface.friction);
     const total = body.getMass();
-    for (const { shape, kg, massKg } of made) if (total > 0) shape.setDensity(PROBE_DENSITY * (massKg !== undefined ? massKg / kg : item.massKg! / total), true);
-    return corners;
+    const weights = total > 0 ? made.map(({ shape, kg, massKg }) => ({ shape, density: PROBE_DENSITY * (massKg !== undefined ? massKg / kg : item.massKg! / total) })) : [];
+    for (const { shape, density } of weights) shape.setDensity(density, true);
+    return { solids: corners, weights };
   };
 
   try {
     const floor = make({ type: 'static', ...poseIn({ position: { x: 0, y: -0.05, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } }) });
+    still.set(FLOOR, floor);
     keep(floor.createBox({ halfExtents: { x: FLOOR_HALF_M, y: 0.05, z: FLOOR_HALF_M }, friction: scene.room?.friction ?? FLOOR_FRICTION, enableContactEvents: true, enableHitEvents: true, ...filterOf(true) }), FLOOR);
-    felt?.add({ id: FLOOR, name: 'the floor', geometry: new BoxGeometry(2 * FLOOR_HALF_M, 0.1, 2 * FLOOR_HALF_M), pose: ofBody(floor) });
+    felt?.add({ id: FLOOR, name: 'the floor', geometry: new BoxGeometry(2 * FLOOR_HALF_M, 0.1, 2 * FLOOR_HALF_M), pose: () => ofBody(floor) });
     if (scene.room) {
       for (const { atM, turnY, pieces, openings } of wallsOf(scene.room)) {
         const wall = make({ type: 'static', ...poseIn({ position: vec(atM), rotation: turnOf([0, (turnY * 180) / Math.PI, 0]) }) });
         for (const { x, y, w, h } of [...pieces, ...openings.filter(({ pane }) => pane)]) {
           keep(wall.createBox({ halfExtents: { x: w / 2, y: h / 2, z: WALL_M / 2 }, offset: { x, y, z: -WALL_M / 2 }, friction: FRICTION, enableContactEvents: true, enableHitEvents: true, ...filterOf(true) }), 'wall');
-          felt?.add({ id: 'wall', name: 'a wall', geometry: new BoxGeometry(w, h, WALL_M).translate(x, y, -WALL_M / 2), pose: ofBody(wall) });
+          felt?.add({ id: 'wall', name: 'a wall', geometry: new BoxGeometry(w, h, WALL_M).translate(x, y, -WALL_M / 2), pose: () => ofBody(wall) });
         }
       }
     }
@@ -307,21 +349,39 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
         continue;
       }
       if (item.id === given?.id) {
-        movers.set(item.id, { item, body: given.body, solids: given.solids, massKg: given.massKg, upLocal: new Vector3(0, 1, 0), held: false, start: given.body.getPosition(), maxTiltDeg: 0, maxMovedM: 0 });
+        movers.set(item.id, { item, body: given.body, solids: given.solids, weights: [], massKg: given.massKg, upLocal: new Vector3(0, 1, 0), held: false, start: given.body.getPosition(), maxTiltDeg: 0, maxMovedM: 0 });
         continue;
       }
       const moves = item.body !== 'fixed';
-      const body = make({ type: moves ? 'dynamic' : 'static', ...poseIn(pose), angularDamping: SPIN_DAMPING, ...(item.upright && { motionLocks: { angularX: true, angularZ: true } }) });
+      // A joint says itself what slows it down. Old contacts would let parts that pass close by stop against nothing.
+      const jointed = joints.some((joint) => movedBy(joint) === item.id);
+      const body = make({ type: moves ? 'dynamic' : 'static', ...poseIn(pose), angularDamping: jointed ? 0 : SPIN_DAMPING, ...(item.upright && { motionLocks: { angularX: true, angularZ: true } }), ...(joints.length > 0 && { enableContactRecycling: false }) });
       const upLocal = new Vector3(0, 1, 0).applyQuaternion(turnOf(item.turnDeg).invert());
-      const solids = fill(body, item, upLocal);
+      const { solids, weights } = fill(body, item, upLocal);
       if (!moves) {
         fixed.set(item.id, pose);
+        still.set(item.id, body);
         continue;
       }
       const massKg = body.getMass();
       if (item.body === 'held') body.setType('kinematic');
-      movers.set(item.id, { item, body, solids, massKg, upLocal, held: item.body === 'held', start: poseIn(pose).position, maxTiltDeg: 0, maxMovedM: 0 });
+      movers.set(item.id, { item, body, solids, weights, massKg, upLocal, held: item.body === 'held', start: poseIn(pose).position, maxTiltDeg: 0, maxMovedM: 0 });
     }
+    const bodyOf = (id: string) => movers.get(id)?.body ?? still.get(id)!;
+    if (joints.length > 0) {
+      world.enableSleeping(false);
+      mechanism = createMechanism(world, joints, (id) => {
+        const mover = movers.get(id);
+        const name = scene.items.find((item) => item.id === id)!.name;
+        if (!mover || id === given?.id) return { name, body: bodyOf(id), ...(mover && { moves: 'alone' as const }) };
+        const weigh = (times: number) => mover.weights.forEach(({ shape, density }, i) => shape.setDensity(density * times, i === mover.weights.length - 1));
+        return { name, body: mover.body, moves: { massKg: mover.massKg, upright: mover.item.upright ?? false, held: () => mover.held, weigh } };
+      });
+    }
+    // The floor is counted from the origin of the scene, and not from the middle of its body.
+    const ground = poseIn({ position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } });
+    const seen = (id: string) => ({ body: bodyOf(id), place: () => (id === FLOOR ? ground : (mechanism?.place(id) ?? ofBody(bodyOf(id)))) });
+    for (const trace of traces) inks.set(trace.id, createInk(trace, seen(trace.by), seen(trace.on), solids.filter(({ id }) => id === trace.on).map(({ shape }) => shape)));
   } catch (error) {
     free();
     throw error;
@@ -330,6 +390,11 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
   const waiting: SceneEvent[] = [...scene.events];
   const lastS = Math.max(0, ...scene.events.map((event) => event.atS + ('forS' in event ? (event.forS ?? 0) : 0)));
   let moves: Move[] = [];
+  /** When each motor stops that was driven for a time. */
+  const stops = new Map<string, number>();
+  const byHand = new Set<string>();
+  /** When the user last had a joint in hand. */
+  let handS = -Infinity;
   let shot: ReturnType<ScenePlay['shot']> = null;
   let steps = 0;
   const nowS = () => steps * STEP_S;
@@ -338,7 +403,8 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
 
   const pose = (id: string): Pose => {
     const mover = movers.get(id);
-    return mover ? poseOut({ position: mover.body.getPosition(), rotation: mover.body.getRotation() }) : (ghosts.get(id) ?? fixed.get(id)!);
+    if (!mover) return ghosts.get(id) ?? fixed.get(id)!;
+    return poseOut(mechanism?.place(id) ?? ofBody(mover.body));
   };
 
   const start = (event: SceneEvent) => {
@@ -358,6 +424,10 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     } else if ('push' in event) {
       const { body } = movers.get(event.push)!;
       body.applyLinearImpulse(wayIn(vec(event.impulseNs)), event.atM ? body.getWorldPoint(vec(event.atM)) : body.getWorldCenterOfMass(), true);
+    } else if ('drive' in event) {
+      mechanism!.tell(event.drive, (event.speedDegS ?? event.speedMS)!);
+      stops.delete(event.drive);
+      if (event.forS !== undefined) stops.set(event.drive, event.atS + event.forS);
     } else {
       const { body, massKg, item } = movers.get(event.launch)!;
       const speed = launchSpeed(body.getPosition(), pointIn(vec(event.toM)), event.overM);
@@ -385,8 +455,11 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
   const arrive = () => {
     const there = moves.filter(({ fromS, forS }) => nowS() >= fromS + forS - 1e-9);
     if (there.length === 0) return;
-    for (const { id } of there) {
+    for (const { id, to } of there) {
       const body = movers.get(id)?.body;
+      // Box3D takes it there by what it goes in a step, which is short of a large turn. Without a joint, all stays as it was before there were any.
+      const { position, rotation } = poseIn(to);
+      if (mechanism) body?.setTransform(position, rotation);
       body?.setLinearVelocity({ x: 0, y: 0, z: 0 });
       body?.setAngularVelocity({ x: 0, y: 0, z: 0 });
     }
@@ -461,20 +534,145 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
       if (seen.steps > hopSteps) seen.failedAtS ??= (steps - hopSteps) * STEP_S;
     }
   };
+  /** How many times each item touches each other one, or is about to, and what each one on a joint met that may move too. */
+  const touches = new Map<string, Map<string, number>>();
+  /** What bounced off something that gives way. */
+  const bounced = new Map<string, [string, string]>();
+  const met = new Map<string, Set<string>>();
   const hear = () => {
-    for (const { shapeUserDataA, shapeUserDataB, approachSpeed } of world.getContactEvents().hit) {
+    const { begin, end, hit } = world.getContactEvents();
+    if (mechanism) {
+      for (const [pairs, by] of [[begin, 1], [end, -1]] as const) {
+        for (const { shapeUserDataA, shapeUserDataB } of pairs) {
+          const [a, b] = [owners.get(shapeUserDataA!), owners.get(shapeUserDataB!)];
+          for (const [id, other] of [[a, b], [b, a]]) {
+            if (!id) continue;
+            const all = touches.get(id) ?? new Map<string, number>();
+            touches.set(id, all.set(other ?? '', (all.get(other ?? '') ?? 0) + by));
+            if (other && movers.has(other) && mechanism.place(id)) met.set(id, (met.get(id) ?? new Set()).add(other));
+          }
+        }
+      }
+      mechanism.read((id) => {
+        const now = [...(touches.get(id) ?? [])].filter(([, times]) => times > 0).map(([other]) => other);
+        const all = new Set([...now, ...[...bullets].filter((other) => comesTo(other, id))]);
+        return all.size > 0 ? [...all].flatMap((other) => movers.get(other)?.body ?? []) : null;
+      });
+    }
+    for (const ink of inks.values()) ink.draw();
+    for (const { shapeUserDataA, shapeUserDataB, approachSpeed } of hit) {
       const [a, b] = [owners.get(shapeUserDataA), owners.get(shapeUserDataB)];
       if (!a || !b || a === b) continue;
       const [item, against] = movers.has(a) ? [a, b] : [b, a];
+      if (approachSpeed > BOUNCES_MS && [a, b].some((id) => movers.get(id)?.item.bounce)) {
+        for (const [one, other] of [[a, b], [b, a]] as const) if (mechanism?.givesWay(other)) bounced.set(`${one} ${other}`, [one, other]);
+      }
       const pair = [a, b].sort().join(' ');
       if (approachSpeed > (hits.get(pair)?.speedMS ?? 0)) hits.set(pair, { atS: rounded(nowS() + STEP_S), item, against, speedMS: rounded(approachSpeed), source: 'physics' });
     }
   };
 
-  const atRest = () => moves.length === 0 && world.getAwakeBodyCount() === 0;
+  /** How far a thing reaches from its origin. */
+  const reaches = new Map<string, number>();
+  const reachOf = (id: string): number => {
+    if (!reaches.has(id)) reaches.set(id, movers.get(id)!.solids.reduce((most, { points, radiusM }) => points.reduce((far, { x, y, z }) => Math.max(far, Math.hypot(x, y, z) + radiusM), most), 0));
+    return reaches.get(id)!;
+  };
+  /** In a scene with joints, what is not on one. */
+  const alone = [...movers].filter(([id]) => mechanism && !mechanism.place(id));
+  /** What goes round on something goes straight on in each part of a step, and so away from the axis. How far that took it. */
+  const crept = new Map<string, { on: string; byM: number }>();
+  const creep = (id: string, body: Body) => {
+    const [go, place] = [new Vector3().copy(body.getLinearVelocity()), new Vector3().copy(body.getPosition())];
+    for (const [on, times] of touches.get(id) ?? []) {
+      const under = times > 0 ? movers.get(on)?.body : undefined;
+      if (!under) continue;
+      const spin = new Vector3().copy(under.getAngularVelocity());
+      const along = new Vector3().copy(under.getLinearVelocity()).add(spin.clone().cross(place.clone().sub(under.getWorldCenterOfMass())));
+      // What slides on it goes off anyway.
+      if (along.distanceTo(go) > SLIDES * go.length()) continue;
+      const was = crept.get(id);
+      crept.set(id, { on, byM: (was?.byM ?? 0) + spin.cross(go).length() * COUNTS * (STEP_S / JOINTED.parts) ** 2 });
+    }
+  };
+  /** What went as fast as Box3D lets anything go, or nearly: what it touches may have slowed it down since. */
+  const fastest = { turns: new Set<string>(), flies: new Set<string>() };
+  const turnsAtMost = (FASTEST.turn * JOINTED.parts) / (2 * Math.PI * STEP_S);
+  const watch = () => {
+    for (const [id, { body, held }] of alone) {
+      const [go, spin] = [body.getLinearVelocity(), body.getAngularVelocity()].map(({ x, y, z }) => Math.hypot(x, y, z)) as [number, number];
+      if (spin > FASTEST.nearly * 2 * Math.PI * turnsAtMost) fastest.turns.add(id);
+      if (go > FASTEST.nearly * FASTEST.goMS) fastest.flies.add(id);
+      if (!held) creep(id, body);
+    }
+  };
+  /** When one is so fast that it may be past something before that is felt, Box3D looks at its whole way. */
+  const bullets = new Set<string>();
+  /** Box3D only tells that it is about to hit something when it does: whether it may in the next two parts of a step. */
+  const comesTo = (fast: string, id: string): boolean => {
+    const [body, other] = [movers.get(fast)!.body, movers.get(id)!.body];
+    const apart = new Vector3().copy(body.getPosition()).sub(other.getPosition());
+    const go = new Vector3().copy(body.getLinearVelocity()).sub(other.getLinearVelocity());
+    return apart.dot(go) < 0 && apart.length() < reachOf(fast) + reachOf(id) + (2 * go.length() * STEP_S) / JOINTED.parts;
+  };
+  const aim = () => {
+    for (const [id, { body }] of alone) {
+      const { x, y, z } = body.getLinearVelocity();
+      const fast = (Math.hypot(x, y, z) * STEP_S) / JOINTED.parts > JUMPS.m;
+      if (fast !== bullets.has(id)) body.setBullet(fast);
+      if (fast) bullets.add(id);
+      else bullets.delete(id);
+    }
+  };
+  /** It does not do that for two that are both that fast. Then those that went by each other in a step may have met, or not. */
+  const passed = new Map<string, [string, string]>();
+  let wereAt: Map<string, Pose> | null = null;
+  const pass = (poses: Map<string, Pose>) => {
+    const fast = [...poses].flatMap(([id, { position: p, rotation: q }]) => {
+      const { position, rotation } = wereAt?.get(id) ?? { position: p, rotation: q };
+      const [from, to] = [new Vector3().copy(position), new Vector3().copy(p)];
+      const farM = from.distanceTo(to) + reachOf(id) * new Quaternion().copy(rotation as Quaternion).angleTo(new Quaternion().copy(q as Quaternion));
+      return farM > JOINTED.parts * JUMPS.m ? [{ id, from, to, farM }] : [];
+    });
+    wereAt = poses;
+    fast.forEach((a, i) => {
+      for (const b of fast.slice(i + 1)) {
+        if (a.farM + b.farM < 4 * JOINTED.parts * JUMPS.m || mechanism!.together(a.id, b.id)) continue;
+        const way = new Line3(a.from.clone().sub(b.from), a.to.clone().sub(b.to));
+        const at = way.closestPointToPointParameter(new Vector3(), false);
+        if (at > 0 && at < 1 && way.at(at, new Vector3()).length() < reachOf(a.id) + reachOf(b.id)) passed.set(`${a.id} ${b.id}`, [a.id, b.id]);
+      }
+    });
+  };
+
+  /** Where all was a moment ago, and whether it has been there ever since. */
+  let mark: { steps: number; poses: Map<string, Pose>; still: boolean } | null = null;
+  let quiet = false;
+  const settle = () => {
+    if (!mechanism) return;
+    const poses = new Map([...movers].map(([id, { body }]) => [id, ofBody(body)]));
+    pass(poses);
+    if (mark) {
+      // At every step: what swings or turns may be back where it was after a while.
+      mark.still &&= [...poses].every(([id, { position, rotation }]) => {
+        const { position: p, rotation: q } = mark!.poses.get(id)!;
+        const turned = 2 * Math.acos(Math.min(1, Math.abs(q.x * rotation.x + q.y * rotation.y + q.z * rotation.z + q.w * rotation.w)));
+        return Math.hypot(position.x - p.x, position.y - p.y, position.z - p.z) < STILL.m && (turned * 180) / Math.PI < STILL.deg;
+      });
+      quiet &&= mark.still;
+      if ((steps - mark.steps) * STEP_S < STILL.forS - STEP_S / 2) return;
+    }
+    quiet = mark !== null && mark.still;
+    mark = { steps, poses, still: true };
+  };
+  /** A motor goes as it was told, however slowly. */
+  const drives = () => joints.some(({ id, motor }) => motor && (({ went, toGo }) => toGo > 0 && went > STALLS.way * toGo)(mechanism!.lately(id)));
+  const atRest = () => moves.length === 0 && (mechanism ? quiet && !mechanism.held() && !drives() : world.getAwakeBodyCount() === 0);
   const done = () => {
-    if (scene.durationS !== undefined) return nowS() >= scene.durationS;
-    return nowS() >= lastS + SETTLE_S.least && (atRest() || nowS() >= lastS + SETTLE_S.most);
+    if (mechanism?.held()) return false;
+    const last = Math.max(lastS, handS);
+    if (scene.durationS !== undefined) return nowS() >= Math.max(scene.durationS, handS + SETTLE_S.least);
+    return nowS() >= last + SETTLE_S.least && (atRest() || nowS() >= last + SETTLE_S.most);
   };
 
   const nameOf = (id: string | null | undefined) => scene.items.find((item) => item.id === id)?.name ?? (id === FLOOR ? 'the floor' : id === 'wall' ? 'a wall' : 'nothing');
@@ -492,7 +690,95 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     const where = found === null ? 'with nothing right under its middle' : found.gapM > TOUCH_M ? `${cm(found.gapM)} above ${nameOf(found.id)}` : `on ${nameOf(found.id)}`;
     return `ends ${where}${Math.hypot(x, y, z) > MOVING_MS ? ', still moving' : ''}`;
   };
-  const judge = (one: Expected): ExpectResult => {
+  /** A measure between two limits. `each`: of its unit in the file, as meters are told in millimeters when they are small. */
+  const between = ({ most = Infinity, least = -Infinity }: { most?: number; least?: number }, value: number, digits: number, unit: string, each = 1) => ({
+    // At a stop, it is there but for the last digit.
+    passed: value >= least - 1e-9 && value <= most + 1e-9,
+    measured: `${told(value * each, digits, most * each, least * each)}${unit}`,
+    wanted: [least > -Infinity && `≥ ${rounded(least * each, 6)}${unit}`, most < Infinity && `≤ ${rounded(most * each, 6)}${unit}`].filter(Boolean).join(', '),
+  });
+  const SMALL_M = 0.1;
+  const lengthIn = (one: { most?: number; least?: number }, value: number) => (Math.max(Math.abs(value), Math.abs(one.most ?? 0), Math.abs(one.least ?? 0)) < SMALL_M ? between(one, value, 2, ' mm', 1000) : between(one, value, 3, ' m'));
+  const judgeJoint = (one: ExpectedOfJoint): ExpectResult => {
+    const name = nameFrom(one.joint);
+    const result = mechanism!.results().find(({ id }) => id === one.joint)!;
+    const turns = result.unit === 'degrees';
+    if ('check' in one) {
+      const { most, told: asked } = result.motor!;
+      const { effort, went, toGo } = mechanism!.lately(one.joint);
+      const force = turns ? ' N·m' : ' N';
+      const stalls = asked !== 0 && effort >= STALLS.effort * most && went <= STALLS.way * toGo;
+      const far = (value: number) => (turns ? `${rounded(value, 1)}°` : lengthIn({}, value).measured);
+      return {
+        label: one.label ?? `${name} stalls`, status: stalls ? 'PASS' : 'FAIL', source: 'physics', wanted: `over the last half second, its motor gives its ${most}${force} and does not move it`,
+        measured: asked === 0 ? 'its motor is told to stand still at the end' : `${roundedEffort(effort)}${force} of ${most}, and it went ${far(went)} of the ${far(toGo)} that it was told to go`,
+      };
+    }
+    const travel = one.measure === 'travelDeg' || one.measure === 'travelM';
+    const value = travel ? result.highest - result.lowest : result.end;
+    const { passed, measured, wanted } = turns ? between(one, value, 1, '°') : lengthIn(one, value);
+    return { label: one.label ?? `${name}: ${travel ? 'travel' : turns ? 'turned' : 'moved'}`, status: passed ? 'PASS' : 'FAIL', measured: `${measured} ${travel ? 'from end to end' : 'from its start, at the end'}`, wanted, source: 'physics' };
+  };
+  const judgeTrace = (one: ExpectedOfTrace): ExpectResult => {
+    const ink = inks.get(one.trace)!;
+    const off = one.measure === 'offM';
+    const label = one.label ?? `${nameFrom(one.trace)}: ${off ? 'distance from the wanted lines' : 'length'}`;
+    const value = off ? ink.offM() : ink.lengthM();
+    const { passed, measured, wanted } = lengthIn(one, value ?? 0);
+    const cut = ink.cutShort();
+    if (ink.points.length === 0) {
+      const near = ink.nearestM();
+      const measured = `nothing was drawn: its point was never ${near < Infinity ? `nearer than ${told(near * 1000, 1, TOUCHES_M * 1000)} mm` : `within ${LOOKS_M * 1000} mm`} of what is solid there, and ${TOUCHES_M * 1000} mm is touching`;
+      return { label, status: 'FAIL', measured, wanted, source: 'physics' };
+    }
+    const result: ExpectResult = { label, status: passed ? 'PASS' : 'FAIL', measured: off ? `${measured} at most` : measured, wanted, source: 'physics' };
+    // A line that is long enough stays so, whatever would have come after.
+    return cut && !(passed && !off && one.most === undefined) ? unsure(result, cut) : result;
+  };
+  const unsure = (result: ExpectResult, why: string): ExpectResult => ({ ...result, status: result.status === 'PASS' ? 'UNSURE' : result.status, measured: `${result.measured.replace(/\.$/, '')}. But ${why}` });
+  /** What of this play could not be worked out as it was asked for, and what was not played. */
+  const doubts = (): string[] => {
+    const late = done() ? waiting.find((event) => !('camera' in event)) : undefined;
+    return [
+      ...(mechanism?.doubts() ?? []),
+      ...light().unsure,
+      ...[...fastest.turns].map((id) => `${nameOf(id)} turned as fast as anything can here, ${turnsAtMost} times a second, and may have been slowed down`),
+      ...[...fastest.flies].map((id) => `${nameOf(id)} went as fast as anything can here, ${FASTEST.goMS} m/s, and may have been slowed down`),
+      ...[...bounced.values()].map(([one, other]) => `${nameOf(one)} bounced off ${nameOf(other)}, which gives way on its joint: there, it comes back slower than its \`bounce\` says`),
+      ...[...crept].filter(([, { byM }]) => byM > SHOVED.mostM).map(([id, { on, byM }]) => `${nameOf(id)} goes round on ${nameOf(on)}, and crept away from its axis by some ${rounded(byM * 1000, 1)} mm, which it would not do in truth`),
+      ...[...passed.values()].map(([one, other]) => `${nameOf(one)} and ${nameOf(other)} went by each other so fast that they may have gone through each other`),
+      ...(late ? [`the play ends before all has happened: the next event is at ${late.atS} s`] : []),
+    ];
+  };
+  /** What something on a joint met that weighs much more, in words. */
+  const heaviest = (id: string, before: string, after: string): string => {
+    const own = movers.get(id)!.massKg;
+    const [heavy] = [...(met.get(id) ?? [])].sort((a, b) => movers.get(b)!.massKg - movers.get(a)!.massKg);
+    const times = heavy === undefined ? 0 : movers.get(heavy)!.massKg / own;
+    return times >= SHOVED.times ? `${before}${nameOf(heavy)} is ${Math.round(times)} times as heavy${after}` : '';
+  };
+  /** What on a joint is too light for what it met, in words: that pushed it out of its place, or is in it. One reason is enough for each. `holds`: where the results are right all the same. */
+  const light = (): { unsure: string[]; holds: string[] } => {
+    const all: { unsure: string[]; holds: string[] } = { unsure: [], holds: [] };
+    if (!mechanism) return all;
+    for (const [id, { massKg }] of movers) {
+      const [name, shovedM, { byM, bearsN }] = [nameOf(id), mechanism.shoved(id), mechanism.sunk(id)];
+      const mm = (m: number) => `${rounded(m * 1000, 1)} mm`;
+      const sunk = `${name} weighs ${rounded(massKg * 1000, 1)} g and bears ${rounded(bearsN, 1)} N, so that what it touches is some ${mm(byM)} in it`;
+      if (shovedM > SHOVED.mostM) all.unsure.push(`${name} was pushed ${mm(shovedM)} out of its place, and what pushed it may have gone into it or through it${heaviest(id, ': ', '')}`);
+      else if (byM > SHOVED.mostM) all.unsure.push(sunk);
+      else {
+        const why = (shovedM > SHOVED.toldM && heaviest(id, '', ` as ${name}, and pushed it ${mm(shovedM)} out of its place`)) || (byM > SHOVED.toldM && sunk);
+        if (why) all.holds.push(`${why}. A heavier ${name} holds better`);
+      }
+    }
+    return all;
+  };
+  const judge = (one: Expected, doubt: string | undefined): ExpectResult => {
+    const result = 'joint' in one ? judgeJoint(one) : 'trace' in one ? judgeTrace(one) : judgeItem(one);
+    return doubt !== undefined && result.status === 'PASS' ? unsure(result, doubt) : result;
+  };
+  const judgeItem = (one: ExpectedOfItem): ExpectResult => {
     const { item } = one;
     const name = nameOf(item);
     const mover = movers.get(item)!;
@@ -534,15 +820,31 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
 
   return {
     before() {
-      while (waiting[0] && waiting[0].atS <= nowS() + STEP_S / 2) start(waiting.shift()!);
+      // A line begins where its point is from the start, and not a part of a step later.
+      if (steps === 0) for (const ink of inks.values()) ink.draw();
+      for (const [joint, atS] of stops) {
+        if (atS > nowS() + STEP_S / 2) continue;
+        mechanism!.tell(joint, 0);
+        stops.delete(joint);
+      }
+      const due = () => waiting.length > 0 && waiting[0]!.atS <= nowS() + STEP_S / 2;
+      if (due()) mechanism?.listen();
+      while (due()) start(waiting.shift()!);
       carry();
+      aim();
+      if (mechanism?.held()) handS = nowS() + STEP_S;
     },
-    hear,
+    drive: (seconds) => mechanism!.drive(seconds),
+    hear() {
+      hear();
+      watch();
+    },
     fastestMS: () => [...movers.values()].reduce((most, { body }) => ((v) => Math.max(most, Math.hypot(v.x, v.y, v.z)))(body.getLinearVelocity()), 0),
     after() {
       steps++;
       arrive();
       measure();
+      settle();
     },
     topOf(id, x, z) {
       const from = pointIn({ x, y: 2 * LIMITS.farM, z });
@@ -559,9 +861,18 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     busy: () => !atRest() || waiting.length > 0,
     pose,
     shot: () => shot,
+    hold(joint, value, reachM) {
+      byHand.add(joint);
+      mechanism!.hold(joint, value, reachM);
+    },
+    letGo: (joint) => mechanism!.letGo(joint),
+    jointValue: (joint) => mechanism!.value(joint),
+    ink: (trace) => inks.get(trace)!.points,
     doubt,
     report() {
-      const expected = scene.expect.map(judge);
+      const wrong = doubts();
+      const expected = scene.expect.map((one) => judge(one, wrong[0]));
+      const warnings = [...wrong, ...[...inks.values()].flatMap((ink) => ink.cutShort() ?? []), ...light().holds].map((one) => `${one.charAt(0).toUpperCase()}${one.slice(1)}.`);
       return {
         ok: expected.every(({ status }) => status === 'PASS'),
         durationS: rounded(nowS()),
@@ -573,10 +884,29 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
         })),
         hits: [...hits.values()].sort((a, b) => a.atS - b.atS),
         launches,
+        ...(mechanism && { joints: mechanism.results().map(roundedJoint) }),
+        ...(inks.size > 0 && {
+          traces: [...inks].map(([id, ink]) => {
+            const offM = ink.offM();
+            return { id, lengthM: rounded(ink.lengthM(), 4), lines: ink.points.filter(({ starts }) => starts).length, full: ink.full(), ...(offM !== null && { offM: rounded(offM, 5) }), source: 'physics' as const };
+          }),
+        }),
+        ...(byHand.size > 0 && { byHand: [...byHand] }),
+        ...(warnings.length > 0 && { warnings }),
         sources: sourcesOf(scene, (id) => movers.get(id)!.massKg),
       };
     },
     free,
+  };
+}
+
+function roundedJoint({ motor, follows, ...joint }: JointResult): JointResult {
+  const digits = joint.unit === 'degrees' ? 2 : 5;
+  const far = (value: number) => rounded(value, digits);
+  return {
+    ...joint, end: far(joint.end), lowest: far(joint.lowest), highest: far(joint.highest), ...(joint.apartM !== undefined && { apartM: rounded(joint.apartM, 5) }),
+    ...(motor && { motor: { effort: roundedEffort(motor.effort), peak: roundedEffort(motor.peak), most: motor.most, told: far(motor.told), speed: far(motor.speed) } }),
+    ...(follows && { follows: { ...follows, effort: roundedEffort(follows.effort) } }),
   };
 }
 
@@ -587,19 +917,29 @@ export function sourcesOf(scene: Omit<Staged, 'expect' | 'durationS'>, massOf: (
   const shown = scene.items.filter(({ body }) => body === 'ghost').map(({ name }) => name);
   const partly = scene.items.filter(({ body, pieces }) => body !== 'ghost' && pieces.some(({ touched }) => !touched));
   const moving = scene.items.filter(({ body }) => body === 'free' || body === 'held');
+  const { joints = [], traces = [] } = scene;
+  const nameOf = (id: string | undefined) => (id === undefined ? 'the room' : id === FLOOR ? 'the floor' : scene.items.find((item) => item.id === id)!.name);
+  const loose = moving.filter(({ id }) => !joints.some((joint) => movedBy(joint) === id));
+  const follows = joints.flatMap((joint) => (joint.follows ? [`${nameOf(movedBy(joint))} follows ${nameOf(movedBy(joints.find(({ id }) => id === joint.follows!.joint)!))} ${joint.follows.cam ? 'along a curve' : 'at a fixed ratio'}`] : []));
   const launched = [...new Set(scene.events.flatMap((event) => ('launch' in event ? [event.launch] : [])))].map((id) => scene.items.find((item) => item.id === id)!.name);
   const carried = moving.filter(({ body }) => body === 'held').map(({ name }) => name);
   return {
     physics: [
-      ...(moving.length > 0 ? [`How these fall, slide, tip and hit: ${moving.map(({ id, name }) => `${name} (${kg(massOf(id))})`).join(', ')}. They are solid: nothing bends or breaks.`] : []),
+      ...(loose.length > 0 ? [`How these fall, slide, tip and hit: ${loose.map(({ id, name }) => `${name} (${kg(massOf(id))})`).join(', ')}. They are solid: nothing bends or breaks.`] : []),
+      ...(joints.length > 0 ? [`How these move on their joints, with their weight, stops, springs, friction, and motors that give no more than they are set to: ${joints.map((joint) => `${nameOf(movedBy(joint))} (${kg(massOf(movedBy(joint)))}) ${kindOf(joint) === 'pivot' ? 'turns' : 'slides'} on ${nameOf(joint.on)}`).join(', ')}. What holds them never bends or wears.`] : []),
+      ...traces.map(({ by, on }) => `Where ${nameOf(by)} leaves a line on ${nameOf(on)}: as long as it is within ${TOUCHES_M * 1000} mm of it.`),
       `What stops them and never moves: the floor${scene.room?.walls ? ', the walls' : ''}${still.length > 0 ? `, ${still.join(', ')}` : ''}.`,
     ],
-    formula: launched.length > 0 ? [`The speed at which ${launched.join(', ')} takes off, worked out to come down at the place asked for. The flight and the landing are physics.`] : [],
+    formula: [
+      ...(launched.length > 0 ? [`The speed at which ${launched.join(', ')} takes off, worked out to come down at the place asked for. The flight and the landing are physics.`] : []),
+      ...(follows.length > 0 ? [`Imposed, and not worked out from teeth or cams that touch: ${follows.join(', ')}. The force goes both ways: what blocks one stops the other. Nothing slips or jumps, and they pass through each other.`] : []),
+    ],
     decorative: [
       ...(shown.length > 0 ? [`Only seen, nothing touches them: ${shown.join(', ')}.`] : []),
       ...(partly.length > 0 ? [`Details that are only seen: those of ${partly.map(({ name }) => name).join(', ')}.`] : []),
       ...scene.items.filter(({ upright }) => upright).map(({ name }) => `The balance of ${name}: it is kept upright, whatever happens.`),
       ...(carried.length > 0 ? [`The hand that carries ${carried.join(', ')}: it is not there, and has no limit of force.`] : []),
+      ...traces.map(({ by }) => `The line that ${nameOf(by)} leaves: it is drawn, takes no ink and holds nothing back.`),
       `The light${scene.lights.length > 0 ? ' and the lamps: nothing here says how bright they really are' : ''}, the colors and the camera.`,
       ...scene.items.flatMap(({ name, note }) => (note ? [`${name}: ${note}`] : [])),
     ],
@@ -608,7 +948,8 @@ export function sourcesOf(scene: Omit<Staged, 'expect' | 'durationS'>, massOf: (
 
 /** A scene in a world of its own. */
 export function createScenePlay(b3: Box3D, scene: Staged): ScenePlay {
-  const world = new b3.World({ gravity: { x: 0, y: -GRAVITY, z: 0 } });
+  const jointed = (scene.joints?.length ?? 0) > 0;
+  const world = new b3.World({ gravity: { x: 0, y: -GRAVITY, z: 0 }, ...(jointed && { contactHertz: JOINTED.contactHertz }) });
   let stage: Stage | null = null;
   let alive = true;
   const destroy = () => {
@@ -627,15 +968,18 @@ export function createScenePlay(b3: Box3D, scene: Staged): ScenePlay {
     destroy();
     throw error;
   }
-  const { before, hear, after, nowS, done, busy, pose, shot, report } = stage;
+  const { before, drive, hear, after, nowS, done, busy, pose, shot, hold, letGo, jointValue, ink, report } = stage;
   return {
     step() {
       before();
-      world.step(STEP_S, SUB_STEPS);
-      hear();
+      for (let part = 0; part < (jointed ? JOINTED.parts : 1); part++) {
+        if (jointed) drive(STEP_S / JOINTED.parts);
+        world.step(jointed ? STEP_S / JOINTED.parts : STEP_S, jointed ? JOINTED.subSteps : SUB_STEPS);
+        hear();
+      }
       after();
     },
-    nowS, done, busy, pose, shot, report, destroy,
+    nowS, done, busy, pose, shot, hold, letGo, jointValue, ink, report, destroy,
   };
 }
 

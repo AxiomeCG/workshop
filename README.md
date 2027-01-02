@@ -9,7 +9,7 @@ Bring any parametric CAD assembly — from a live ClassCAD session (`?invite=...
 - **Inspect** — Dynamic `X / Y / Z` section planes, part picker with exact CAD dimensions, volume, mass, and material properties, plus live ClassCAD session connection via `@classcad/client` & `@classcad/react`.
 
 - **A place for Try it** — An object is tried where it is used: a night light on the bedside table of a child's room, then on a narrow shelf. The place is described in the data, with things that are solid and what happens there, and an agent changes it while the page is open. See [`docs/places.md`](docs/places.md).
-- **Scene** — A free 3D scene described in one `scene.json`: a room, things made of simple shapes, meshes or a model, lights, events in time and what is expected of them, played in Box3D. No code and nothing to build. What is worth it is kept in a library with its versions, and used again in other scenes. See [`docs/scenes.md`](docs/scenes.md).
+- **Scene** — A free 3D scene described in one `scene.json`: a room, things made of simple shapes, meshes or a model, mechanisms with gears, cams and motors, lights, events in time and what is expected of them, played in Box3D. No code and nothing to build. What is worth it is kept in a library with its versions, and used again in other scenes. See [`docs/scenes.md`](docs/scenes.md).
 
 The header switches between five projects: a nightstand from ClassCAD, a wall cabinet with a door, a stool of birch and oak, a case for a 3D printer, and an engraved box for a laser cutter.
 

@@ -35,7 +35,7 @@ vi.mock('../scene/Workbench', () => ({
   },
 }));
 
-const sceneStage = vi.hoisted(() => ({ props: null as unknown as { scene: { name: string; items: unknown[] }; playing: { run: number; on: boolean }; onEnd: (report: unknown) => void } }));
+const sceneStage = vi.hoisted(() => ({ props: null as unknown as { scene: { name: string; items: unknown[] }; playing: { run: number; on: boolean }; onEnd: (report: unknown) => void; onTake: () => void } }));
 vi.mock('../scene/SceneStage', () => ({
   default: (props: typeof sceneStage.props) => {
     sceneStage.props = props;
@@ -1639,6 +1639,40 @@ describe('A build with a scene', () => {
     click('Play again');
     expect(sceneStage.props.playing).toMatchObject({ run: 1, on: true });
     expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('says what is not sure, once', async () => {
+    render(<App />);
+    await screen.findByTestId('scene-stage');
+    click('Play');
+    const report = { ok: false, durationS: 2, atRest: true, items: [], hits: [], launches: [], sources: { physics: [], formula: [], decorative: [] }, expected: [{ label: 'Rail: travel', status: 'UNSURE', measured: '0 mm from end to end. But Plate was pushed 8.5 mm out of its place', wanted: '≤ 1 mm', source: 'physics' }] };
+    const notes = () => [...document.querySelectorAll('.place-note')].map(({ textContent }) => textContent);
+    // What a result says already is not said again.
+    act(() => sceneStage.props.onEnd({ ...report, warnings: ['Plate was pushed 8.5 mm out of its place.', 'Ball is 20 times as heavy as Pen, and pushed it 0.9 mm out of its place. A heavier Pen holds better.'] }));
+    expect(screen.getByRole('table', { name: 'Results' }).textContent).toContain('But Plate was pushed 8.5 mm out of its placeWanted: ≤ 1 mmUNSURE');
+    expect(screen.getByText('What is not sure here')).toBeTruthy();
+    expect(notes()).toEqual(['Ball is 20 times as heavy as Pen, and pushed it 0.9 mm out of its place. A heavier Pen holds better.']);
+    act(() => sceneStage.props.onEnd({ ...report, warnings: ['Plate was pushed 8.5 mm out of its place.'] }));
+    expect(screen.queryByText('What is not sure here')).toBeNull();
+    act(() => sceneStage.props.onEnd(report));
+    expect(notes()).toEqual([]);
+  });
+
+  it('says what can be taken by hand until it has been, plays from then on, and tells it with the results', async () => {
+    files['/builds/room/scene.json'] = JSON.stringify({ ...scene, joints: [{ id: 'roll', pivot: 'box', axis: [0, 1, 0], byHand: true }], expect: [{ joint: 'roll', measure: 'endDeg', least: 90 }] });
+    render(<App />);
+    await screen.findByTestId('scene-stage');
+    expect(screen.getByText('Drag to move: Box')).toBeTruthy();
+    act(() => sceneStage.props.onTake());
+    expect(sceneStage.props.playing).toMatchObject({ run: 0, on: true });
+    expect(screen.queryByText('Drag to move: Box')).toBeNull();
+    const report = { ok: true, durationS: 2, atRest: true, items: [], hits: [], launches: [], sources: { physics: [], formula: [], decorative: [] }, expected: [{ label: 'Roll: turned', status: 'PASS', measured: '95°', wanted: '≥ 90°', source: 'physics' }] };
+    act(() => sceneStage.props.onEnd({ ...report, byHand: ['roll'] }));
+    expect(screen.getByText('You moved this by hand: Box. These are not the results of the scene alone.')).toBeTruthy();
+    // Taken again once it is over: what it told does not hold any more.
+    act(() => sceneStage.props.onTake());
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(sceneStage.props.playing).toMatchObject({ run: 0, on: true });
   });
 
   it('is next to its model, one tab from the other', async () => {

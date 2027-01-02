@@ -1,8 +1,8 @@
-import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import type { Box3D } from 'box3d-wasm/standard';
 import { Hand, Play, X } from 'lucide-react';
-import { use, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { Box3, MeshStandardMaterial, Raycaster, Vector2, Vector3, type BufferGeometry, type Group } from 'three';
+import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Box3, MeshStandardMaterial, Vector3, type BufferGeometry, type Group } from 'three';
 import { carrierOf, jointNoun, type ActorClip, type HardwareItem, type Joint, type LoadZone, type Part, type TryActor, type TryIt, type Vec3, type WallMaterialId } from '../model/assemblySchema';
 import type { Assembly } from '../model/loadAssembly';
 import type { LoadedPlace } from '../model/loadPlace';
@@ -20,10 +20,9 @@ import {
 import type { ReadyHand } from '../physics/handPlay';
 import { HANG_M } from '../physics/wallAnchorPhysics';
 import { ActorRig, OnLid } from './ActorRig';
-import { goHome, type CameraPose } from './cameraHome';
 import { REDUCED_MOTION } from './BuildScene';
 import { ContactShadow } from './ContactShadow';
-import { DRAG_PX, startJointDrag, type JointDrag } from './DirectJointDrag';
+import { DRAG_PX } from './DirectJointDrag';
 import { Engraved } from './Engraved';
 import { HandRig } from './HandRig';
 import { HardwareItems } from './HardwareItems';
@@ -37,6 +36,7 @@ import { Room, WorkTop } from './Room';
 import { modelBounds } from './section';
 import { Tag } from './ToolAtWork';
 import { TryWall } from './TryWall';
+import { useJointDrag } from './useJointDrag';
 import { SIZES_OVER_M } from './wallGeometry';
 import { WeightBlock } from './WeightBlock';
 
@@ -154,125 +154,6 @@ const moveTo = (group: Group | null | undefined, { position, rotation }: Pose) =
   group?.position.copy(position);
   group?.quaternion.set(rotation.x, rotation.y, rotation.z, rotation.w);
 };
-
-type Controls = Parameters<typeof goHome>[0] & { enabled: boolean };
-type Held = { joint: Joint; pointerId: number; drag: JointDrag; /** The view when it was taken. */ view: CameraPose | null };
-
-/**
- * Takes what a joint moves with the mouse or a finger. The first pixels may still be a click, or the first finger of a
- * pinch: the view is only stopped once the hand really goes somewhere, and is put back where it was.
- */
-function useJointDrag({ frame, values, onDragJoint, onSnapJoint, onDragging }: {
-  frame: RefObject<Group | null>;
-  values: RefObject<Record<string, number>>;
-} & Pick<TrySceneProps, 'onDragJoint' | 'onSnapJoint' | 'onDragging'>) {
-  const { gl, camera } = useThree();
-  const controls = useThree((state) => state.controls) as unknown as Controls | null;
-  const held = useRef<Held | null>(null);
-  /** A drag also ends in a click, which is not one. */
-  const wasDrag = useRef(false);
-  const over = useRef(false);
-  const asked = useRef({ onDragJoint, onSnapJoint, onDragging, controls });
-  asked.current = { onDragJoint, onSnapJoint, onDragging, controls };
-  const letGo = useRef<(() => void) | null>(null);
-  useEffect(
-    () => () => {
-      letGo.current?.();
-      document.body.style.cursor = '';
-    },
-    [],
-  );
-
-  const cursor = () => void (document.body.style.cursor = held.current?.drag.dragging() ? 'grabbing' : over.current ? 'grab' : '');
-  const rayAt = (x: number, y: number) => {
-    const { left, top, width, height } = gl.domElement.getBoundingClientRect();
-    const raycaster = new Raycaster();
-    raycaster.setFromCamera(new Vector2(((x - left) / width) * 2 - 1, 1 - ((y - top) / height) * 2), camera);
-    // The piece may lean, or have slid.
-    return raycaster.ray.applyMatrix4(frame.current!.matrixWorld.clone().invert());
-  };
-
-  const take = (joint: Joint) => (event: ThreeEvent<PointerEvent>) => {
-    event.stopPropagation();
-    wasDrag.current = false;
-    if (held.current || event.button !== 0 || !frame.current) return;
-    const { clientX: x, clientY: y, pointerId } = event.nativeEvent;
-    const { controls: view } = asked.current;
-    held.current = {
-      joint, pointerId,
-      drag: startJointDrag(joint, { value: values.current[joint.id] ?? joint.defaultM, point: frame.current.worldToLocal(event.point.clone()), ray: rayAt(x, y), x, y }),
-      view: view && { position: camera.position.clone(), target: view.target.clone() },
-    };
-
-    const move = (next: PointerEvent) => {
-      const now = held.current;
-      if (!now || next.pointerId !== now.pointerId) return;
-      const before = now.drag.dragging();
-      const value = now.drag.move(next.clientX, next.clientY, rayAt(next.clientX, next.clientY));
-      if (value === null) return;
-      if (!before) {
-        const { controls: turning, onDragging: say } = asked.current;
-        if (turning) {
-          turning.enabled = false;
-          if (now.view) goHome(turning, now.view);
-        }
-        say?.(true);
-        cursor();
-      }
-      asked.current.onDragJoint?.(now.joint.id, value);
-    };
-    const end = (keep: boolean) => {
-      const now = held.current;
-      stop();
-      if (!now) return;
-      try {
-        gl.domElement.releasePointerCapture(now.pointerId);
-      } catch {
-        // The pointer has already gone.
-      }
-      if (!now.drag.dragging()) {
-        // The hand trembles on a click: the view does not follow.
-        const { controls: turned } = asked.current;
-        if (turned && now.view) goHome(turned, now.view);
-        return;
-      }
-      const { controls: turning, onDragging: say, onDragJoint: go, onSnapJoint: snap } = asked.current;
-      wasDrag.current = true;
-      if (turning) turning.enabled = true;
-      say?.(false);
-      const result = now.drag.release();
-      if (!keep || result.kind !== 'drag' || !result.closed) return;
-      go?.(now.joint.id, result.value);
-      snap?.(now.joint.id);
-    };
-    const up = (last: PointerEvent) => void (last.pointerId === held.current?.pointerId && end(last.type === 'pointerup'));
-    /** Two fingers are for the view, as long as nothing has moved. */
-    const second = (other: PointerEvent) => void (other.pointerId !== held.current?.pointerId && !held.current?.drag.dragging() && stop());
-    // It bubbles up to here from the canvas, and from what is around it, where the controls of the view take the pointer.
-    const listeners = { pointermove: move, pointerup: up, pointercancel: up, lostpointercapture: up, pointerdown: second };
-    const stop = () => {
-      held.current = null;
-      letGo.current = null;
-      for (const [name, listener] of Object.entries(listeners)) window.removeEventListener(name, listener as EventListener);
-      cursor();
-    };
-    letGo.current = () => end(false);
-    for (const [name, listener] of Object.entries(listeners)) window.addEventListener(name, listener as EventListener);
-    try {
-      // So that it goes on outside of the view, and over the panel.
-      gl.domElement.setPointerCapture(pointerId);
-    } catch {
-      // The pointer has already gone.
-    }
-  };
-
-  const hover = (on: boolean) => (event: ThreeEvent<PointerEvent>) => {
-    event.stopPropagation();
-    over.current = on;
-    cursor();
-  };
-  return { take, wasDrag, hoverIn: hover(true), hoverOut: hover(false) };
-}
 
 /** What stays in place hides what is behind it from the pointer too. */
 const stopHere = (event: { stopPropagation: () => void }) => event.stopPropagation();
@@ -417,7 +298,17 @@ function World(props: TrySceneProps & { b3: Box3D; shining: Shining | null }) {
     // Before the pins, which are placed on what has just moved.
   }, -1);
 
-  const { take, wasDrag, hoverIn, hoverOut } = useJointDrag({ ...props, frame: frameGroup, values: jointValues });
+  const { onDragJoint, onSnapJoint, onDragging } = props;
+  const { take, wasDrag, hoverIn, hoverOut } = useJointDrag({
+    onTake: ({ id, defaultM }) => frameGroup.current && { frame: frameGroup.current, value: jointValues.current[id] ?? defaultM },
+    onDrag: ({ id }, value) => onDragJoint?.(id, value),
+    onLetGo({ id, minM }, closed) {
+      if (!closed) return;
+      onDragJoint?.(id, minM);
+      onSnapJoint?.(id);
+    },
+    onDragging,
+  });
   const board = usePinBoard();
   const bounds = useMemo(() => modelBounds(assembly.geometries), [assembly]);
   // What it holds may have been taken out for a load: then it is not there either.
