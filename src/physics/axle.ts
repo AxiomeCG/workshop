@@ -1,6 +1,6 @@
 /** The parts of a mechanism, and the axes that its joints let them go along or about. */
 
-import type { Body, PrismaticJoint, RevoluteJoint, Vec, World } from 'box3d-wasm/standard';
+import type { Body, DistanceJoint, PrismaticJoint, RevoluteJoint, Vec, World } from 'box3d-wasm/standard';
 import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import { kindOf, type SceneJoint } from '../model/sceneFile';
 import { at, AXES, dot, motionOf, NONE, placeOf, RAD, turnBetween, turnBy, vec, type Motion, type Place } from './motion';
@@ -17,6 +17,8 @@ export type Part = Place & {
   put: Place; heavier: number; weigh: (times: number) => void; told: Motion; due: Motion;
   /** What it met in the last part of a step, and all that it takes from its joints. */
   met: Motion; takes: Motion;
+  /** It goes so far in a part of a step that Box3D has to look at its whole way, and it was stopped there once in front of something that it did not feel yet. Then whether it went on all the same. */
+  fast: boolean; waits: boolean; jumps: boolean;
   /** The farthest that what it met pushed it out of the place where its joints hold it, in meters, and the most turns it made in a second next to something when that was too fast for Box3D. */
   shoved: number; whirls: number;
 };
@@ -66,8 +68,8 @@ export type Found = {
   moves?: { massKg: number; upright: boolean; held: () => boolean; weigh: (times: number) => void } | 'alone';
 };
 
-/** What keeps the two halves of a joint together gives this at most, or next to nothing: with 0, Box3D would go on with what it gave last. It holds them across from so far that it does not push along a slide. */
-const HOLDS = { on: 1e6, off: 1e-9, fromM: 100 };
+/** What keeps the two halves of a joint together gives this at most, or next to nothing: with 0, Box3D would go on with what it gave last. It holds them across from so far, and from another place once a slide went on by so much. */
+const HOLDS = { on: 1e6, off: 1e-9, fromM: 100, movesM: 0.01 };
 
 const matrixOf = (turn: Quaternion) => new Matrix3().setFromMatrix4(new Matrix4().makeRotationFromQuaternion(turn));
 
@@ -75,7 +77,7 @@ export function createPart(id: string, { name, body }: Found, moved: NonNullable
   const { at: place, turn } = placeOf(body);
   const { massKg, upright, held, weigh: heavier } = moved === 'alone' ? { massKg: 0, upright: false, held: () => true, weigh: () => {} } : moved;
   const part: Part = {
-    id, name, body, massKg, upright, shoved: 0, whirls: 0, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
+    id, name, body, massKg, upright, fast: false, waits: false, jumps: false, shoved: 0, whirls: 0, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
     center: new Vector3().copy(body.getWorldCenterOfMass()).sub(place).applyQuaternion(turn.clone().invert()), inertia: moved === 'alone' ? new Matrix3().set(0, 0, 0, 0, 0, 0, 0, 0, 0) : inertiaOf(body, held()),
   };
   // Its weight is given to it here.
@@ -146,16 +148,28 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
       );
   if (closes) keep(world.createFilterJoint(a, b, {}));
   const holds: ((by: number) => void)[] = [];
+  /** Keeps a slide on a straight line, by what holds it across. */
+  let straighten = () => {};
   if (!closes) {
     // The joints of Box3D are springs, as weak as what they hold is light. So how fast the halves go where the joint does not let them can be held too, whatever that takes.
     const both = keep(world.createMotorJoint(a, b, { localFrameA: { position: vec(inA.at) }, localFrameB: { position: vec(inB.at) } }));
     holds.push((by) => (turns ? both.setMaxVelocityForce(by) : both.setMaxVelocityTorque(by)));
     // What is left is two ways across: of a point further along the axis of a pivot, that does not lean then, or of the middle of what slides. Held twice, a way would be pushed more and more from both ends.
-    const point = ({ at: place, turn }: Place, way: Vector3, m: number) => ({ position: vec(main.clone().multiplyScalar(turns ? sizeOf(item) : 0).addScaledVector(way, m).applyQuaternion(turn).add(place)) });
-    for (const way of AXES.filter((one) => one !== main)) {
-      const across = keep(world.createDistanceJoint(a, b, { localFrameA: point(inA, way, HOLDS.fromM), localFrameB: point(inB, way, 0), length: HOLDS.fromM, enableSpring: true, hertz: 0, enableMotor: true, motorSpeed: 0, maxMotorForce: HOLDS.off }));
-      holds.push((by) => across.setMaxMotorForce(by));
-    }
+    const point = ({ at: place, turn }: Place, alongM: number, way: Vector3, m: number) => ({ position: vec(main.clone().multiplyScalar(alongM).addScaledVector(way, m).applyQuaternion(turn).add(place)) });
+    const hold = (alongM: number, by: number) => AXES.filter((one) => one !== main).map((way) => world.createDistanceJoint(a, b, { localFrameA: point(inA, alongM, way, HOLDS.fromM), localFrameB: point(inB, turns ? alongM : 0, way, 0), length: HOLDS.fromM, enableSpring: true, hertz: 0, enableMotor: true, motorSpeed: 0, maxMotorForce: by }));
+    let across: DistanceJoint[] = hold(turns ? sizeOf(item) : 0, HOLDS.off);
+    let acrossFrom = 0;
+    straighten = () => {
+      // From where it is no more right across from, it would go round, be held back, and push what it touches aside.
+      if (Math.abs(axle.value - acrossFrom) > HOLDS.movesM) {
+        for (const one of across) one.destroy();
+        for (const one of across) one.delete();
+        across = hold((acrossFrom = axle.value), HOLDS.on);
+      }
+      for (const one of across) one.setMotorSpeed((axle.speed * (axle.value - acrossFrom)) / HOLDS.fromM);
+    };
+    holds.push((by) => across.forEach((one) => one.setMaxMotorForce(by)));
+    keep({ delete: () => across.forEach((one) => one.delete()) });
   }
 
   const host = () => on ?? fixed;
@@ -207,6 +221,7 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
     hold(all) {
       if (all !== firm) for (const by of holds) by(all ? HOLDS.on : HOLDS.off);
       firm = all;
+      if (firm && !turns) straighten();
     },
     lend({ speed, most: effort, room: [low, high] } = { speed: 0, most: 0, room: [-Infinity, Infinity] }) {
       if (!box3d || (effort === 0 && most === 0 && low === -Infinity && high === Infinity && !limited)) return;

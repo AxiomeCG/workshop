@@ -33,6 +33,8 @@ declare module 'box3d-wasm/standard' {
     getAngularVelocity(): Vec;
     setAngularVelocity(velocity: Vec): void;
     setGravityScale(scale: number): void;
+    /** As `isBullet`. */
+    setBullet(on: boolean): void;
     /** Only a `dynamic` body has a mass, and gets it back when it is one again. */
     setType(type: BodyType): void;
     /** Gives a `kinematic` body the speed to be there after `seconds`. */
@@ -79,7 +81,8 @@ declare module 'box3d-wasm/standard' {
 
   /** Pulls body B to body A with springs of limited force. */
   export type MotorJoint = Link & { setMaxSpringForce(newtons: number): void; setMaxSpringTorque(newtonMeters: number): void; setMaxVelocityForce(newtons: number): void; setMaxVelocityTorque(newtonMeters: number): void };
-  export type DistanceJoint = Link & { setMaxMotorForce(newtons: number): void };
+  /** `setMotorSpeed`: how fast its length is to change. */
+  export type DistanceJoint = Link & { setMaxMotorForce(newtons: number): void; setMotorSpeed(metersPerS: number): void };
 
   export type World = Handle & {
     destroy(): void;

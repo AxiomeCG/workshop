@@ -51,8 +51,10 @@ const TURN_M = 0.05;
 /** A hand goes to where the pointer is as fast as this share of the way in a second, no faster than that, and gives no more on a crank. */
 const HAND = { perS: 20, fastest: { pivot: 1440 * RAD, slide: 1 }, mostN: 20 };
 const SPRING_DAMPING = 0.1;
-/** What is faster than the parts of a step can follow: how often a spring may swing in a second for its swings to be right to 4 %, and how far Box3D lets anything turn in one of them. Then the share of a speed that may be taken away to keep things from winning some. */
-const FOLLOWS = { swings: 20, turn: Math.PI / 4, slowed: 0.01 };
+/** What is faster than the parts of a step can follow: how often a spring may swing in a second for its swings to be right to 4 %, and how far Box3D lets anything turn in one of them. How far off what a cam gives at the start of one its follower may end, as a share of all its way: more, and it would be over a rise before that costs anything. Then the share of a speed that may be taken away to keep things from winning some. */
+const FOLLOWS = { swings: 20, turn: Math.PI / 4, cam: 0.02, slowed: 0.01 };
+/** What goes farther than this in a part of a step may be past something before that is felt. Box3D stops it in front of that: then it goes less than this share of its way. */
+export const JUMPS = { m: 0.005, share: 0.95 };
 /** A joint whose halves come farther apart than this has a load that it cannot take: what it does then says little. */
 const APART_M = 0.002;
 /** A motor is only stalled when it has been for this long. */
@@ -73,7 +75,8 @@ type Free = { part: Part; motion?: Motion };
 type Aim = { goal: number; least: number; most: number };
 /** Brings a joint to a speed, with an impulse for each part of a step that stays between two limits. `by`: what it gives. */
 type Push = { axle: Axle; stops: boolean; aim: (seconds: number) => Aim; by: number } & Aim;
-type Linked = { follower: Axle; leader: Axle; at: (value: number) => number; slope: (value: number) => number };
+/** `farM`: all the way of a cam, in meters or radians. `leaps`: it went by too fast to be followed. */
+type Linked = { follower: Axle; leader: Axle; at: (value: number) => number; slope: (value: number) => number; farM: number; leaps: boolean };
 /** `among`: how many springs feel each other. `gives`: its knock in this part of a step. `holds`: how much heavier it makes what it pushes, for all that pushes too. `swings`: how often in a second, when that was too fast to be followed. */
 type Spring = { axle: Axle; among: number; gives: number; holds: number; swings: number };
 
@@ -111,6 +114,8 @@ export type Mechanism = {
   place(id: string): Pose | undefined;
   /** What the motor of a joint gave over all of the last half second, how far apart the ends of its way were, and how far it was told to go, in the units of the results. */
   lately(id: string): { effort: number; went: number; toGo: number };
+  /** Whether one cannot go without the other feels it: they never meet. */
+  together(one: string, other: string): boolean;
   /** The farthest that what an item met pushed it out of the place where its joints hold it, in meters. */
   shoved(id: string): number;
   /** What could not be worked out as it was asked for, in sentences that go on from a "But". Nothing that comes of it is sure. */
@@ -157,7 +162,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     const { follows } = follower.joint;
     if (!follows) return [];
     const leader = named.get(follows.joint)!;
-    return [{ follower, leader, ...wayOf(follower) }];
+    return [{ follower, leader, ...wayOf(follower), leaps: false }];
   });
   const depthOf = (axle: Axle): number => ((link) => (link ? 1 + depthOf(link.leader) : 0))(links.find(({ follower }) => follower === axle));
   links.sort((a, b) => depthOf(a.follower) - depthOf(b.follower));
@@ -355,6 +360,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       part.body.setTransform(vec(part.put.at), { x, y, z, w });
       part.body.setLinearVelocity(vec(part.now.go));
       part.body.setAngularVelocity(vec(part.now.spin));
+      const fast = !touched.has(part) && (part.now.go.length() + part.now.spin.length() * sizeOf(part)) * partS > JUMPS.m;
+      if (fast !== part.fast) part.body.setBullet((part.fast = fast));
       part.told = motionOf(part.body);
     }
     for (const axle of axles) axle.speed = product(axle.row, speeds);
@@ -363,6 +370,15 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   stand();
   write();
 
+  /** How far Box3D let something go that feels nothing yet, as a share of its way: it stops what is fast in front of what it would go through. What turns faster than it can be followed tells nothing. */
+  const share = (part: Part): number => {
+    if (Math.max(part.now.spin.length(), part.due.spin.length()) * partS > FOLLOWS.turn) return 1;
+    const is = placeOf(part.body);
+    const { go, spin } = sum([part.now, partS * (1 - COUNTS)], [part.due, partS * COUNTS]);
+    // Its middle tells it best. What turns about that has to say how far it turned, which is only known to a tenth when it turns about another axis too.
+    if (go.length() > JUMPS.m / 10) return middleOf(part, is).sub(middleOf(part, part.put)).dot(go) / go.lengthSq();
+    return turnBetween(part.put.turn, is.turn).dot(spin) / (0.9 * spin.lengthSq());
+  };
   /** In Box3D, this joint goes as it was told, or comes short of it while it is pushed on: what it was lent held against all that it met. A stop always does. */
   const held = ({ lends, spare, off, due, speed }: Axle, by: number): boolean => lends && (spare === IMMOVABLE.effort || !(by * off > 0 && Math.abs(off) > AS_TOLD * (Math.abs(due) + Math.abs(due - speed))));
   /**
@@ -556,6 +572,14 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         far = stopped(plus(far, takenBack(off, far, partS * COUNTS)), { seconds: 1 });
         speeds = stopped(speeds, { gone: far, seconds: partS });
       }
+      // What Box3D stopped in front of something waits there, with all that goes with it, and meets that in the next part of a step.
+      for (const part of moving) {
+        const by = part.fast && part.loose() && !touched.has(part) ? within(share(part), 0, 1) : 1;
+        const before = part.waits;
+        part.waits = by < JUMPS.share && !before;
+        part.jumps ||= by < JUMPS.share && before;
+        if (part.waits) far = far.map((one, i) => (near.get(free[i]!.part) === near.get(part) ? one * by : one));
+      }
       // Half way each time, or two that want it all would take it in turns.
       for (const axle of tree) axle.used = (axle.used + (axle.spare > 0 ? Math.min(1, Math.abs(axle.lent()) / axle.spare) : 0)) / 2;
 
@@ -569,6 +593,10 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         stand();
         for (const axle of closing) axle.apart = Math.max(axle.apart, axle.measure().go.length());
         speeds = plus(speeds, times(loops.back, times(loops.rows, speeds, free.length), loops.apart.length), -1);
+      }
+      for (const link of links) {
+        const [led, was] = [link.leader, link.follower].map((axle) => before[axles.indexOf(axle)]!) as [number, number];
+        link.leaps ||= Math.abs(link.follower.value - was - link.slope(led) * (link.leader.value - led)) > FOLLOWS.cam * link.farM;
       }
       // As the parts turn about each other, what they have in them takes other speeds.
       const turned = moving.map((part, k) => sum([knock(part, sum([part.carried, 1], [along(part, speeds), 1])), 1], [last[k]!.has, -1]));
@@ -638,6 +666,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       const [low, high] = lately.reduce(([low, high], { value }) => [Math.min(low, value), Math.max(high, value)], [Infinity, -Infinity]);
       return { effort: mean(({ effort }) => effort), went: Math.max(0, high - low) / unit, toGo: (mean(({ told }) => Math.abs(told)) * Math.max(0, lately.length - 1) * partS) / unit };
     },
+    together: (one, other) => ((set) => set !== undefined && set === near.get(found.get(other)!))(near.get(found.get(one)!)),
     shoved: (id) => found.get(id)?.shoved ?? 0,
     doubts() {
       const first = (set: Set<Part>) => [...set].find((part) => hangs.has(part))!.name;
@@ -645,6 +674,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       return [
         ...closing.filter(({ apart }) => apart > APART_M).map(({ joint, apart }) => `the joint ${nameFrom(joint.id)} came ${inMm(apart)} mm apart: the parts do not go round together`),
         ...springs.filter(({ swings }) => swings > 0).map(({ axle: { joint }, swings }) => `the spring of ${nameFrom(joint.id)} swings ${Math.round(swings)} times a second, which is too fast to be followed: where it comes to rest is right, and how it swings is not. With a \`damping\` of 1 it does not swing`),
+        ...links.filter(({ leaps }) => leaps).map(({ follower: { item } }) => `the cam that moves ${item.name} goes by too fast to be followed, and what it takes to go over it is not sure`),
+        ...moving.filter(({ jumps }) => jumps).map(({ name }) => `${name} goes so fast that it may have gone through something`),
         ...moving.filter(({ whirls }) => whirls > 0).map(({ name, whirls }) => `${name} turns ${Math.round(whirls)} times a second next to something, which is too fast to be followed`),
         ...[...stuck].map((set) => `what goes round with ${first(set)} got stuck while it was going, or is too fast to be followed`),
         ...[...slowed].filter(([, share]) => share > FOLLOWS.slowed).map(([set]) => `what turns with ${first(set)} is too fast to be followed, and was slowed down`),
@@ -706,13 +737,14 @@ function springOf({ joint, value, speed, eases }: Axle): { stiff: number; drag: 
 }
 
 /** Where a follower is for each place of what it follows, and how fast that changes, in radians and meters. */
-function wayOf({ joint, kind }: Axle): Pick<Linked, 'at' | 'slope'> {
+function wayOf({ joint, kind }: Axle): Pick<Linked, 'at' | 'slope' | 'farM'> {
   const { ratio, perTurnM, cam } = joint.follows!;
   const unit = kind === 'pivot' ? RAD : 1;
   if (cam) {
     const curve = camCurve(cam);
-    return { at: (value) => curve.at(value / RAD) * unit, slope: (value) => (curve.slope(value / RAD) * unit) / RAD };
+    const places = cam.map(([, place]) => place);
+    return { at: (value) => curve.at(value / RAD) * unit, slope: (value) => (curve.slope(value / RAD) * unit) / RAD, farM: (Math.max(...places) - Math.min(...places)) * unit || Infinity };
   }
   const by = ratio ?? perTurnM! / (2 * Math.PI);
-  return { at: (value) => value * by, slope: () => by };
+  return { at: (value) => value * by, slope: () => by, farM: Infinity };
 }

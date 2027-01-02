@@ -194,6 +194,13 @@ describe('a play that ends by itself', () => {
     expect(report.durationS).toBe(8);
   });
 
+  it('goes on as long as a motor turns something, however slowly', async () => {
+    const report = await run({ durationS: undefined, items: [cube()], joints: [pivot('a', { motor: { mostNm: 0.1, speedDegS: 0.3 } })], expect: [{ joint: 'a', measure: 'endDeg', most: 1 }] });
+    expect(jointOf(report).end).toBeCloseTo(2.4, 2);
+    expect(report.atRest).toBe(false);
+    expect(statuses(report)).toEqual(['FAIL']);
+  });
+
   it('does not say that all is at rest when something has just begun to move', async () => {
     const report = await run({ durationS: 1.4, items: [cube()], joints: [pivot('a', { motor: { mostNm: 0.1 } })], events: [{ atS: 1.1, drive: 'a', speedDegS: 90 }] });
     expect(jointOf(report).end).toBeCloseTo(27, 0);
@@ -236,6 +243,65 @@ describe('what is set going and left alone', () => {
     // The rod weighs 1 g, and is left out.
     expect(turns(now, 'a') / turnsIn(10, degS, (angle) => 1 + (pistonKg * pulls(angle) ** 2) / inertia)).toBeCloseTo(1, 1);
     now.destroy();
+  });
+});
+
+describe('what goes by something, or against it', () => {
+  it('keeps its speed 1 mm over a plate that it does not touch', async () => {
+    const now = await play({ items: [cube(), { id: 'plate', body: 'fixed', atM: [0.5, 0.984, 0], shapes: [{ box: [3, 0.01, 0.1] }] }], joints: [slide('a')], events: [{ atS: 0, push: 'a', impulseNs: [0.05, 0, 0] }] });
+    until(now, 2);
+    expect(now.jointValue('a')).toBeCloseTo(1, 4);
+    now.destroy();
+  });
+
+  /** A thin ram of 500 g on a rail, and a block in its way, that starts at some places: what is fast is looked at only now and then. */
+  const ram = (speedMS: number, block: object) => ({ items: [cube('a', [0, 1, 0], { massKg: 0.5, shapes: [{ box: [0.005, 0.02, 0.02] }] }), { id: 'block', shapes: [{ box: [0.002, 0.1, 0.1] }], ...block }], events: [{ atS: 0, push: 'a', impulseNs: [0.5 * speedMS, 0, 0] }] });
+  const places = [0.2, 0.2048, 0.2096, 0.2144, 0.2192, 0.224];
+
+  it.each([0.5, 3, 6, 10])('is stopped by a thin wall, and goes on with what it can push, at %d m/s', async (speedMS) => {
+    for (const x of places) {
+      const wall = await play({ ...ram(speedMS, { body: 'fixed', atM: [x, 1, 0] }), joints: [slide('a')] });
+      until(wall, 1);
+      // It gives way a little when it hits, and comes back.
+      expect(jointOf(wall.report()).highest, `${x}`).toBeLessThan(x);
+      expect(wall.jointValue('a') + 0.0035, `${x}`).toBeLessThan(x + 2e-4);
+      wall.destroy();
+
+      // 500 g and 300 g, that go on together: with 5/8 of its speed.
+      const block = await play({ ...ram(speedMS, { body: 'free', massKg: 0.3, atM: [x, 1, 0] }), joints: [slide('a'), slide('block')] });
+      until(block, (x - 0.0035) / speedMS + 0.05);
+      const [a, b] = ['a', 'block'].map((id) => block.jointValue(id)) as [number, number];
+      const before = block.nowS();
+      until(block, before + 0.1);
+      const [fast, other] = [block.jointValue('a') - a, block.jointValue('block') - b].map((m) => m / (block.nowS() - before) / speedMS) as [number, number];
+      expect(Math.abs(fast / 0.625 - 1), `${x}`).toBeLessThan(0.05);
+      expect(Math.abs(other / 0.625 - 1), `${x}`).toBeLessThan(0.07);
+      expect(0.5 * fast + 0.3 * other).toBeCloseTo(0.5, 3);
+      block.destroy();
+    }
+  });
+
+  it('meets a small ball that falls on it from 5 m, wherever that is when one looks', async () => {
+    for (let k = 0; k < 10; k++) {
+      const now = await play({ items: [{ id: 'a', body: 'free', massKg: 0.2, atM: [0, 0.5, 0], shapes: [{ box: [0.16, 0.002, 0.16] }] }, { id: 'ball', body: 'free', massKg: 0.001, atM: [0, 5.5 + k * 0.0047, 0], shapes: [{ ball: 0.003 }] }], joints: [slide('a', { ...upright, limitsM: [0, 0.1] })] });
+      until(now, 1.2);
+      expect(now.pose('ball').position.y, `${k}`).toBeGreaterThan(0.5);
+      now.destroy();
+    }
+  });
+
+  it('may have missed another one when both are too fast for that, and says so', async () => {
+    const seen = new Set<string>();
+    for (const x of [0.4, 0.4047, 0.4094, 0.4141, 0.4188, 0.4235]) {
+      const now = await play({ items: [cube('a', [0, 1, 0], { shapes: [{ box: [0.005, 0.02, 0.02] }] }), cube('b', [x, 1, 0], { shapes: [{ box: [0.005, 0.02, 0.02] }] })], joints: [slide('a'), slide('b')], events: [{ atS: 0, push: 'a', impulseNs: [1, 0, 0] }, { atS: 0, push: 'b', impulseNs: [-1, 0, 0] }], expect: [{ joint: 'a', measure: 'travelM', least: 0.1 }] });
+      until(now, 0.1);
+      const through = now.jointValue('a') > now.jointValue('b') + x;
+      expect(statuses(now.report()), `${x}`).toEqual([through ? 'UNSURE' : 'PASS']);
+      if (through) expect(now.report().warnings).toEqual(['A and B went by each other so fast that they may have gone through each other.']);
+      seen.add(`${through}`);
+      now.destroy();
+    }
+    expect(seen.size).toBe(2);
   });
 });
 
@@ -346,5 +412,57 @@ describe('a line', () => {
     const last = now.ink('ink').at(-1)!.at.clone().applyQuaternion(new Quaternion(x, y, z, w)).add(new Vector3().copy(position));
     expect(last.distanceTo(new Vector3(0.05, 0.51, 0))).toBeLessThan(5e-5);
     now.destroy();
+  });
+});
+
+describe('what was not worked out as it was asked for', () => {
+  const warned = async (scene: Scene) => {
+    const report = await run(scene);
+    return { ok: report.ok, statuses: statuses(report), measured: report.expected.map(({ measured }) => measured), warnings: report.warnings };
+  };
+
+  it('is unsure when a motor takes a weight over a cam that goes by too fast to be felt', async () => {
+    // 20 mm in 5 degrees, under 1 kg: that takes 2.2 N m, and the motor has 0.05. But in the time between two looks, it turns by 6 degrees.
+    const steep = (speedDegS: number) => ({ items: [cube('a', [0, 1, 0], { massKg: 0.02 }), cube('b', [0.1, 1, 0], { massKg: 1 })], joints: [pivot('a', { motor: { mostNm: 0.05, speedDegS } }), slide('b', { ...upright, follows: { joint: 'a', cam: [[0, 0], [90, 0], [95, 0.02], [270, 0.02], [359, 0]] } })], expect: [{ joint: 'b', measure: 'travelM', least: 0.019 }] });
+    expect(await warned(steep(1440))).toEqual({ ok: false, statuses: ['UNSURE'], measured: ['20 mm from end to end. But the cam that moves B goes by too fast to be followed, and what it takes to go over it is not sure'], warnings: ['The cam that moves B goes by too fast to be followed, and what it takes to go over it is not sure.'] });
+    // Slowly, it does not get up there, and nothing is unsure.
+    expect(await warned({ ...steep(10), durationS: 12 })).toMatchObject({ ok: false, statuses: ['FAIL'], warnings: undefined });
+  });
+
+  it('is unsure of a spring that swings too fast, and sure of one that does not swing', async () => {
+    const stiff = (damping: number) => ({ items: [cube()], joints: [slide('a', { ...upright, spring: { nPerM: 20_000, damping } })], expect: [{ joint: 'a', measure: 'travelM', most: 0.001 }] });
+    // 71 times a second.
+    expect(await warned(stiff(0.5))).toMatchObject({ ok: false, statuses: ['UNSURE'], warnings: [expect.stringMatching(/^The spring of A swings 71 times a second, which is too fast to be followed: where it comes to rest is right/)] });
+    expect(await warned(stiff(1))).toMatchObject({ ok: true, statuses: ['PASS'], warnings: undefined });
+  });
+
+  it('is unsure when something heavy may have gone into a part, and warns when that holds it aside a little', async () => {
+    const plate = { id: 'a', body: 'free', massKg: 0.002, atM: [0, 0.5, 0], shapes: [{ box: [0.16, 0.002, 0.16] }] };
+    const fall = await warned({ items: [plate, { id: 'ball', body: 'free', massKg: 1, atM: [0, 0.8, 0], shapes: [{ ball: 0.02 }] }], joints: [slide('a', { ...upright, limitsM: [0, 0.1] })], expect: [{ joint: 'a', measure: 'travelM', most: 0.001 }] });
+    expect(fall).toMatchObject({ ok: false, statuses: ['UNSURE'], warnings: [expect.stringMatching(/^A was pushed [\d.]+ mm out of its place, and what pushed it may have gone into it or through it: Ball is 500 times as heavy\.$/)] });
+
+    const pushed = (penKg: number, carriageKg: number) => ({
+      items: [cube('carriage', [-0.1, 0.12, 0], { massKg: carriageKg }), { id: 'pen', body: 'free', massKg: penKg, atM: [-0.1, 0.0405, 0], shapes: [{ box: [0.006, 0.06, 0.006] }] }, { id: 'crate', body: 'free', massKg: 1, friction: 0.5, atM: [-0.04, 0.05, 0], shapes: [{ box: [0.08, 0.1, 0.08] }] }],
+      joints: [slide('carriage', { motor: { mostN: 20, speedMS: 0.1 } }), { id: 'nib', slide: 'pen', on: 'carriage', axis: [0, 1, 0], motor: { mostN: 5 } }], expect: [{ joint: 'carriage', measure: 'endM', least: 0.09 }],
+    });
+    expect(await warned(pushed(0.01, 0.002))).toMatchObject({ ok: false, statuses: ['UNSURE'] });
+    expect(await warned(pushed(0.05, 0.1))).toMatchObject({ ok: true, warnings: [expect.stringMatching(/^Crate is 20 times as heavy as Pen, and pushed it [\d.]+ mm out of its place\. A heavier Pen holds better\.$/)] });
+  });
+
+  it('is unsure when the play ends before all has happened', async () => {
+    const late = { items: [cube()], joints: [slide('a')], events: [{ atS: 2, push: 'a', impulseNs: [1, 0, 0] }], expect: [{ joint: 'a', measure: 'endM', most: 0.01 }] };
+    expect(await warned(late)).toEqual({ ok: false, statuses: ['UNSURE'], measured: ['0 mm from its start, at the end. But the play ends before all has happened: the next event is at 2 s'], warnings: ['The play ends before all has happened: the next event is at 2 s.'] });
+    expect(await warned({ ...late, durationS: 2.5 })).toMatchObject({ statuses: ['FAIL'], warnings: undefined });
+  });
+
+  it('is unsure of a line that had all that it may have, and sure that it is long enough', async () => {
+    const pen = { items: [cube('a', [0, 0.03, 0])], joints: [slide('a', { motor: { mostN: 50, speedMS: 5 } })], durationS: 2.5, expect: [{ trace: 'ink', measure: 'lengthM', most: 11 }, { trace: 'ink', measure: 'lengthM', least: 9 }] };
+    expect(await warned({ ...pen, traces: [{ id: 'ink', by: 'a', on: 'floor', atM: [0, -0.03, 0] }] })).toMatchObject({ statuses: ['UNSURE', 'PASS'], measured: ['10 m. But a line ends after 10 m unless it has its `mostM`, and nothing that its point did later is in it', '10 m'] });
+    // Its author asked for it.
+    expect(await warned({ ...pen, traces: [{ id: 'ink', by: 'a', on: 'floor', atM: [0, -0.03, 0], mostM: 10 }] })).toMatchObject({ statuses: ['PASS', 'PASS'], warnings: undefined });
+
+    // Round and round, each look at it is a point.
+    const round = { items: [{ id: 'disc', body: 'free', massKg: 0.2, atM: [0, 0.5, 0], shapes: [{ cylinder: [0.08, 0.02] }] }, { id: 'pen', body: 'fixed', atM: [0.05, 0.5401, 0], shapes: [{ box: [0.004, 0.06, 0.004] }] }], joints: [pivot('disc', { motor: { mostNm: 10, speedDegS: 1080 } })], traces: [{ id: 'ink', by: 'pen', atM: [0, -0.03, 0], on: 'disc', mostM: 50 }], durationS: 26, expect: [{ trace: 'ink', measure: 'lengthM', most: 24 }] };
+    expect(await warned(round)).toMatchObject({ statuses: ['UNSURE'], measured: [expect.stringMatching(/^23\.\d+ m\. But the line had its 6,000 points, and nothing that its point did later is in it$/)] });
   });
 });

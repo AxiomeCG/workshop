@@ -5,7 +5,7 @@
  */
 
 import type { Body, Box3D, Shape, Vec, World } from 'box3d-wasm/standard';
-import { BoxGeometry, Matrix4, Quaternion, Vector3, type BufferGeometry } from 'three';
+import { BoxGeometry, Line3, Matrix4, Quaternion, Vector3, type BufferGeometry } from 'three';
 import { placeOf, meshOf, turnOf, type LoadedItem, type LoadedScene, type Piece } from '../model/loadScene';
 import type { Vec3 } from '../model/assemblySchema';
 import { wallsOf } from '../model/roomShell';
@@ -16,7 +16,7 @@ import { hullOf, STEP_S, type Pose } from './box3dWorld';
 import { piecesOf, roomBox, roomIn, type Room } from './contactPieces';
 import { TOUCH } from './handBody';
 import type { Felt } from './handProbe';
-import { chainsOf, createMechanism, JOINTED, type JointResult, type Mechanism } from './mechanism';
+import { chainsOf, createMechanism, JOINTED, JUMPS, type JointResult, type Mechanism } from './mechanism';
 import { isOver, type Placed } from './overHole';
 import { HULL_ROOM } from './soundHull';
 import { addRoundSole, addSolid, groundOf, type Ground, type Solid } from './sole';
@@ -553,12 +553,52 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     }
   };
 
+  /** How far a thing reaches from its origin. */
+  const reaches = new Map<string, number>();
+  const reachOf = (id: string): number => {
+    if (!reaches.has(id)) reaches.set(id, movers.get(id)!.solids.reduce((most, { points, radiusM }) => points.reduce((far, { x, y, z }) => Math.max(far, Math.hypot(x, y, z) + radiusM), most), 0));
+    return reaches.get(id)!;
+  };
+  /** With joints, what is not on one: when it is so fast that it may be past something before that is felt, Box3D looks at its whole way. */
+  const alone = [...movers].filter(([id]) => mechanism && !mechanism.place(id));
+  const bullets = new Set<string>();
+  const aim = () => {
+    for (const [id, { body }] of alone) {
+      const { x, y, z } = body.getLinearVelocity();
+      const fast = (Math.hypot(x, y, z) * STEP_S) / JOINTED.parts > JUMPS.m;
+      if (fast !== bullets.has(id)) body.setBullet(fast);
+      if (fast) bullets.add(id);
+      else bullets.delete(id);
+    }
+  };
+  /** It does not do that for two that are both that fast. Then those that went by each other in a step may have met, or not. */
+  const passed = new Map<string, [string, string]>();
+  let wereAt: Map<string, Pose> | null = null;
+  const pass = (poses: Map<string, Pose>) => {
+    const fast = [...poses].flatMap(([id, { position: p, rotation: q }]) => {
+      const { position, rotation } = wereAt?.get(id) ?? { position: p, rotation: q };
+      const [from, to] = [new Vector3().copy(position), new Vector3().copy(p)];
+      const farM = from.distanceTo(to) + reachOf(id) * new Quaternion().copy(rotation as Quaternion).angleTo(new Quaternion().copy(q as Quaternion));
+      return farM > JOINTED.parts * JUMPS.m ? [{ id, from, to, farM }] : [];
+    });
+    wereAt = poses;
+    fast.forEach((a, i) => {
+      for (const b of fast.slice(i + 1)) {
+        if (a.farM + b.farM < 4 * JOINTED.parts * JUMPS.m || mechanism!.together(a.id, b.id)) continue;
+        const way = new Line3(a.from.clone().sub(b.from), a.to.clone().sub(b.to));
+        const at = way.closestPointToPointParameter(new Vector3(), false);
+        if (at > 0 && at < 1 && way.at(at, new Vector3()).length() < reachOf(a.id) + reachOf(b.id)) passed.set(`${a.id} ${b.id}`, [a.id, b.id]);
+      }
+    });
+  };
+
   /** Where all was a moment ago, and whether it has been there ever since. */
   let mark: { steps: number; poses: Map<string, Pose>; still: boolean } | null = null;
   let quiet = false;
   const settle = () => {
     if (!mechanism) return;
     const poses = new Map([...movers].map(([id, { body }]) => [id, ofBody(body)]));
+    pass(poses);
     if (mark) {
       // At every step: what swings or turns may be back where it was after a while.
       mark.still &&= [...poses].every(([id, { position, rotation }]) => {
@@ -572,7 +612,9 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     quiet = mark !== null && mark.still;
     mark = { steps, poses, still: true };
   };
-  const atRest = () => moves.length === 0 && (mechanism ? quiet && !mechanism.held() : world.getAwakeBodyCount() === 0);
+  /** A motor goes as it was told, however slowly. */
+  const drives = () => joints.some(({ id, motor }) => motor && (({ went, toGo }) => toGo > 0 && went > STALLS.way * toGo)(mechanism!.lately(id)));
+  const atRest = () => moves.length === 0 && (mechanism ? quiet && !mechanism.held() && !drives() : world.getAwakeBodyCount() === 0);
   const done = () => {
     if (mechanism?.held()) return false;
     const last = Math.max(lastS, handS);
@@ -647,6 +689,7 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     return [
       ...(mechanism?.doubts() ?? []),
       ...[...movers].filter(([id]) => (mechanism?.shoved(id) ?? 0) > SHOVED.mostM).map(([id]) => `${nameOf(id)} was pushed ${rounded(mechanism!.shoved(id) * 1000, 1)} mm out of its place, and what pushed it may have gone into it or through it${heaviest(id, ': ', '')}`),
+      ...[...passed.values()].map(([one, other]) => `${nameOf(one)} and ${nameOf(other)} went by each other so fast that they may have gone through each other`),
       ...(late ? [`the play ends before all has happened: the next event is at ${late.atS} s`] : []),
     ];
   };
@@ -718,6 +761,7 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
       }
       while (waiting[0] && waiting[0].atS <= nowS() + STEP_S / 2) start(waiting.shift()!);
       carry();
+      aim();
       if (mechanism?.held()) handS = nowS() + STEP_S;
     },
     drive: (seconds) => mechanism!.drive(seconds),

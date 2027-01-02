@@ -222,8 +222,8 @@ describe('links', () => {
     const smooth = await ram(50, 0);
     expect(smooth.speed).toBeCloseTo(0.1, 3);
     expect(smooth.effort / (0.5 * 2 * G)).toBeCloseTo(1, 2);
-    // A rough one, that its rail keeps level, also holds up some of the crate, that weighs less on the floor then.
-    expect((await ram(50, 0.5)).effort / (0.5 * 2 * G)).toBeCloseTo(1 / (1 + 0.5 * 0.5), 2);
+    // Nothing goes up or down where they touch. So a rough one does not hold the crate up, and it takes as much, but for what sticks there.
+    expect(Math.abs((await ram(50, 0.5)).effort / (0.5 * 2 * G) - 1)).toBeLessThan(0.02);
     expect(await ram(8, 0)).toMatchObject({ speed: 0, effort: 8 });
   });
 
