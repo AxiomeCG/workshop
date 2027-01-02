@@ -1,13 +1,16 @@
 /** Where to look from at each stage of the build. */
 
-import { Box3, Ray, Vector3 } from 'three';
+import { Box3, Ray, Vector3, type BufferGeometry, type Quaternion } from 'three';
 import type { Manifest, TimelineStage } from '../model/assemblySchema';
 import { isWallStage, operationGroups } from '../model/buildTimeline';
 import type { CutPlan } from '../model/cutPlan';
+import type { Assembly } from '../model/loadAssembly';
+import type { Plate } from '../model/printPlates';
+import type { Mark } from '../print/notices';
 import { benchBounds, layoutBench } from './benchLayout';
 import type { CameraPose } from './cameraHome';
 import { BED_TOP_M } from './LaserScene';
-import { PLATE_TOP_M } from './PrintScene';
+import { PLATE_TOP_M, shiftOf } from './PrintScene';
 import { headOf, turnOf } from './HardwareItems';
 import { wallShot } from './WallMountScene';
 import { closeUpOf, isBored, onBench, partOf, setUpBounds, setUpFor } from './setUp';
@@ -29,9 +32,44 @@ const AT_THE_HOLE = new Vector3(0.42, 0.66, 1).normalize();
 const AT_THE_BENCH = new Vector3(0.5, 0.62, 1).normalize();
 /** High enough to read the lines on the sheet, and low enough to see the beam under the head. */
 const AT_THE_BED = new Vector3(0.36, 0.72, 0.9).normalize();
-const AT_THE_PLATE = new Vector3(0.62, 0.6, 1).normalize();
+export const AT_THE_PLATE = new Vector3(0.62, 0.6, 1).normalize();
+/** Around what a check shows: as much of the part as tells where it is. */
+const AROUND_MARK = { ofPart: 1 / 3, leastM: 0.04 };
 /** From the middle of the plate: all of it at first, then what is printed, with some room around it. */
 const PLATE_ROOM_M = { whole: 0.125, print: 0.05, around: 0.033 };
+
+function boxOnceTurned(geometry: BufferGeometry, turn: Quaternion): Box3 {
+  const position = geometry.getAttribute('position');
+  const [box, corner] = [new Box3(), new Vector3()];
+  for (let i = 0; i < position.count; i++) box.expandByPoint(corner.fromBufferAttribute(position, i).applyQuaternion(turn));
+  return box;
+}
+
+/** Near what a check shows, from the side of the part that it is on. Null when this plate has nothing of it. */
+export function shotOfMarks({ geometries }: Pick<Assembly, 'geometries'>, { parts }: Plate, marks: Mark[]): Shot | null {
+  const bounds = new Box3();
+  const way = AT_THE_PLATE.clone().setY(0).normalize();
+  const corner = new Vector3();
+  for (const placed of parts) {
+    const own = marks.filter(({ partId }) => partId === placed.part.id);
+    if (own.length === 0) continue;
+    const part = boxOnceTurned(geometries.get(placed.part.id)!, placed.turn);
+    const shift = shiftOf(part, placed);
+    part.translate(shift);
+    const zone = new Box3();
+    for (const { atMm, faces = [], lines = [], points = [] } of own) {
+      for (const list of [atMm, faces, lines, points]) for (let i = 0; i < list.length; i += 3) zone.expandByPoint(corner.fromArray(list, i).multiplyScalar(0.001).applyQuaternion(placed.turn).add(shift));
+    }
+    const size = part.getSize(new Vector3());
+    const middle = zone.getCenter(new Vector3());
+    const least = Math.max(AROUND_MARK.leastM, Math.max(size.x, size.y, size.z) * AROUND_MARK.ofPart);
+    bounds.union(zone).union(new Box3().setFromCenterAndSize(middle, corner.setScalar(least)));
+    way.addScaledVector(middle.sub(part.getCenter(corner)).setY(0), 6 / Math.max(size.x, size.z));
+  }
+  if (bounds.isEmpty()) return null;
+  const flat = Math.hypot(AT_THE_PLATE.x, AT_THE_PLATE.z);
+  return { bounds, direction: way.normalize().multiplyScalar(flat).setY(AT_THE_PLATE.y), framing: 1.2 };
+}
 
 /** Whether a board that is there by this step stands between a slot and the eye, as the front of a drawer does. */
 function isHidden({ parts, steps }: Manifest, step: number, { at, normal }: { at: Vector3; normal: Vector3 }, direction: Vector3): boolean {

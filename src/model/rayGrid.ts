@@ -15,6 +15,152 @@ const [side, onSide] = [new Triangle(), new Vector3()];
 const [start, steps] = [new Float64Array(3), new Float64Array(3)];
 const [place, ahead, perBox, next] = [new Int32Array(3), new Int32Array(3), new Float64Array(3), new Float64Array(3)];
 
+/** A triangle that is cut to a row of boxes has seven corners at most. Three numbers each. */
+const [whole, over, layer, beyond, row] = [new Float64Array(9), new Float64Array(24), new Float64Array(24), new Float64Array(24), new Float64Array(24)];
+/** What a polygon reaches from and to, along an axis. */
+const reach = new Float64Array(2);
+/** Up to so many boxes around a triangle, it is not worth it to look which of them it goes through. */
+const FEW_BOXES = 12;
+/** How many triangles are sorted before a page gets its turn. */
+const AT_ONCE = 2048;
+
+/** The part of a polygon on one side of a plane across an axis: how many corners are left in `to`. */
+function cutAt(from: Float64Array, corners: number, axis: number, at: number, side: 1 | -1, to: Float64Array): number {
+  let left = 0;
+  for (let i = 0; i < corners; i++) {
+    const a = i * 3;
+    const b = i + 1 < corners ? a + 3 : 0;
+    const overA = (from[a + axis]! - at) * side;
+    const overB = (from[b + axis]! - at) * side;
+    if (overA >= 0) {
+      to[left] = from[a]!;
+      to[left + 1] = from[a + 1]!;
+      to[left + 2] = from[a + 2]!;
+      left += 3;
+    }
+    if (overA >= 0 === overB >= 0) continue;
+    const share = overA / (overA - overB);
+    to[left] = from[a]! + share * (from[b]! - from[a]!);
+    to[left + 1] = from[a + 1]! + share * (from[b + 1]! - from[a + 1]!);
+    to[left + 2] = from[a + 2]! + share * (from[b + 2]! - from[a + 2]!);
+    left += 3;
+  }
+  return left / 3;
+}
+
+function reachOf(polygon: Float64Array, corners: number, axis: number): void {
+  reach[0] = Infinity;
+  reach[1] = -Infinity;
+  for (let i = axis; i < corners * 3; i += 3) {
+    if (polygon[i]! < reach[0]!) reach[0] = polygon[i]!;
+    if (polygon[i]! > reach[1]!) reach[1] = polygon[i]!;
+  }
+}
+
+/** The boxes around a mesh: as many as they are along each axis, and how long one side of them is. */
+type Boxes = { low: Float64Array; high: Float64Array; sizeM: number; count: [number, number, number] };
+type Sorted = Boxes & {
+  corners: Float64Array;
+  areaM2: number;
+  /** The triangles of box `i` are `items[starts[i]…starts[i + 1]]`. */
+  starts: Int32Array;
+  items: Int32Array;
+};
+
+const boxIn = ({ low, sizeM, count }: Boxes, value: number, axis: number): number => Math.min(count[axis]! - 1, Math.max(0, Math.floor((value - low[axis]!) / sizeM)));
+
+/** Puts the triangles of a mesh in boxes: in all of those around each one, or with `exact` in those it goes through. */
+function* sort(geometry: BufferGeometry, exact: boolean): Generator<void, Sorted, void> {
+  const position = geometry.getAttribute('position');
+  const index = geometry.getIndex();
+  const total = index ? index.count : position.count;
+  const corners = new Float64Array(total * 3);
+  const [box, corner] = [new Box3(), new Vector3()];
+  for (let i = 0; i < total; i++) {
+    box.expandByPoint(corner.fromBufferAttribute(position, index ? index.getX(i) : i));
+    [corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2]] = [corner.x, corner.y, corner.z];
+  }
+  yield;
+  const triangles = total / 3;
+  // So that a ray along a face is still inside.
+  box.expandByScalar(1e-6);
+  const size = box.getSize(new Vector3());
+  const sizeM = Math.max(Math.cbrt((size.x * size.y * size.z) / Math.max(1, triangles * FILL)), Math.max(size.x, size.y, size.z) / MOST_BOXES);
+  const count = size.toArray().map((side) => Math.max(1, Math.ceil(side / sizeM))) as [number, number, number];
+  const around: Boxes = { low: Float64Array.from(box.min.toArray()), high: Float64Array.from(box.max.toArray()), sizeM, count };
+  const [nx, ny, nz] = count;
+  const starts = new Int32Array(nx * ny * nz + 1);
+  // The boxes of each triangle, one triangle after the other.
+  let boxes = new Int32Array(triangles * 8);
+  let listed = 0;
+  const ends = new Int32Array(triangles);
+  const list = (from: number, to: number) => {
+    if (listed + to - from >= boxes.length) {
+      const more = new Int32Array(boxes.length * 2 + to - from);
+      more.set(boxes);
+      boxes = more;
+    }
+    for (let one = from; one <= to; one++) {
+      boxes[listed++] = one;
+      starts[one + 1]!++;
+    }
+  };
+  const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()];
+  let areaM2 = 0;
+  for (let t = 0; t < triangles; t++) {
+    a.fromArray(corners, t * 9);
+    b.fromArray(corners, t * 9 + 3);
+    c.fromArray(corners, t * 9 + 6);
+    const lowX = boxIn(around, Math.min(a.x, b.x, c.x), 0);
+    const lowY = boxIn(around, Math.min(a.y, b.y, c.y), 1);
+    const lowZ = boxIn(around, Math.min(a.z, b.z, c.z), 2);
+    const highX = boxIn(around, Math.max(a.x, b.x, c.x), 0);
+    const highY = boxIn(around, Math.max(a.y, b.y, c.y), 1);
+    const highZ = boxIn(around, Math.max(a.z, b.z, c.z), 2);
+    if (exact && (highX - lowX + 1) * (highY - lowY + 1) * (highZ - lowZ + 1) > FEW_BOXES) goThrough(around, corners, t, lowZ, highZ, list);
+    else for (let z = lowZ; z <= highZ; z++) for (let y = lowY; y <= highY; y++) list(lowX + nx * (y + ny * z), highX + nx * (y + ny * z));
+    ends[t] = listed;
+    areaM2 += b.sub(a).cross(c.sub(a)).length() / 2;
+    if (t % AT_ONCE === 0) yield;
+  }
+  for (let i = 1; i < starts.length; i++) starts[i]! += starts[i - 1]!;
+  const items = new Int32Array(listed);
+  const filled = starts.slice();
+  for (let t = 0, i = 0; t < triangles; t++) for (; i < ends[t]!; i++) items[filled[boxes[i]!]!++] = t;
+  return { ...around, corners, areaM2, starts, items };
+}
+
+/** The boxes that a triangle goes through: layer by layer, and row by row in each. */
+function goThrough(around: Boxes, corners: Float64Array, t: number, lowZ: number, highZ: number, list: (from: number, to: number) => void): void {
+  const { low, sizeM, count } = around;
+  // What lies between two boxes is in both of them.
+  const hair = sizeM * 1e-6;
+  for (let i = 0; i < 9; i++) whole[i] = corners[t * 9 + i]!;
+  for (let z = lowZ; z <= highZ; z++) {
+    const fromZ = low[2]! + z * sizeM;
+    const inLayer = cutAt(over, cutAt(whole, 3, 2, fromZ - hair, 1, over), 2, fromZ + sizeM + hair, -1, layer);
+    if (inLayer === 0) continue;
+    reachOf(layer, inLayer, 1);
+    const highY = boxIn(around, reach[1]! + hair, 1);
+    for (let y = boxIn(around, reach[0]! - hair, 1); y <= highY; y++) {
+      const fromY = low[1]! + y * sizeM;
+      const inRow = cutAt(beyond, cutAt(layer, inLayer, 1, fromY - hair, 1, beyond), 1, fromY + sizeM + hair, -1, row);
+      if (inRow === 0) continue;
+      reachOf(row, inRow, 0);
+      const first = count[0] * (y + count[1] * z);
+      list(first + boxIn(around, reach[0]! - hair, 0), first + boxIn(around, reach[1]! + hair, 0));
+    }
+  }
+}
+
+/** Long work to its end, where no page has to stay alive. */
+export function atOnce<T>(work: Generator<void, T, void>): T {
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value;
+  }
+}
+
 export class RayGrid {
   private readonly low: Float64Array;
   private readonly high: Float64Array;
@@ -23,56 +169,23 @@ export class RayGrid {
   private readonly corners: Float64Array;
   private readonly sizeM: number;
   private readonly count: [number, number, number];
-  /** The triangles of box `i` are `items[starts[i]…starts[i + 1]]`. */
   private readonly starts: Int32Array;
   private readonly items: Int32Array;
   /** The last ray that tried each triangle, which may be in several boxes. */
   private readonly tried: Int32Array;
   private ray = 0;
 
-  constructor(geometry: BufferGeometry) {
-    const position = geometry.getAttribute('position');
-    const index = geometry.getIndex();
-    const total = index ? index.count : position.count;
-    this.corners = new Float64Array(total * 3);
-    const [box, corner] = [new Box3(), new Vector3()];
-    for (let i = 0; i < total; i++) {
-      box.expandByPoint(corner.fromBufferAttribute(position, index ? index.getX(i) : i));
-      [this.corners[i * 3], this.corners[i * 3 + 1], this.corners[i * 3 + 2]] = [corner.x, corner.y, corner.z];
-    }
-    const triangles = total / 3;
-    // So that a ray along a face is still inside.
-    box.expandByScalar(1e-6);
-    [this.low, this.high] = [Float64Array.from(box.min.toArray()), Float64Array.from(box.max.toArray())];
-    const size = box.getSize(new Vector3());
-    this.sizeM = Math.max(Math.cbrt((size.x * size.y * size.z) / Math.max(1, triangles * FILL)), Math.max(size.x, size.y, size.z) / MOST_BOXES);
-    this.count = size.toArray().map((side) => Math.max(1, Math.ceil(side / this.sizeM))) as [number, number, number];
+  constructor(geometry: BufferGeometry, sorted: Sorted = atOnce(sort(geometry, false))) {
+    ({ low: this.low, high: this.high, sizeM: this.sizeM, count: this.count, corners: this.corners, areaM2: this.areaM2, starts: this.starts, items: this.items } = sorted);
+    this.tried = new Int32Array(this.corners.length / 9);
+  }
 
-    const [nx, ny, nz] = this.count;
-    this.starts = new Int32Array(nx * ny * nz + 1);
-    const spans = new Int32Array(triangles * 6);
-    const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()];
-    let areaM2 = 0;
-    for (let t = 0; t < triangles; t++) {
-      a.fromArray(this.corners, t * 9);
-      areaM2 += b.fromArray(this.corners, t * 9 + 3).sub(a).cross(c.fromArray(this.corners, t * 9 + 6).sub(a)).length() / 2;
-      for (let axis = 0; axis < 3; axis++) {
-        const [a, b, c] = [this.corners[t * 9 + axis]!, this.corners[t * 9 + 3 + axis]!, this.corners[t * 9 + 6 + axis]!];
-        spans[t * 6 + axis] = this.boxAt(Math.min(a, b, c), axis);
-        spans[t * 6 + 3 + axis] = this.boxAt(Math.max(a, b, c), axis);
-      }
-    }
-    this.areaM2 = areaM2;
-    const each = (t: number, visit: (box: number) => void) => {
-      for (let z = spans[t * 6 + 2]!; z <= spans[t * 6 + 5]!; z++)
-        for (let y = spans[t * 6 + 1]!; y <= spans[t * 6 + 4]!; y++) for (let x = spans[t * 6]!; x <= spans[t * 6 + 3]!; x++) visit(x + nx * (y + ny * z));
-    };
-    for (let t = 0; t < triangles; t++) each(t, (box) => void this.starts[box + 1]!++);
-    for (let i = 1; i < this.starts.length; i++) this.starts[i]! += this.starts[i - 1]!;
-    this.items = new Int32Array(this.starts.at(-1)!);
-    const filled = this.starts.slice();
-    for (let t = 0; t < triangles; t++) each(t, (box) => void (this.items[filled[box]!++] = t));
-    this.tried = new Int32Array(triangles);
+  /**
+   * The same, made a little at a time for a page that must not freeze, and many times faster to use with the long thin
+   * triangles of a CAD file: each one is only in the boxes it goes through.
+   */
+  static *inSteps(geometry: BufferGeometry): Generator<void, RayGrid, void> {
+    return new RayGrid(geometry, yield* sort(geometry, true));
   }
 
   private boxAt(value: number, axis: number): number {

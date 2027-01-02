@@ -170,7 +170,7 @@ describe('What is printed', () => {
 
   it('changes the plate with the printer', async () => {
     await open();
-    expect(screen.getByTestId('active-tool').textContent).toBe('Bambu A1 / P1 / X1 · 256 × 256 mm');
+    expect(screen.getByTestId('active-tool').textContent).toBe('Bambu A1 / P1 / P2S / X1 · 256 × 256 mm');
     click('Prusa MK4');
     expect(stage().print!.printer).toBe('prusa-mk4');
     expect(screen.getByTestId('active-tool').textContent).toBe('Prusa MK4 · 250 × 210 mm');
@@ -308,6 +308,46 @@ describe('What is printed', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '2' }));
     expect(onPlate()).toEqual(left);
   });
+
+  const list = () => screen.queryByRole('region', { name: 'Before you print' });
+  /** The meshes are read for real: how long that takes is not what is tested. */
+  const SLOW_MS = 20_000;
+
+  it('is checked before it is printed: a touch shows the place on the part, and the camera comes along', async () => {
+    await open();
+    const notice = await within(list()!).findByRole('button', { name: /Bends across its layers/ }, { timeout: SLOW_MS });
+    expect(stage().print!.shown).toBeNull();
+    // Also when the user had moved it.
+    act(() => scene.props.onCameraMoved(true));
+    const before = scene.props.viewResetKey;
+    fireEvent.click(notice);
+    expect(stage().print!.shown).toMatchObject({ title: 'Bends across its layers', marks: [{ partId: 'case' }] });
+    expect(scene.props.viewResetKey).toBe(before + 1);
+    expect(screen.queryByRole('button', { name: 'Reset view' })).toBeNull();
+  }, 2 * SLOW_MS);
+
+  it('has one line of it while the layers go up, that leads back to the same plate', async () => {
+    await openLamp();
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '2' }));
+    expect(list()).not.toBeNull();
+    click('Next stage');
+    expect(heading()).toBe('Print plate 1 of 2');
+    fireEvent.click(within(screen.getByRole('group', { name: 'Plate' })).getByRole('button', { name: '2' }));
+    expect(heading()).toBe('Print plate 2 of 2');
+    expect(list()).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Before you print: / }));
+    expect(heading()).toBe('Plate 2 of 2');
+    expect(list()).not.toBeNull();
+  });
+
+  it('gives a test piece of the part that is touched', async () => {
+    await open();
+    act(() => stage().print!.onPick!('case', [0, 2, 0]));
+    expect(stage().print!.cube).toEqual({ partIds: ['case'], atMm: [0, 2, 0], sizeMm: 30 });
+    const piece = within(screen.getByRole('region', { name: 'Test piece' }));
+    // Of a foot of 32 × 34 mm, all around: 15 mm each way, and 17 mm up from the plate.
+    expect(await piece.findByText(/^30 × 30 × 17 mm, [\d.]+ to [\d.]+ g by its mesh\.$/, {}, { timeout: SLOW_MS })).toBeTruthy();
+  }, 2 * SLOW_MS);
 
   it('is tried with the hand on the tube', async () => {
     await open();

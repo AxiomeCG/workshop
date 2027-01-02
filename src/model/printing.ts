@@ -3,11 +3,14 @@
 import type { BufferGeometry } from 'three';
 import type { PrinterId, PrintSpec } from './assemblySchema';
 
-/** The build volumes their makers give: bambulab.com (A1, P1S, X1-Carbon and P3C) and prusa3d.com. */
+/** The build volumes their makers give: bambulab.com (A1, P1S, P2S, X1-Carbon, X2D by its main nozzle, and P3C) and prusa3d.com. */
 export const PRINTERS: Record<PrinterId, { label: string; widthMm: number; depthMm: number; heightMm: number }> = {
-  'bambu-a1': { label: 'Bambu A1 / P1 / X1', widthMm: 256, depthMm: 256, heightMm: 256 },
-  'prusa-mk4': { label: 'Prusa MK4', widthMm: 250, depthMm: 210, heightMm: 220 },
+  'bambu-a1': { label: 'Bambu A1 / P1 / P2S / X1', widthMm: 256, depthMm: 256, heightMm: 256 },
+  'bambu-x2d': { label: 'Bambu X2D', widthMm: 256, depthMm: 256, heightMm: 260 },
   'bambu-p3c': { label: 'Bambu P3C', widthMm: 256, depthMm: 256, heightMm: 260 },
+  'prusa-mk4': { label: 'Prusa MK4', widthMm: 250, depthMm: 210, heightMm: 220 },
+  'prusa-core-one': { label: 'Prusa CORE One', widthMm: 250, depthMm: 220, heightMm: 270 },
+  'prusa-mini': { label: 'Prusa MINI', widthMm: 180, depthMm: 180, heightMm: 180 },
 };
 
 /** How long the whole print takes on screen. */

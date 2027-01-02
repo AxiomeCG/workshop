@@ -7,10 +7,12 @@ import type { PrinterId } from '../../model/assemblySchema';
 import { proceduralAssembly, type Assembly } from '../../model/loadAssembly';
 import { clockOfLayer, LAYERS_S, PRINTERS } from '../../model/printing';
 import { planPlates } from '../../model/printPlates';
-import { PLATE_TOP_M, PrintScene } from '../PrintScene';
+import { AT_THE_PLATE, shotOfMarks } from '../stageCamera';
+import { assembledAt, PLATE_TOP_M, PrintScene, type PrintShows } from '../PrintScene';
 
 // The labels need a page around the canvas.
 vi.mock('../ToolAtWork', () => ({ Tag: ({ title }: { title: string }) => <group name={`tag:${title}`} /> }));
+vi.mock('../MarkTag', () => ({ MarkTag: ({ title }: { title: string }) => <group name={`tag:${title}`} /> }));
 
 extend(THREE as unknown as Parameters<typeof extend>[0]);
 
@@ -38,10 +40,10 @@ let root: ReconcilerRoot<HTMLCanvasElement>;
 let scene: Object3D;
 let frame: () => Promise<void>;
 
-const show = async (printing: boolean, printer: PrinterId = 'bambu-a1') => {
+const show = async (printing: boolean, printer: PrinterId = 'bambu-a1', shows: PrintShows = {}) => {
   await act(async () => {
     const [plate] = planPlates(assembly, printer).plates;
-    const store = root.render(<PrintScene assembly={assembly} plate={plate!} printing={printing} clock={clock} printer={printer} onLayer={onLayer} />);
+    const store = root.render(<PrintScene assembly={assembly} plate={plate!} printing={printing} clock={clock} printer={printer} onLayer={onLayer} {...shows} />);
     scene = store.getState().scene;
     let now = 0;
     frame = () => act(async () => store.getState().advance((now += 16)));
@@ -179,4 +181,83 @@ it('ends with the whole case, and the head goes away from it', async () => {
   expect(nozzleMm()).toBeGreaterThan(98 + 20);
   expect(named<LineSegments>('layer').geometry.drawRange.count).toBe(0);
   expect(onLayer).toHaveBeenLastCalledWith(490);
+});
+
+/** Some corners of a part, in millimeters where it is assembled. */
+const cornersOf = (id: string, which: number[]) => {
+  const position = assembly.geometries.get(id)!.getAttribute('position');
+  return which.map((i) => new Vector3().fromBufferAttribute(position, i).multiplyScalar(1000));
+};
+const points = (name: string) => {
+  const shown = named<Mesh>(name);
+  const position = shown.geometry.getAttribute('position');
+  return Array.from({ length: position.count }, (_, i) => new Vector3().fromBufferAttribute(position, i).applyMatrix4(shown.matrixWorld));
+};
+
+it('shows what a check found on the part as it lies, whichever way it was turned', async () => {
+  assembly = kit;
+  const [plate] = planPlates(kit, 'bambu-a1').plates;
+  expect(plate!.parts.filter(({ turn }) => Math.abs(turn.w) < 0.99).length).toBeGreaterThan(0);
+  for (const { part: { id } } of plate!.parts) {
+    const corners = cornersOf(id, [0, 1, 2]);
+    const atMm = corners[0]!.toArray();
+    await show(false, 'bambu-a1', { shown: { title: 'Overhang', marks: [{ partId: id, atMm, faces: corners.flatMap((one) => one.toArray()) }, { partId: 'mast', atMm }] } });
+    await at(3);
+    // The same corners of the part itself, where it is drawn.
+    const drawn = named('tag:Overhang').parent!.parent!.parent!.getObjectByProperty('type', 'Mesh') as Mesh;
+    const position = drawn.geometry.getAttribute('position');
+    const expected = [0, 1, 2].map((i) => new Vector3().fromBufferAttribute(position, i).applyMatrix4(drawn.matrixWorld));
+    points('mark-faces').forEach((point, i) => expect(point.distanceTo(expected[i]!)).toBeLessThan(1e-6));
+    // Its names would be in the way, and what is on no plate is not shown.
+    expect(named(`tag:${id}`)).toBeUndefined();
+    // A touch there gives the place back.
+    const placed = plate!.parts.find(({ part }) => part.id === id)!;
+    const local = expected[0]!.clone().applyMatrix4(drawn.parent!.matrixWorld.clone().invert());
+    expect(new Vector3(...assembledAt(local, placed.turn)).distanceTo(corners[0]!)).toBeLessThan(0.006);
+  }
+});
+
+it('shows nothing of it while the layers go up', async () => {
+  const [corner] = cornersOf('case', [0]);
+  await show(true, 'bambu-a1', { shown: { title: 'Overhang', marks: [{ partId: 'case', atMm: corner!.toArray() }] }, cube: { partIds: ['case'], atMm: corner!.toArray(), sizeMm: 30 } });
+  expect(named('tag:Overhang')).toBeUndefined();
+  expect(named('cube')).toBeUndefined();
+});
+
+it('draws the cube of a test piece along the axes of the plate', async () => {
+  assembly = kit;
+  const [corner] = cornersOf('tray', [0]);
+  await show(false, 'bambu-a1', { cube: { partIds: ['tray'], atMm: corner!.toArray(), sizeMm: 24 } });
+  await at(3);
+  expect(sizeMm('cube')).toEqual([24, 24, 24]);
+  const drawn = named('cube').parent!.getObjectByProperty('type', 'Mesh') as Mesh;
+  const expected = new Vector3().fromBufferAttribute(drawn.geometry.getAttribute('position'), 0).applyMatrix4(drawn.matrixWorld);
+  expect(new Box3().setFromObject(named('cube')).getCenter(new Vector3()).distanceTo(expected)).toBeLessThan(1e-6);
+});
+
+it('looks at it from its own side, near enough to see it, and far enough to know the part', async () => {
+  assembly = kit;
+  const [plate] = planPlates(kit, 'bambu-a1').plates;
+  await show(false);
+  await at(3);
+  for (const { part: { id }, sizeMm: [w, h, d] } of plate!.parts) {
+    const mesh = named(`tag:${id}`).parent!.parent!.getObjectByProperty('type', 'Mesh') as Mesh;
+    const middle = new Box3().setFromObject(mesh).getCenter(new Vector3());
+    for (const i of [0, 7, 14, 21]) {
+      const [corner] = cornersOf(id, [i]);
+      const place = new Vector3().fromBufferAttribute(mesh.geometry.getAttribute('position'), i).applyMatrix4(mesh.matrixWorld);
+      const { bounds, direction } = shotOfMarks(kit, plate!, [{ partId: id, atMm: corner!.toArray() }])!;
+      expect(bounds!.clone().expandByScalar(1e-6).containsPoint(place)).toBe(true);
+      const side = bounds!.getSize(new Vector3());
+      expect(Math.max(side.x, side.y, side.z) * 1000).toBeGreaterThanOrEqual(Math.max(w, h, d) / 3 - 0.01);
+      // Never from under the plate, and not through the part.
+      expect(direction!.y).toBeGreaterThan(0.2);
+      expect(direction!.clone().setY(0).dot(place.clone().sub(middle).setY(0))).toBeGreaterThan(0);
+    }
+  }
+  expect(shotOfMarks(kit, plate!, [{ partId: 'mast', atMm: [0, 0, 0] }])).toBeNull();
+  // In the middle of a part, no side is better.
+  const tray = plate!.parts.find(({ part }) => part.id === 'tray')!;
+  const center = new Box3().setFromBufferAttribute(kit.geometries.get('tray')!.getAttribute('position') as BufferAttribute).getCenter(new Vector3()).multiplyScalar(1000);
+  expect(shotOfMarks(kit, plate!, [{ partId: tray.part.id, atMm: center.toArray() }])!.direction!.distanceTo(AT_THE_PLATE)).toBeLessThan(1e-6);
 });

@@ -28,12 +28,45 @@
       "description": "Goes with `fdm-print`, which needs it.",
       "required": ["printer", "filament", "grams", "printMinutes", "layerHeightMm", "supports"],
       "properties": {
-        "printer": { "enum": ["bambu-a1", "prusa-mk4", "bambu-p3c"], "description": "The printer shown at first. Its plate and the height it can print: 256 × 256 × 256 mm (Bambu A1, P1, X1), 250 × 210 × 220 mm (Prusa MK4) or 256 × 256 × 260 mm (Bambu P3C)." },
+        "printer": { "enum": ["bambu-a1", "bambu-x2d", "bambu-p3c", "prusa-mk4", "prusa-core-one", "prusa-mini"], "description": "The printer shown at first. Its plate and the height it can print: 256 × 256 × 256 mm (Bambu A1, P1, P2S, X1), 256 × 256 × 260 mm (Bambu X2D and P3C), 250 × 210 × 220 mm (Prusa MK4), 250 × 220 × 270 mm (Prusa CORE One) or 180 × 180 × 180 mm (Prusa MINI)." },
         "filament": { "type": "string", "description": "Its kind comes first, e.g. PLA Crystal." },
         "grams": { "type": "number", "exclusiveMinimum": 0 },
         "printMinutes": { "type": "number", "exclusiveMinimum": 0 },
         "layerHeightMm": { "type": "number", "exclusiveMinimum": 0 },
         "supports": { "type": "boolean" }
+      }
+    },
+    "fits": {
+      "type": "array",
+      "maxItems": 50,
+      "description": "Optional, for `fdm-print`. How two parts go together: Workshop measures the gap between their meshes as the model is assembled, and says whether it is too tight, too loose, or out of reach. See docs/print-checks.md.",
+      "items": {
+        "type": "object",
+        "required": ["id", "partIds", "kind"],
+        "properties": {
+          "id": { "type": "string" },
+          "partIds": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 2, "uniqueItems": true, "description": "One of them at least is printed: it is not in the group `hardware`." },
+          "kind": { "enum": ["press", "snug", "slide", "free", "touch"], "description": "`press` goes in by force and stays, `snug` is pushed in by hand, `slide` slides without a rattle, `free` moves freely, and `touch` is for two parts that have to meet." },
+          "atM": { "$ref": "#/$defs/vec3", "description": "Optional, for two parts that meet in several places: in the assembled model, only what is within 10 mm of it counts." },
+          "printedInPlace": { "type": "boolean", "description": "Optional. True when they leave the plate already assembled: closer than 0.35 mm, they may come out as one." }
+        }
+      }
+    },
+    "space": {
+      "type": "object",
+      "required": ["name", "sizeMm"],
+      "description": "Optional, for `fdm-print`. Where the object has to go in, as a drawer or a shelf. It may be turned by a quarter.",
+      "properties": {
+        "name": { "type": "string" },
+        "sizeMm": {
+          "type": "object",
+          "required": ["width", "depth", "height"],
+          "properties": {
+            "width": { "type": "number", "exclusiveMinimum": 0 },
+            "depth": { "type": "number", "exclusiveMinimum": 0 },
+            "height": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        }
       }
     },
     "laserSpec": { "$ref": "#/$defs/laserSpec" },

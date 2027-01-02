@@ -2,10 +2,12 @@
 
 import type { SupportType } from '../physics/beamStress';
 import { FILAMENTS, NOT_MEASURED, OPTICS_STATUSES, type Optics } from './filaments';
+import { checkFits, checkSpace, type Fit, type Space } from './fitSchema';
 import { checkHand, type HandScript } from './handScript';
 import type { Plate } from './printPlates';
 import { checkPlace, libraryRef, NAME, type Expected, type Place, type SceneEvent } from './sceneFile';
 
+export type { Fit, Space };
 export type Vec3 = [number, number, number];
 
 export type Material = {
@@ -192,7 +194,7 @@ export const MOST_LIGHTS = 4;
 export const MANUFACTURING = ['woodwork', 'fdm-print', 'laser-cut'] as const;
 export type Manufacturing = (typeof MANUFACTURING)[number];
 
-export const PRINTER_IDS = ['bambu-a1', 'prusa-mk4', 'bambu-p3c'] as const;
+export const PRINTER_IDS = ['bambu-a1', 'bambu-x2d', 'bambu-p3c', 'prusa-mk4', 'prusa-core-one', 'prusa-mini'] as const;
 export type PrinterId = (typeof PRINTER_IDS)[number];
 export type PrintSpec = {
   printer: PrinterId;
@@ -395,6 +397,9 @@ export type Manifest = {
   manufacturing?: Manufacturing;
   /** Goes with `fdm-print`. */
   printSpec?: PrintSpec;
+  /** Of what is printed: how its parts go together, and where it has to go in. */
+  fits?: Fit[];
+  space?: Space;
   /** Goes with `laser-cut`. */
   laserSpec?: LaserSpec;
   units: { mesh: 'meters-yup'; dimensions: 'mm' };
@@ -1017,6 +1022,9 @@ export function parseManifest(input: unknown): Manifest {
   if (root.manufacturing !== undefined) oneOf(root.manufacturing, 'manufacturing', MANUFACTURING);
   if (root.printSpec !== undefined || isPrinted(manifest)) checkPrintSpec(root.printSpec);
   if (isPrinted(manifest) && printedParts(manifest).length === 0) fail('parts', 'a list with a part to print, outside of the "hardware" group');
+  for (const name of ['fits', 'space']) if (root[name] !== undefined && !isPrinted(manifest)) fail(name, 'left out: it goes with what is printed, `fdm-print`');
+  if (root.fits !== undefined) checkFits(root.fits, manifest.parts, fail);
+  if (root.space !== undefined) checkSpace(root.space, fail);
   if (root.laserSpec !== undefined || isLaserCut(manifest)) checkLaserSpec(root.laserSpec, laserParts(manifest));
   if (root.hardware !== undefined) checkHardware(root.hardware, manifest, partIds);
   if (root.timeline !== undefined) {

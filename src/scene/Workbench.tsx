@@ -19,7 +19,7 @@ import { InspectScene } from './InspectScene';
 import { ReleaseGeometries } from './modelGeometry';
 import { atNight, PaletteProvider, PALETTES, usePalette } from './palette';
 import { explodedBounds, modelBounds, sweptBounds, type SectionAxis } from './section';
-import { shotOf, type Shot } from './stageCamera';
+import { shotOf, shotOfMarks, type Shot } from './stageCamera';
 import { TimelineBuildScene, type StageView } from './TimelineBuildScene';
 import { SIZES_OVER_M } from './wallGeometry';
 import type { TrySceneProps } from './TryScene';
@@ -78,10 +78,11 @@ export function Workbench({ assembly, view, viewResetKey, onCameraMoved, theme }
   /** A drawer or a door is held: the view stays where it is. */
   const [dragging, setDragging] = useState(false);
   const played = stage?.timeline[stage.index];
+  const marks = played?.phase === 'print-bed' ? stage?.print?.shown?.marks : undefined;
   const shot = useMemo(
-    (): Shot => (stage && played ? shotOf(manifest, stage.plan, played, group, working) : { bounds: null }),
+    (): Shot => (marks && played?.plate && shotOfMarks(assembly, played.plate, marks)) || (stage && played ? shotOf(manifest, stage.plan, played, group, working) : { bounds: null }),
     // The rest of `stage` does not move the camera.
-    [manifest, played, stage?.plan, group, working],
+    [assembly, manifest, played, stage?.plan, group, working, marks],
   );
   const trying = view.kind === 'try';
   const hangs = view.kind === 'try' && view.wall !== undefined;

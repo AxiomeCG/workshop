@@ -151,6 +151,7 @@ svg {
 .totals dd,
 .facts dd,
 .dialog code,
+.finding code,
 .address {
   font-family: var(--mono);
   font-size: 12px;
@@ -1224,6 +1225,153 @@ input[type='range']:disabled {
   overflow-wrap: anywhere;
 }
 
+/* Before you print: what may go wrong, each with its place on the part */
+
+/* A name of several models takes three lines. */
+.printers .choice button {
+  padding: 5px 6px;
+}
+
+.checks-summary {
+  width: 100%;
+  min-height: var(--control);
+  align-items: center;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+
+.checks-summary svg {
+  margin-top: 0;
+}
+
+.findings {
+  border-bottom: 1px solid var(--line);
+}
+
+.finding {
+  border-top: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+}
+
+.finding[data-level='error'] {
+  border-left-color: var(--accent);
+}
+
+.finding[data-level='warn'] {
+  border-left-color: var(--caution);
+}
+
+.finding > button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 0 10px 10px;
+  border: 0;
+  background: none;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.finding > button:hover,
+.finding > button[aria-expanded='true'] {
+  background: var(--panel-2);
+}
+
+.finding > button > span:last-child {
+  grid-column: 1 / -1;
+  color: var(--ink-2);
+}
+
+.finding-level {
+  align-self: center;
+  color: var(--mute);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.finding[data-level='error'] .finding-level {
+  color: var(--danger);
+}
+
+.finding[data-level='warn'] .finding-level {
+  color: var(--caution);
+}
+
+.finding-more {
+  display: grid;
+  gap: 12px;
+  padding: 2px 0 16px 10px;
+  background: var(--panel-2);
+}
+
+.finding-more > * {
+  margin-right: 10px;
+}
+
+.numbers dd small {
+  display: block;
+  font-family: var(--sans);
+  font-size: 12px;
+  text-wrap: balance;
+}
+
+.copy-request {
+  display: grid;
+  gap: 8px;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.copy-request textarea {
+  min-height: 120px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  resize: vertical;
+}
+
+.fits .off th {
+  font-weight: 600;
+}
+
+.fits th > small {
+  font-weight: 400;
+}
+
+.not-seen {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding-left: 16px;
+  color: var(--mute);
+  list-style: disc;
+}
+
+.pieces {
+  display: grid;
+  gap: 10px;
+}
+
+.measures {
+  display: grid;
+  gap: 12px;
+}
+
 /* A described scene: what was measured under what was expected, and where each result comes from */
 
 .checks th > small {
@@ -1752,6 +1900,31 @@ input[type='range']:disabled {
 
 .stage-tag span {
   color: var(--mute);
+}
+
+/* The place of a notice. It goes aside by what is missing at the edge of the view, and its line stays at the point. */
+.stage-tag.mark {
+  transform: translate(calc(-50% + var(--aside, 0px)), 24px);
+}
+
+.stage-tag.mark::before {
+  top: auto;
+  right: auto;
+  bottom: 100%;
+  left: calc(50% - var(--aside, 0px));
+  width: 0;
+  height: 24px;
+  border-top: 0;
+  border-left: 1px solid var(--accent);
+}
+
+.stage-tag.mark.over {
+  transform: translate(calc(-50% + var(--aside, 0px)), calc(-100% - 24px));
+}
+
+.stage-tag.mark.over::before {
+  top: 100%;
+  bottom: auto;
 }
 
 /* On a line of the drawing, and over the middle of it. */

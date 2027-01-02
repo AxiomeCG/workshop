@@ -15,7 +15,7 @@ import { BenchScene } from './BenchScene';
 import { BuildScene, REDUCED_MOTION, type BuildSceneProps } from './BuildScene';
 import { LaserScene } from './LaserScene';
 import { PrepScene, Sander } from './PrepScene';
-import { PrintScene } from './PrintScene';
+import { PrintScene, type PrintShows } from './PrintScene';
 import { headOf } from './HardwareItems';
 import { clampPlaces, setUpFor } from './setUp';
 import { Tag, ToolAtWork } from './ToolAtWork';
@@ -36,8 +36,8 @@ export type StageView = {
   onGroup: (group: number) => void;
   /** Says whether the tool of that set-up is at work, or still waits for the parts. */
   onWorking?: (working: boolean) => void;
-  /** For what is printed: the plate, and who wants to know how many layers are down. */
-  print?: { printer: PrinterId; onLayer: (layer: number) => void };
+  /** For what is printed: the plate, what the checks show on it, and who wants to know how many layers are down. */
+  print?: PrintShows & { printer: PrinterId; onLayer: (layer: number) => void };
   /** For what a laser cuts: the bed, and who wants to know how much is done, from 0 to 1. */
   laser?: { machine: MachineId; onProgress: (progress: number) => void };
   /** For what is fixed to a wall: who wants to know how far that step is, from 0 to 1. */

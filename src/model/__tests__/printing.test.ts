@@ -29,7 +29,7 @@ describe('manufacturing in the manifest', () => {
 
   it.each([
     ['manufacturing', { manufacturing: 'casting' }, /manufacturing must be one of woodwork, fdm-print/],
-    ['printer', { printSpec: { ...holder().printSpec, printer: 'x' } }, /printSpec\.printer must be one of bambu-a1, prusa-mk4/],
+    ['printer', { printSpec: { ...holder().printSpec, printer: 'x' } }, /printSpec\.printer must be one of bambu-a1, bambu-x2d/],
     ['filament', { printSpec: { ...holder().printSpec, filament: 3 } }, /printSpec\.filament must be a text/],
     ['grams', { printSpec: { ...holder().printSpec, grams: 0 } }, /printSpec\.grams must be a number above 0/],
     ['minutes', { printSpec: { ...holder().printSpec, printMinutes: -1 } }, /printSpec\.printMinutes must be a number above 0/],

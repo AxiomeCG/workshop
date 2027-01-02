@@ -2,16 +2,19 @@
 
 import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
-import { BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, Plane, SRGBColorSpace, Vector3, type Group, type MeshStandardMaterial } from 'three';
-import type { Material, Part, PrinterId } from '../model/assemblySchema';
+import { BufferAttribute, BufferGeometry, CanvasTexture, Color, DynamicDrawUsage, Plane, SRGBColorSpace, Vector3, type Box3, type Group, type MeshStandardMaterial, type Quaternion } from 'three';
+import type { Material, PrinterId, Vec3 } from '../model/assemblySchema';
 import type { Assembly } from '../model/loadAssembly';
-import type { Plate } from '../model/printPlates';
+import type { PlacedPart, Plate } from '../model/printPlates';
 import { layerAt, PRINTERS, sliceAt } from '../model/printing';
 import { easeInOutCubic } from '../model/stepAnimation';
+import { round, type Mark } from '../print/notices';
+import type { Place } from '../print/testPiece';
 import { releaseGeometry } from './modelGeometry';
 import { usePalette } from './palette';
 import { createPartMaterial, opacityOf } from './partMaterial';
 import { PartMesh } from './PartMesh';
+import { CutCube, PartMarks } from './PrintMarks';
 import { Tag } from './ToolAtWork';
 
 const MM = 0.001;
@@ -25,7 +28,16 @@ const LAND = { fromM: 0.07, inS: 0.9 };
 const TELL_EVERY_S = 0.1;
 const TURNS_RADIANS_PER_S = 5.5;
 
-type Props = {
+/** What the checks have to show on the parts, while these only lie on the plate. In millimeters, in the assembled model. */
+export type PrintShows = {
+  shown?: { title: string; marks: Mark[] } | null;
+  /** That of a test piece. */
+  cube?: (Place & { partIds: string[] }) | null;
+  /** The place on a part that was touched. */
+  onPick?: (partId: string, atMm: Vec3) => void;
+};
+
+type Props = PrintShows & {
   assembly: Assembly;
   plate: Plate;
   /** False: the parts are only laid on the plate. */
@@ -35,19 +47,24 @@ type Props = {
   onLayer: (layer: number) => void;
 };
 
-type OnPlate = { part: Part; geometry: BufferGeometry; /** From its assembled place to its own on the plate. */ shift: Vector3 };
+type OnPlate = Pick<PlacedPart, 'part' | 'turn'> & { geometry: BufferGeometry; /** From its assembled place to its own on the plate, once it is turned. */ shift: Vector3 };
+
+/** `box` is that of the part once it is turned. */
+export const shiftOf = ({ min, max }: Box3, { xMm, zMm }: PlacedPart): Vector3 => new Vector3(xMm * MM - (min.x + max.x) / 2, PLATE_TOP_M - min.y, zMm * MM - (min.z + max.z) / 2);
+/** A place on a part as it is turned, in meters, back to where that is in the assembled model. */
+export const assembledAt = (at: Vector3, turn: Quaternion): Vec3 => at.clone().applyQuaternion(turn.clone().invert()).multiplyScalar(1000).toArray().map((value) => round(value, 2)) as Vec3;
 
 /** The parts as they lie. One that is turned gets a mesh of its own: the layers are cut out of it as it stands. */
 function useLaid({ geometries }: Assembly, plate: Plate): OnPlate[] {
   const laid = useMemo(
     () =>
-      plate.parts.map(({ part, turn, xMm, zMm }) => {
+      plate.parts.map((placed) => {
+        const { part, turn } = placed;
         const own = geometries.get(part.id)!;
         // However little it is turned: by 0.005°, a large part is over the edge.
         const geometry = turn.x === 0 && turn.y === 0 && turn.z === 0 ? own : own.clone().applyQuaternion(turn);
         geometry.computeBoundingBox();
-        const { min, max } = geometry.boundingBox!;
-        return { part, geometry, shift: new Vector3(xMm * MM - (min.x + max.x) / 2, PLATE_TOP_M - min.y, zMm * MM - (min.z + max.z) / 2) };
+        return { part, turn, geometry, shift: shiftOf(geometry.boundingBox!, placed) };
       }),
     [geometries, plate],
   );
@@ -55,7 +72,7 @@ function useLaid({ geometries }: Assembly, plate: Plate): OnPlate[] {
   return laid;
 }
 
-export function PrintScene({ assembly, plate, printing, clock, printer, onLayer }: Props) {
+export function PrintScene({ assembly, plate, printing, clock, printer, onLayer, shown, cube, onPick }: Props) {
   const { manifest } = assembly;
   const parts = useLaid(assembly, plate);
   const landing = useRef<Group>(null);
@@ -69,12 +86,25 @@ export function PrintScene({ assembly, plate, printing, clock, printer, onLayer 
         <Layers assembly={assembly} parts={parts} total={plate.layers} clock={clock} printer={printer} onLayer={onLayer} />
       ) : (
         <group ref={landing}>
-          {parts.map(({ part, geometry, shift }) => (
-            <group key={part.id} position={shift}>
-              <PartMesh partId={part.id} geometry={geometry} material={manifest.materials[part.materialId]!} />
-              {parts.length <= MOST_NAMES && <PartName name={part.name} geometry={geometry} />}
-            </group>
-          ))}
+          {parts.map(({ part, geometry, shift, turn }) => {
+            const marks = shown?.marks.filter(({ partId }) => partId === part.id) ?? [];
+            return (
+              <group
+                key={part.id}
+                position={shift}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  // A drag that turns the view also ends in a click.
+                  if (event.delta < 5) onPick?.(part.id, assembledAt(event.eventObject.worldToLocal(event.point.clone()), turn));
+                }}
+              >
+                <PartMesh partId={part.id} geometry={geometry} material={manifest.materials[part.materialId]!} />
+                {marks.length > 0 && <PartMarks marks={marks} title={shown!.title} turn={turn} />}
+                {cube?.partIds.includes(part.id) && <CutCube atMm={cube.atMm} sizeMm={cube.sizeMm} turn={turn} />}
+                {!shown && parts.length <= MOST_NAMES && <PartName name={part.name} geometry={geometry} />}
+              </group>
+            );
+          })}
         </group>
       )}
     </group>
