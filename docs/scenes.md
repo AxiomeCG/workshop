@@ -76,14 +76,14 @@ A joint lets an item turn about an axis, or slide along it, and nothing else. Al
 
 | Field | |
 | --- | --- |
-| `pivot` or `slide` | The item that turns, or the one that slides. It is `free`, or `held` until it is dropped. |
+| `pivot` or `slide` | The item that turns, or the one that slides. It is `free`. |
 | `on` | What holds it: another item. Without it, the room, which never moves. |
 | `axis` | Which way is positive, from the item and turned with it: along it for a slide, as a right hand closes around it for a pivot. `atM`, for a pivot: a point of the axis, from the origin of the item. |
 | `limitsDeg` or `limitsM` | Its stops, `[-30, 90]`: from 0 or less to 0 or more. |
 | `frictionNm` or `frictionN` | What it takes to make it move. |
-| `spring` | `nmPerDeg`, `restDeg`, or `nPerM`, `restM`; and `damping`: 0 swings for ever, 1 does not swing. |
+| `spring` | `nmPerDeg`, `restDeg`, or `nPerM`, `restM`; and `damping` (0.1): 0 swings for ever, 1 does not swing. |
 | `motor` | `mostNm`, `speedDegS`, or `mostN`, `speedMS`. It gives what it takes to keep its speed, and no more than its most. Without a speed it holds still, until a `drive`. |
-| `byHand` | `true`: one may turn or push it with a finger or the mouse, also through what hangs on it. A hand gives 20 N at most. |
+| `byHand` | `true`: one may turn or push it with a finger or the mouse, also through what hangs on it. A hand gives 20 N at most, and goes no faster than 4 turns or 1 m a second. |
 | `follows` | Another joint leads it: see the next part. |
 
 An item hangs on its first joint. Another joint of the same item closes a loop, as the wrist of a piston on its rod. What a joint holds does not touch what holds it.
@@ -115,7 +115,7 @@ Each has `atS`, and one thing to do. At the same second, a `drop` comes first, t
 
 ### Traces
 
-`{ "id": "drawing", "by": "pen", "atM": [0, -0.02, 0], "on": "paper", "color": "#27406B", "widthM": 0.002 }`: where the point `atM` of `by` is within half a millimeter of `on`, an item or the `floor`, it leaves a line there, which goes along with it. The line is drawn, and holds nothing back. It stays until the play starts again, and ends after `mostM` (10 m; 50 at most). `wanted` has the lines that it should be, each as points from the origin of `on`: with it, `offM` says how far off it is.
+`{ "id": "drawing", "by": "pen", "atM": [0, -0.02, 0], "on": "paper", "color": "#27406B", "widthM": 0.002 }`: where the point `atM` of `by` is within half a millimeter of `on`, an item or the `floor`, it leaves a line there, which goes along with it. The line is drawn, and holds nothing back. It stays until the play starts again, and ends right at `mostM` (10 m; 50 at most), or after 6,000 points, which is some 25 s of curves. `wanted` has the lines that it should be, each as points from the origin of `on`, or from the middle of the floor: with it, `offM` says how far off it is.
 
 ### Expect
 
@@ -124,10 +124,22 @@ Each has `atS`, and one thing to do. At the same second, a `drop` comes first, t
 - `{ "item": "table", "measure": "tiltDeg", "most": 5 }`, with `most` or `least`; `movedM` is how far it went from its place. Both are the most during the play.
 
 - `{ "joint": "turn", "measure": "endDeg", "least": 359, "most": 361 }`: where a pivot is at the end, from its start; `travelDeg`: how far apart the two ends of its way were. `endM` and `travelM` for a slide.
-- `{ "joint": "turn", "check": "stalls" }`: for the last half second, its motor gives all it has, and does not move it.
+- `{ "joint": "turn", "check": "stalls" }`: for the last half second, its motor gives all it has, and does not move it. What goes back and forth moves.
 - `{ "trace": "drawing", "measure": "offM", "most": 0.0005 }`: how far the line is from the wanted ones, or they from it, at the worst place; `lengthM`: how long it is.
 
 Expect a failure when that is the point: a table that `tips-over`. A result near a limit may turn with one centimeter: try some places before you conclude.
+
+### Not sure
+
+`ok` is true when all that is expected came true, with the values of the file. What could not be worked out as it was asked for is `UNSURE` and not `PASS`, and `warnings` says why in sentences: pass them on. So it is when
+
+- something goes too fast to be followed: a spring that swings more than 20 times a second with a `damping` under 1, a cam that lifts in less than 0.05 s, what turns 30 times a second next to something, two things that fly by each other;
+- something on a joint was pushed more than 2 mm out of its place: what pushed it may have gone into it, or through it;
+- a loop came more than 2 mm apart, or got stuck while it was going;
+- the play ends before the last event;
+- a line had its 10 m, and the file does not say `mostM`, or it had its 6,000 points.
+
+`warnings` also says when something ten times as heavy pushed a part aside by half a millimeter or more. That result holds, and a heavier part holds better.
 
 ## A crank that lifts
 
@@ -170,4 +182,8 @@ A thing that may serve again is written once in `elements`, as a draft of its sc
 
 256 KiB for the file, 150 items, 64 shapes in one and 600 together, each part of a model counting for one, 24 joints, 360 points in a cam, 4 traces, 60 events within 60 s, 20 m from the middle, 2000 kg for a thing, also for a model with all its parts, 25 MiB for a mesh and 100 MiB for all the files. All files are in the folder of the scene, and not under `library`, which is for what is named with its version: no address, no `..`, no link that leads out.
 
-Things are rigid: nothing bends or breaks. There are no hands, no ropes, no cloth, no water and no code of your own yet. What a mechanism runs into, or is loaded with, gives way at the hit: by up to 3.4 mm in the cases tried, and by about half a millimeter or less after a second. Give parts and motors the weights and the efforts of real ones. With a carriage of 2 g, a hit went 9.3 mm deep, and a pen of 10 g swung in and out of the crate of 1 kg that it pushed, by up to 8 mm. What is a hundred times as heavy may pass through a part of 1 or 2 g on a joint. And a motor of 1000 N·m on a crank of 3 g that runs into the floor throws it back instead of stalling.
+Things are rigid: nothing bends or breaks. There are no hands, no ropes, no cloth, no water and no code of your own yet. At a hit, things go into each other for a moment, by up to 4 mm in the cases tried.
+
+Give parts and motors the weights and the efforts of real ones. What is ten times as heavy as a part on a joint, or more, pushes it aside at a hard hit, and may go through it: a box of 1 kg that fell by half a meter went through a plate of 50 g. A pen that pushes a crate of 1 kg swings in and out of it by some 3 mm when it weighs 20 g and its carriage too, and stays within 0.1 mm of it at 50 g on a carriage of 100 g. Once a part was pushed aside by more than 2 mm, the result is `UNSURE`.
+
+What falls or slides freely is some 2 ms ahead of the formula: by 6 mm after half a second down a slope of 37°. Nothing turns more than 30 times a second next to a mechanism, or 7.5 times in a scene without joints, where the results do not say so: there, a ball of 3 cm never rolls faster than 1.4 m/s.
