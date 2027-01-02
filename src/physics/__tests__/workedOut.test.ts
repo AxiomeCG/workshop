@@ -8,7 +8,9 @@ import { describe, expect, it } from 'vitest';
 import { camCurve } from '../../model/camCurve';
 import { buildScene } from '../../model/loadScene';
 import { parseScene, type Cam } from '../../model/sceneFile';
+import { easeInOutCubic } from '../../model/stepAnimation';
 import { loadBox3D } from '../box3dWorld';
+import { balanced } from '../motion';
 import { createScenePlay, runScene, type ScenePlay, type SceneReport } from '../scenePlay';
 
 const G = 9.81;
@@ -246,6 +248,55 @@ describe('what is set going and left alone', () => {
   });
 });
 
+describe('what hangs on something that is turned by hand', () => {
+  const [hubM, armM, massKg] = [0.05, 0.1, 0.05];
+  /** An arm of 100 mm on a pivot 50 mm beside the axis of a hub, that is turned by 170 degrees. */
+  const turned = (forS: number) => ({
+    items: [cube('hub', [0, 1, 0], { body: 'held' }), { id: 'arm', body: 'free', massKg, atM: [hubM, 1.03, 0], shapes: [{ box: [armM, 0.01, 0.01], atM: [armM / 2, 0, 0] }] }], joints: [pivot('arm', { on: 'hub' })],
+    events: [{ atS: 0.1, move: 'hub', toM: [0, 1, 0], turnDeg: [0, 170, 0], forS }], expect: [{ joint: 'arm', measure: 'travelDeg', least: 90 }], durationS: 0.6 + forS,
+  });
+  /**
+   * The same, worked out in steps of 2 µs: with its middle c from a pivot that goes at P', and a = its angle, the momentum p = I a' + m c (P' · (−sin a, cos a)) changes by
+   * m c a' (P' · (−cos a, −sin a)). The hub goes straight on from one image to the next.
+   */
+  const workedOut = (forS: number) => {
+    const c = armM / 2;
+    const inertia = (massKg * (armM ** 2 + 0.01 ** 2)) / 12 + massKg * c ** 2;
+    const placeAt = (image: number) => 170 * RAD * easeInOutCubic(Math.min(1, Math.max(0, (image / 60 - 0.1) / forS)));
+    const step = 1 / 480_000;
+    let [angle, momentum, rate] = [0, 0, 0];
+    let lowest = 0;
+    let hub = 0;
+    for (let image = 0; image < Math.round((0.6 + forS) * 60); image++) {
+      const [from, speed] = [placeAt(image), (placeAt(image + 1) - placeAt(image)) * 60];
+      for (let k = 0; k < 8000; k++) {
+        hub = from + speed * (k + 0.5) * step;
+        const [x, z] = [-hubM * speed * Math.sin(hub), hubM * speed * Math.cos(hub)];
+        const middle = angle + (rate * step) / 2;
+        rate = (momentum - massKg * c * (z * Math.cos(middle) - x * Math.sin(middle))) / inertia;
+        momentum -= massKg * c * rate * (x * Math.cos(middle) + z * Math.sin(middle)) * step;
+        angle += rate * step;
+        lowest = Math.min(lowest, angle - hub);
+      }
+    }
+    return { end: (angle - hub) / RAD, lowest: lowest / RAD };
+  };
+
+  it.each([1, 0.5])('swings as the formula says, when that takes %d s', async (forS) => {
+    const report = await run(turned(forS));
+    const { end, lowest } = workedOut(forS);
+    expect(Math.abs(jointOf(report, 'arm').end - end)).toBeLessThan(0.5);
+    expect(Math.abs(jointOf(report, 'arm').lowest - lowest)).toBeLessThan(0.3);
+    expect(statuses(report)).toEqual(['PASS']);
+  });
+
+  it('is not sure any more when that is too fast to be followed', async () => {
+    const report = await run(turned(0.1));
+    expect(statuses(report)).toEqual(['UNSURE']);
+    expect(report.warnings).toEqual(['What carries Arm turns too fast to be followed.']);
+  });
+});
+
 describe('what goes by something, or against it', () => {
   it('keeps its speed 1 mm over a plate that it does not touch', async () => {
     const now = await play({ items: [cube(), { id: 'plate', body: 'fixed', atM: [0.5, 0.984, 0], shapes: [{ box: [3, 0.01, 0.1] }] }], joints: [slide('a')], events: [{ atS: 0, push: 'a', impulseNs: [0.05, 0, 0] }] });
@@ -436,6 +487,20 @@ describe('what was not worked out as it was asked for', () => {
     expect(await warned(stiff(1))).toMatchObject({ ok: true, statuses: ['PASS'], warnings: undefined });
   });
 
+  it('is unsure of what turns too fast next to something, and of an engine that gets stuck on its way', async () => {
+    const top = { items: [cube('a', [0, 1, 0], { massKg: 0.5 }), { id: 'top', body: 'free', massKg: 0.01, atM: [0.3, 0.0055, 0], shapes: [{ cylinder: [0.01, 0.01] }] }], joints: [pivot('a', { motor: { mostNm: 50, speedDegS: 600 } }), pivot('top', { follows: { joint: 'a', ratio: 100 } })], expect: [{ joint: 'a', measure: 'endDeg', least: 1 }] };
+    expect(await warned(top)).toMatchObject({ statuses: ['UNSURE'], warnings: [expect.stringMatching(/^Top turns \d+ times a second next to something, which is too fast to be followed\.$/)] });
+
+    // A crank of 27 mg·m² that is to throw a piston of 10 kg: after 15 degrees, which is how far it is looked at, that is 200 times as heavy.
+    const engine = (pistonKg: number) => ({
+      items: [cube(), { id: 'rod', body: 'free', massKg: 0.001, atM: [0.03, 1, 0.02], shapes: [{ box: [0.035, 0.006, 0.004], atM: [0.0175, 0, 0] }] }, cube('piston', [0.065, 1, 0.08], { massKg: pistonKg })],
+      joints: [pivot('a', { axis: [0, 0, 1] }), { id: 'pin', pivot: 'rod', on: 'a', axis: [0, 0, 1] }, slide('piston'), { id: 'wrist', pivot: 'rod', on: 'piston', axis: [0, 0, 1], atM: [0.035, 0, 0] }],
+      events: [1, -1].map((side) => ({ atS: 0, push: 'a', atM: [side * 0.01, 0, 0], impulseNs: [0, side * 0.02, 0] })), expect: [{ joint: 'a', measure: 'travelDeg', least: 1 }],
+    });
+    expect(await warned(engine(10))).toMatchObject({ statuses: ['UNSURE'], warnings: ['What goes round with A got stuck while it was going, or is too fast to be followed.'] });
+    expect(await warned(engine(0.01))).toMatchObject({ statuses: ['PASS'], warnings: undefined });
+  });
+
   it('is unsure when something heavy may have gone into a part, and warns when that holds it aside a little', async () => {
     const plate = { id: 'a', body: 'free', massKg: 0.002, atM: [0, 0.5, 0], shapes: [{ box: [0.16, 0.002, 0.16] }] };
     const fall = await warned({ items: [plate, { id: 'ball', body: 'free', massKg: 1, atM: [0, 0.8, 0], shapes: [{ ball: 0.02 }] }], joints: [slide('a', { ...upright, limitsM: [0, 0.1] })], expect: [{ joint: 'a', measure: 'travelM', most: 0.001 }] });
@@ -464,5 +529,40 @@ describe('what was not worked out as it was asked for', () => {
     // Round and round, each look at it is a point.
     const round = { items: [{ id: 'disc', body: 'free', massKg: 0.2, atM: [0, 0.5, 0], shapes: [{ cylinder: [0.08, 0.02] }] }, { id: 'pen', body: 'fixed', atM: [0.05, 0.5401, 0], shapes: [{ box: [0.004, 0.06, 0.004] }] }], joints: [pivot('disc', { motor: { mostNm: 10, speedDegS: 1080 } })], traces: [{ id: 'ink', by: 'pen', atM: [0, -0.03, 0], on: 'disc', mostM: 50 }], durationS: 26, expect: [{ trace: 'ink', measure: 'lengthM', most: 24 }] };
     expect(await warned(round)).toMatchObject({ statuses: ['UNSURE'], measured: [expect.stringMatching(/^23\.\d+ m\. But the line had its 6,000 points, and nothing that its point did later is in it$/)] });
+  });
+});
+
+describe('what pushes at once', () => {
+  it('gets what it wants, or gives all that it may: whatever it is that pushes, and however many push on the same thing', () => {
+    let state = 1;
+    const random = () => (state = (state * 48271) % 2147483647) / 2147483647;
+    for (let seed = 0; seed < 400; seed++) {
+      const count = 1 + Math.floor(random() * 6);
+      // Some things that go, from light to heavy, and what pushes on them: some of it on the same one, some on two.
+      const masses = Array.from({ length: 1 + Math.floor(random() * 4) }, () => 10 ** (4 * random() - 4));
+      const rows = Array.from({ length: count }, () => {
+        const row = masses.map(() => 0);
+        row[Math.floor(random() * masses.length)] = 1;
+        if (random() < 0.3) row[Math.floor(random() * masses.length)] = 4 * random() - 2 || 1;
+        return row;
+      });
+      const gets = Float64Array.from({ length: count ** 2 }, (_, k) => rows[Math.floor(k / count)]!.reduce((all, one, i) => all + (one * rows[k % count]![i]!) / masses[i]!, 0));
+      if (rows.some((_, i) => gets[i * count + i]! < 1e-6)) continue;
+      // A stop that pushes one way, one that pushes the other, and a motor that gives no more than it has. What stands still is past no stop.
+      const kinds = Array.from({ length: count }, () => Math.floor(random() * 3));
+      const wants = Float64Array.from(kinds, (kind) => (kind === 0 ? -random() : kind === 1 ? random() : 2 * random() - 1));
+      const most = Float64Array.from(kinds, (kind) => (kind === 0 ? Infinity : kind === 1 ? 0 : random() * 1e-2));
+      const least = Float64Array.from(kinds, (kind, i) => (kind === 0 ? 0 : kind === 1 ? -Infinity : -most[i]!));
+      const by = balanced(gets, wants, least, most, new Float64Array(count))!;
+      expect(by, `${seed}`).not.toBeNull();
+      by.forEach((one, i) => {
+        expect(one).toBeGreaterThanOrEqual(least[i]!);
+        expect(one).toBeLessThanOrEqual(most[i]!);
+        const lacks = by.reduce((all, other, k) => all - gets[i * count + k]! * other, wants[i]!);
+        const near = 1e-6 * Math.sqrt(gets[i * count + i]!) * (1 + by.reduce((all, other, k) => Math.max(all, Math.abs(other) * Math.sqrt(gets[k * count + k]!)), 0));
+        if (one > least[i]! && one < most[i]!) expect(Math.abs(lacks), `${seed} ${i}`).toBeLessThan(near);
+        else expect(one === most[i]! ? lacks : -lacks, `${seed} ${i}`).toBeGreaterThan(-near);
+      });
+    }
   });
 });

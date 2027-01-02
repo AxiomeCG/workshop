@@ -51,8 +51,8 @@ const TURN_M = 0.05;
 /** A hand goes to where the pointer is as fast as this share of the way in a second, no faster than that, and gives no more on a crank. */
 const HAND = { perS: 20, fastest: { pivot: 1440 * RAD, slide: 1 }, mostN: 20 };
 const SPRING_DAMPING = 0.1;
-/** What is faster than the parts of a step can follow: how often a spring may swing in a second for its swings to be right to 4 %, and how far Box3D lets anything turn in one of them. How far off what a cam gives at the start of one its follower may end, as a share of all its way: more, and it would be over a rise before that costs anything. Then the share of a speed that may be taken away to keep things from winning some. */
-const FOLLOWS = { swings: 20, turn: Math.PI / 4, cam: 0.02, slowed: 0.01 };
+/** What is faster than the parts of a step can follow: how often a spring may swing in a second for its swings to be right to 4 %, and how far Box3D lets anything turn in one of them. How far off what a cam gives at the start of one its follower may end, as a share of all its way: more, and it would be over a rise before that costs anything. How far what carries the parts may turn in one. Then the share of a speed that may be taken away to keep things from winning some. */
+const FOLLOWS = { swings: 20, turn: Math.PI / 4, cam: 0.02, carried: 0.2, slowed: 0.01 };
 /** What goes farther than this in a part of a step may be past something before that is felt. Box3D stops it in front of that: then it goes less than this share of its way. */
 export const JUMPS = { m: 0.005, share: 0.95 };
 /** A joint whose halves come farther apart than this has a load that it cannot take: what it does then says little. */
@@ -188,6 +188,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
   let masses = speeds;
   let answers = speeds;
   let gains = speeds;
+  /** What going round with what carries them changed of the speeds in the last part of a step. */
+  let swung: Float64Array | null = null;
   /** What brings back together the halves of joints that close a loop, out of how far apart they are, and how fast they go apart for 1 of each free way. */
   let loops: { back: Float64Array; rows: Float64Array; apart: Float64Array } | null = null;
   let partS = 1;
@@ -212,6 +214,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
 
   const layOut = () => {
     const had = new Map(free.map((way, i) => [way, speeds[i]!]));
+    swung = null;
     free = [...leading, ...roots.filter((root) => root.loose()).flatMap((root) => adrift.get(root)!)];
     speeds = Float64Array.from(free, (way) => had.get(way) ?? (way.motion ? dot(way.motion, motionOf(way.part.body)) : 0));
     leading.forEach(({ axle }, i) => (axle.row = Float64Array.from(free, (_, k) => (k === i ? 1 : 0))));
@@ -556,7 +559,8 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         }
       }
       const from = speeds;
-      let far: Float64Array = end.map((one) => one * partS);
+      // When they are carried round, half of what that changes in this part counts already, which is as much as it was in the last one.
+      let far: Float64Array = end.map((one, i) => (one + (swung ? swung[i]! / 2 : 0)) * partS);
       for (const part of moving) part.met = met.includes(part) ? knock(part, sum([motionOf(part.body), part.heavier], [part.due, -part.heavier])) : NONE;
       const lost = met.length > 0 ? takenBack(new Map(met.map((part) => [part, part.met])), end, 1) : null;
       speeds = lost ? plus(end, lost) : end;
@@ -601,7 +605,9 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       // As the parts turn about each other, what they have in them takes other speeds.
       const turned = moving.map((part, k) => sum([knock(part, sum([part.carried, 1], [along(part, speeds), 1])), 1], [last[k]!.has, -1]));
       const takes = Float64Array.from(free, (_, i) => moving.reduce((all, part, k) => all + (dot(part.ways[i]!, turned[k]!) + dot(last[k]!.ways[i]!, turned[k]!)) / 2, 0));
-      speeds = plus(speeds, times(answers, takes, free.length), -1);
+      const swings = times(answers, takes, free.length).map((one) => -one);
+      swung = moving.some(({ carried }) => carried.spin.lengthSq() > 0) ? swings : null;
+      speeds = plus(speeds, swings);
       // Going round wins and loses nothing. Half of the way from before and half from after wins a little each time, and that would add up.
       const rights = new Map([...energies()].map(([set, has]) => {
         const was = had.get(set)!;
@@ -609,14 +615,14 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         if (turns === 0) {
           if (was * (1 - JAMS) <= has) return [set, has > 0 ? Math.sqrt(was / has) : 1] as const;
           // What hardly goes may be anywhere.
-          if (axles.some(({ item, speed }) => set.has(item) && Math.abs(speed) > GOES)) stuck.add(set);
+          if (axles.some(({ item, value }, i) => set.has(item) && Math.abs(value - before[i]!) > GOES * partS)) stuck.add(set);
           return [set, 1] as const;
         }
         // What carries it all gives it some when it turns, as it throws things outward: no more than this.
         const most = was * (WINS + turns) + turns * [...set].reduce((all, part) => all + dot(part.carried, knock(part, part.carried)), 0);
-        if (has <= most) return [set, 1] as const;
-        slowed.set(set, (slowed.get(set) ?? 0) + 1 - Math.sqrt(most / has));
-        return [set, Math.sqrt(most / has)] as const;
+        const keeps = has > most ? Math.sqrt(most / has) : 1;
+        slowed.set(set, (slowed.get(set) ?? 0) + (turns > FOLLOWS.carried ? 1 : 1 - keeps));
+        return [set, keeps] as const;
       }));
       speeds = speeds.map((one, i) => one * rights.get(near.get(free[i]!.part)!)!);
       for (const part of touched) {
@@ -669,7 +675,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     together: (one, other) => ((set) => set !== undefined && set === near.get(found.get(other)!))(near.get(found.get(one)!)),
     shoved: (id) => found.get(id)?.shoved ?? 0,
     doubts() {
-      const first = (set: Set<Part>) => [...set].find((part) => hangs.has(part))!.name;
+      const first = (set: Set<Part>) => axles.find(({ item }) => set.has(item))!.item.name;
       const inMm = (meters: number) => Number((meters * 1000).toFixed(1));
       return [
         ...closing.filter(({ apart }) => apart > APART_M).map(({ joint, apart }) => `the joint ${nameFrom(joint.id)} came ${inMm(apart)} mm apart: the parts do not go round together`),
@@ -678,7 +684,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         ...moving.filter(({ jumps }) => jumps).map(({ name }) => `${name} goes so fast that it may have gone through something`),
         ...moving.filter(({ whirls }) => whirls > 0).map(({ name, whirls }) => `${name} turns ${Math.round(whirls)} times a second next to something, which is too fast to be followed`),
         ...[...stuck].map((set) => `what goes round with ${first(set)} got stuck while it was going, or is too fast to be followed`),
-        ...[...slowed].filter(([, share]) => share > FOLLOWS.slowed).map(([set]) => `what turns with ${first(set)} is too fast to be followed, and was slowed down`),
+        ...[...slowed].filter(([, share]) => share > FOLLOWS.slowed).map(([set]) => `what carries ${first(set)} turns too fast to be followed`),
         ...(unbalanced > 0 ? ['what pushes on the joints could not be balanced at each moment'] : []),
       ];
     },
