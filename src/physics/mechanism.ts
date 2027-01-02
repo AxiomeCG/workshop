@@ -61,6 +61,8 @@ const TURN_M = 0.05;
 /** A hand goes to where the pointer is as fast as this share of the way in a second, no faster than that, and gives no more on a crank. */
 const HAND = { perS: 20, fastest: { pivot: 1440 * RAD, slide: 1 }, mostN: 20 };
 const SPRING_DAMPING = 0.1;
+/** What touches a part is in it as far as a spring would give way on which that part swings this often, in radians for a second, and twice as often on what never moves. It counts once it lasts for a step: a hit is over before. */
+const CONTACT = { swings: (2 * Math.PI * 60 * JOINTED.parts * JOINTED.subSteps) / 8, lasts: JOINTED.parts };
 /** Box3D lets nothing turn farther than this in one of its steps, in radians, nor go faster than this, in meters for a second. What is this near to it may be held back. */
 export const FASTEST = { turn: Math.PI / 4, goMS: 400, nearly: 0.9 };
 /** What is faster than this cannot be followed from one part of a step to the next. */
@@ -139,6 +141,8 @@ export type Mechanism = {
   together(one: string, other: string): boolean;
   /** The farthest that what an item met pushed it out of the place where its joints hold it, in meters. */
   shoved(id: string): number;
+  /** How far something was in it that it bore for a while, in meters, and how much it bore there, in newtons. */
+  sunk(id: string): { byM: number; bearsN: number };
   /** Whether an item goes aside when it is hit: it is on a joint, and not at the stop that it is pushed to. */
   givesWay(id: string): boolean;
   /** What could not be worked out as it was asked for, in sentences that go on from a "But". Nothing that comes of it is sure. */
@@ -545,6 +549,12 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     return Math.min(most, 1 + 1 / taken);
   };
 
+  /** What the item of a joint bears itself, in newtons: what its joint holds, without what hangs on it. */
+  const loadOn = (axle: Axle): number => {
+    const holds = (one: Axle) => one.bears().addScaledVector(one.axis, one.kind === 'slide' ? one.holds / partS : 0);
+    return tree.reduce((all, one) => (one.on === axle.item ? all.sub(holds(one)) : all), holds(axle)).length();
+  };
+
   return {
     drive(seconds) {
       partS = seconds;
@@ -663,7 +673,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       // What touched nothing went as it was worked out, and Box3D is not asked.
       const met = moving.filter((part) => part.loose() && (touched.has(part) || was.has(part)));
       for (const axle of tree) {
-        if (!touched.has(axle.item)) Object.assign(axle, { needs: false, needed: 0, pushed: 0 });
+        if (!touched.has(axle.item)) Object.assign(axle, { needs: false, needed: 0, pushed: 0, helped: false, presses: false });
         else {
           // What is near something and is not held back needs no more than it gets: it would go too fast, and push all the others.
           const gains = axle.due - axle.speed;
@@ -672,6 +682,9 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
           const needs = Math.abs(without) > (axle.shares ? HELD_BACK : AS_TOLD) * (Math.abs(axle.due) + Math.abs(gains)) && !(without * gains > 0 && Math.abs(without) < EARLY * Math.abs(gains));
           // Once it was held back, it is helped for a little longer: what it pushed away comes back, and would slow it down each time.
           if (needs || axle.needed === 0) axle.pushed = without;
+          // With some help it went on, and without it is held back again at once: what it presses on gives way just a little.
+          axle.presses = axle.shares && needs && !axle.needs && axle.helped;
+          axle.helped = axle.needs;
           axle.needs = needs || (axle.needed > 0 && !axle.shares);
           axle.needed = needs ? HELPS : Math.max(0, axle.needed - 1);
         }
@@ -747,6 +760,17 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         return [set, keeps] as const;
       }));
       speeds = speeds.map((one, i) => one * rights.get(near.get(free[i]!.part)!)!);
+      for (const part of moving) {
+        const [axle, on] = [hangs.get(part), touching.get(part)];
+        if (!axle || !on || !part.loose()) {
+          part.sinks = [];
+          continue;
+        }
+        const firm = part.massKg * part.heavier * (CONTACT.swings * (on.length > 0 ? 1 : 2)) ** 2;
+        part.sinks = [loadOn(axle) / firm, ...part.sinks].slice(0, CONTACT.lasts);
+        const sinks = part.sinks.length < CONTACT.lasts ? 0 : Math.min(...part.sinks);
+        if (sinks > part.sunk) Object.assign(part, { sunk: sinks, bearsN: sinks * firm });
+      }
       for (const part of touched) {
         if (!part.loose() || !hangs.has(part)) continue;
         const is = placeOf(part.body);
@@ -796,6 +820,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
     },
     together: (one, other) => ((set) => set !== undefined && set === near.get(found.get(other)!))(near.get(found.get(one)!)),
     shoved: (id) => found.get(id)?.shoved ?? 0,
+    sunk: (id) => ({ byM: found.get(id)?.sunk ?? 0, bearsN: found.get(id)?.bearsN ?? 0 }),
     givesWay: (id) => ((part) => part?.loose() === true && hangs.has(part) && part.heavier < IMMOVABLE.times)(found.get(id)),
     doubts() {
       const first = (set: Set<Part>) => axles.find(({ item }) => set.has(item))!.item.name;
@@ -839,8 +864,12 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
 /** Whether neither of two joints moves the item of the other one. */
 const besides = (one: Axle, other: Axle): boolean => !one.parts.has(other.item) && !other.parts.has(one.item);
 const boreOf = ({ bore: [now, before] }: Bears): number => Math.max(Math.abs(now), Math.abs(before));
-/** What a joint bears: what it met in both of the last two parts of a step. A hit is over in one. */
-const keepsOn = ({ bore: [now, before] }: Bears): number => (now * before > 0 ? Math.sign(now) * Math.min(Math.abs(now), Math.abs(before)) : 0);
+/** What a joint bears: what it met in both of the last two parts of a step, or was given to hold and still meets. A hit is over in one. But one that presses on something bears all that it did with some help. */
+const keepsOn = ({ bore: [now, before], holds, presses }: Bears): number => {
+  if (presses) return before;
+  const both = (one: number, other: number) => (one * other > 0 ? Math.min(Math.abs(one), Math.abs(other)) : 0);
+  return Math.sign(now) * Math.max(both(now, before), both(now, -holds));
+};
 /** A cam keeps its follower still at its top and at its bottom. */
 const moves = (axle: Axle): boolean => axle.eases * ofOne(axle, axle.item) > SETTLED;
 const mostOf = (joint: SceneJoint): number => ('pivot' in joint ? joint.motor?.mostNm : joint.motor?.mostN) ?? 0;

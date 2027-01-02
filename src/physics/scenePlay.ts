@@ -68,7 +68,7 @@ const MOVING_MS = 0.02;
 const STILL = { forS: 0.5, m: 2e-4, deg: 0.2 };
 /** Of a motor that stalls: how near it is to the most it gives, and how much of the way that it was told to go it still goes, there and back or not. */
 const STALLS = { effort: 0.98, way: 0.02 };
-/** Of something on a joint that meets a thing so many times as heavy: how far that may push it out of its place before it is said, and before nothing is sure any more, as the one may be in the other. */
+/** Of something on a joint that meets a thing so many times as heavy: how far that may push it out of its place before it is said, and before nothing is sure any more, as the one may be in the other. And how far what it bears may be in it. */
 const SHOVED = { times: 10, toldM: 5e-4, mostM: 0.002 };
 
 export type Source = 'physics' | 'formula' | 'decorative';
@@ -741,7 +741,7 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     const late = done() ? waiting.find((event) => !('camera' in event)) : undefined;
     return [
       ...(mechanism?.doubts() ?? []),
-      ...[...movers].filter(([id]) => (mechanism?.shoved(id) ?? 0) > SHOVED.mostM).map(([id]) => `${nameOf(id)} was pushed ${rounded(mechanism!.shoved(id) * 1000, 1)} mm out of its place, and what pushed it may have gone into it or through it${heaviest(id, ': ', '')}`),
+      ...light().unsure,
       ...[...fastest.turns].map((id) => `${nameOf(id)} turned as fast as anything can here, ${turnsAtMost} times a second, and may have been slowed down`),
       ...[...fastest.flies].map((id) => `${nameOf(id)} went as fast as anything can here, ${FASTEST.goMS} m/s, and may have been slowed down`),
       ...[...bounced.values()].map(([one, other]) => `${nameOf(one)} bounced off ${nameOf(other)}, which gives way on its joint: there, it comes back slower than its \`bounce\` says`),
@@ -757,12 +757,23 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     const times = heavy === undefined ? 0 : movers.get(heavy)!.massKg / own;
     return times >= SHOVED.times ? `${before}${nameOf(heavy)} is ${Math.round(times)} times as heavy${after}` : '';
   };
-  const risks = (): string[] =>
-    [...movers.keys()].flatMap((id) => {
-      const byM = mechanism?.shoved(id) ?? 0;
-      const why = byM > SHOVED.toldM && byM <= SHOVED.mostM ? heaviest(id, '', ` as ${nameOf(id)}, and pushed it ${rounded(byM * 1000, 1)} mm out of its place. A heavier ${nameOf(id)} holds better`) : '';
-      return why ? [why] : [];
-    });
+  /** What on a joint is too light for what it met, in words: that pushed it out of its place, or is in it. One reason is enough for each. `holds`: where the results are right all the same. */
+  const light = (): { unsure: string[]; holds: string[] } => {
+    const all: { unsure: string[]; holds: string[] } = { unsure: [], holds: [] };
+    if (!mechanism) return all;
+    for (const [id, { massKg }] of movers) {
+      const [name, shovedM, { byM, bearsN }] = [nameOf(id), mechanism.shoved(id), mechanism.sunk(id)];
+      const mm = (m: number) => `${rounded(m * 1000, 1)} mm`;
+      const sunk = `${name} weighs ${rounded(massKg * 1000, 1)} g and bears ${rounded(bearsN, 1)} N, so that what it touches is some ${mm(byM)} in it`;
+      if (shovedM > SHOVED.mostM) all.unsure.push(`${name} was pushed ${mm(shovedM)} out of its place, and what pushed it may have gone into it or through it${heaviest(id, ': ', '')}`);
+      else if (byM > SHOVED.mostM) all.unsure.push(sunk);
+      else {
+        const why = (shovedM > SHOVED.toldM && heaviest(id, '', ` as ${name}, and pushed it ${mm(shovedM)} out of its place`)) || (byM > SHOVED.toldM && sunk);
+        if (why) all.holds.push(`${why}. A heavier ${name} holds better`);
+      }
+    }
+    return all;
+  };
   const judge = (one: Expected, doubt: string | undefined): ExpectResult => {
     const result = 'joint' in one ? judgeJoint(one) : 'trace' in one ? judgeTrace(one) : judgeItem(one);
     return doubt !== undefined && result.status === 'PASS' ? unsure(result, doubt) : result;
@@ -859,7 +870,7 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     report() {
       const wrong = doubts();
       const expected = scene.expect.map((one) => judge(one, wrong[0]));
-      const warnings = [...wrong, ...[...inks.values()].flatMap((ink) => ink.cutShort() ?? []), ...risks()].map((one) => `${one.charAt(0).toUpperCase()}${one.slice(1)}.`);
+      const warnings = [...wrong, ...[...inks.values()].flatMap((ink) => ink.cutShort() ?? []), ...light().holds].map((one) => `${one.charAt(0).toUpperCase()}${one.slice(1)}.`);
       return {
         ok: expected.every(({ status }) => status === 'PASS'),
         durationS: rounded(nowS()),

@@ -135,6 +135,7 @@ Expect a failure when that is the point: a table that `tips-over`. A result near
 
 - something goes too fast to be followed: a spring that swings more than 20 times a second with a `damping` under 1, a cam that lifts in less than 0.05 s, what turns 30 times a second next to something, what hangs on something that is carried round more than 7 times a second, two things that fly by each other;
 - something on a joint was pushed more than 2 mm out of its place: what pushed it may have gone into it, or through it;
+- something on a joint is so light for what it bears that this is more than 2 mm in it. A ram of 10 g that presses on a crate with 100 N ends 4.4 mm in it, a quarter of that in what never moves, and half of it at twice the weight;
 - something with a `bounce` came back from a part that gives way on its joint: there, it comes back slower than it should. A part at its stop is as solid as the stop;
 - two parts that are linked hit loose things at the same moment, faster than 0.1 m/s: how fast each of these goes on from there may be far off;
 - something stood on a part that turns for so long that it crept more than 2 mm away from the axis;
@@ -142,7 +143,7 @@ Expect a failure when that is the point: a table that `tips-over`. A result near
 - the play ends before the last event;
 - a line had its 10 m, and the file does not say `mostM`, or it had its 6,000 points.
 
-`warnings` also says when something ten times as heavy pushed a part aside by half a millimeter or more. That result holds, and a heavier part holds better.
+`warnings` also says when something ten times as heavy pushed a part aside by half a millimeter or more, and when what a part bears is that far in it. That result holds, and a heavier part holds better.
 
 ## A crank that lifts
 
@@ -189,7 +190,7 @@ Things are rigid: nothing bends or breaks. There are no hands, no ropes, no clot
 
 A `cylinder` and a `cone` meet other things with 16 flat sides, and the results do not say so: one that lies on a slope of less than 11° does not roll, and as a wheel it takes 2.5 % less to turn than a round one. A `ball` and a `capsule` are round.
 
-Give parts and motors the weights and the efforts of real ones. What is ten times as heavy as a part on a joint, or more, pushes it aside at a hard hit, and goes into it for a moment: by up to 10 mm for a ball of 5 kg that fell by half a meter on an arm of 50 g, where the results are `UNSURE`. A pen that pushes a crate of 1 kg swings in and out of it by some 3 mm when it weighs 20 g and its carriage too, and stays within 0.1 mm of it at 50 g on a carriage of 100 g. Once a part was pushed aside by more than 2 mm, the result is `UNSURE`.
+Give parts and motors the weights and the efforts of real ones. What is ten times as heavy as a part on a joint, or more, pushes it aside at a hard hit, and goes into it for a moment: by up to 10 mm for a ball of 5 kg that fell by half a meter on an arm of 50 g, where the results are `UNSURE`. A pen that pushes a crate of 1 kg swings in and out of it by some 3 mm when it weighs 20 g and its carriage too, and stays within 0.1 mm of it at 50 g on a carriage of 100 g. Once a part was pushed aside by more than 2 mm, the result is `UNSURE`. A pen that its carriage presses against what never moves stops within 0.3 mm of it, and within 0.8 mm when it weighs ten times as much as the carriage.
 
 What falls or slides freely is some 2 ms ahead of the formula: by 6 mm after half a second down a slope of 37°. A spring that swings up to 20 times a second goes as far as it should to 4 %. Nothing turns more than 30 times a second next to a mechanism, or 7.5 times in a scene without joints, where the results do not say so: there, a ball with a radius of 3 cm never rolls faster than 1.4 m/s.
 

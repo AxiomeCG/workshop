@@ -1,6 +1,6 @@
 /** The parts of a mechanism, and the axes that its joints let them go along or about. */
 
-import type { Body, DistanceJoint, PrismaticJoint, RevoluteJoint, Vec, World } from 'box3d-wasm/standard';
+import type { Body, DistanceJoint, Link, PrismaticJoint, RevoluteJoint, Vec, World } from 'box3d-wasm/standard';
 import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import { kindOf, type SceneJoint } from '../model/sceneFile';
 import { at, AXES, dot, motionOf, NONE, placeOf, RAD, turnBetween, turnBy, vec, type Motion, type Place } from './motion';
@@ -21,9 +21,11 @@ export type Part = Place & {
   fast: boolean; waits: boolean; jumps: boolean;
   /** The farthest that what it met pushed it out of the place where its joints hold it, in meters, and the most turns it made in a second next to something when that was too fast for Box3D. */
   shoved: number; whirls: number;
+  /** How far what it bears is in it, in meters: in the last parts of a step, and the farthest that it was for that long. Then what it bore there, in newtons. */
+  sinks: number[]; sunk: number; bearsN: number;
 };
-/** What the things that were met gave it, in the last part of a step and in the one before. And what it is given to hold that, when several joints of a group touch something. */
-export type Bears = { bore: [number, number]; holds: number };
+/** What the things that were met gave it, in the last part of a step and in the one before. And what it is given to hold that, when several joints of a group touch something, and whether it presses on that. */
+export type Bears = { bore: [number, number]; holds: number; presses?: boolean };
 export type Axle = Bears & {
   joint: SceneJoint; kind: 'pivot' | 'slide'; item: Part; on: Part | null;
   /** Where what holds it was at the start. Without a part, it stays there. */
@@ -53,12 +55,14 @@ export type Axle = Bears & {
   lend: (what?: { speed: number; most: number; room: [number, number] }) => void;
   /** Whether it has some effort to give there, the effort that took, all that its group could spare, and the share of it that it took. Then which way that helps, whether it is held at a stop that its motor would take it away from, if it had more, or is as solid as the stop that it is at, and whether others of its group touch something too. */
   lends: boolean; lent: () => number; spare: number; used: number; way: 1 | -1; rests: boolean; solid: boolean; shares: boolean;
+  /** All that it holds in Box3D, in newtons: what its item met, and what hangs on that. All else is given to them by hand. */
+  bears: () => Vector3;
   /** For how many parts of a step more a hit counts as just now. */
   struck: number;
   /** How fast it goes, when what holds it and its item go so. */
   along: (on: Motion, item: Motion) => number;
   /** How fast it goes in Box3D, how fast it is to go there at the end of this part of a step, how far off that it was then, and would have been without what it was lent, and whether it takes some effort: now, or a moment ago. */
-  goes: () => number; due: number; off: number; pushed: number; needs: boolean; needed: number;
+  goes: () => number; due: number; off: number; pushed: number; needs: boolean; needed: number; helped: boolean;
   /** What its motor was last told. */
   told: number; effort: number; peak: number;
   /** Where it was, what its motor gave and what it was told, for a little while up to now. */
@@ -81,7 +85,7 @@ export function createPart(id: string, { name, body }: Found, moved: NonNullable
   const { at: place, turn } = placeOf(body);
   const { massKg, upright, held, weigh: heavier } = moved === 'alone' ? { massKg: 0, upright: false, held: () => true, weigh: () => {} } : moved;
   const part: Part = {
-    id, name, body, massKg, upright, fast: false, waits: false, jumps: false, shoved: 0, whirls: 0, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
+    id, name, body, massKg, upright, fast: false, waits: false, jumps: false, shoved: 0, whirls: 0, sinks: [], sunk: 0, bearsN: 0, loose: () => !held(), at: place, turn, put: { at: place, turn }, middle: new Vector3(), turning: new Matrix3(), ways: [], carried: NONE, now: NONE, heavier: 1, weigh: heavier, told: NONE, due: NONE, met: NONE, takes: NONE,
     center: new Vector3().copy(body.getWorldCenterOfMass()).sub(place).applyQuaternion(turn.clone().invert()), inertia: moved === 'alone' ? new Matrix3().set(0, 0, 0, 0, 0, 0, 0, 0, 0) : inertiaOf(body, held()),
   };
   // Its weight is given to it here.
@@ -152,6 +156,8 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
       );
   if (closes) keep(world.createFilterJoint(a, b, {}));
   const holds: ((by: number) => void)[] = [];
+  /** What holds its halves together along with the joint of Box3D. */
+  let along: Link[] = [];
   /** Keeps a slide on a straight line, by what holds it across. */
   let straighten = () => {};
   if (!closes) {
@@ -162,6 +168,7 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
     const point = ({ at: place, turn }: Place, alongM: number, way: Vector3, m: number) => ({ position: vec(main.clone().multiplyScalar(alongM).addScaledVector(way, m).applyQuaternion(turn).add(place)) });
     const hold = (alongM: number, by: number) => AXES.filter((one) => one !== main).map((way) => world.createDistanceJoint(a, b, { localFrameA: point(inA, alongM, way, HOLDS.fromM), localFrameB: point(inB, turns ? alongM : 0, way, 0), length: HOLDS.fromM, enableSpring: true, hertz: 0, enableMotor: true, motorSpeed: 0, maxMotorForce: by }));
     let across: DistanceJoint[] = hold(turns ? sizeOf(item) : 0, HOLDS.off);
+    along = [both, ...across];
     let acrossFrom = 0;
     straighten = () => {
       // From where it is no more right across from, it would go round, be held back, and push what it touches aside.
@@ -169,6 +176,7 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
         for (const one of across) one.destroy();
         for (const one of across) one.delete();
         across = hold((acrossFrom = axle.value), HOLDS.on);
+        along = [both, ...across];
       }
       for (const one of across) one.setMotorSpeed((axle.speed * (axle.value - acrossFrom)) / HOLDS.fromM);
     };
@@ -196,11 +204,13 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
     const value = gap.dot(way);
     return { value, apart: { go: gap.addScaledVector(way, -value), spin: turnBetween(half, other) } };
   };
+  /** For a slide, Box3D tells what goes along it on the third axis of its frame. */
+  const alongIt = (force: Vec) => new Vector3().copy(force).dot(new Vector3(0, 0, 1).applyQuaternion(inA.turn).applyQuaternion(host().turn));
   let most = 0;
   let limited = false;
   let firm = false;
   const axle: Axle = {
-    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, way: 1, rests: false, solid: false, shares: false, struck: 0, due: 0, off: 0, pushed: 0, lends: false, needs: false, needed: 0, bore: [0, 0], holds: 0, effort: 0, peak: 0, held: null,
+    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, way: 1, rests: false, solid: false, shares: false, struck: 0, due: 0, off: 0, pushed: 0, lends: false, needs: false, needed: 0, helped: false, bore: [0, 0], holds: 0, effort: 0, peak: 0, held: null,
     told: 'pivot' in joint ? (joint.motor?.speedDegS ?? 0) * RAD : (joint.motor?.speedMS ?? 0),
     seat() {
       reach();
@@ -243,8 +253,13 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
     },
     lent() {
       if (!box3d || most === 0) return 0;
-      // For a slide, Box3D tells what goes along it on the third axis of its frame.
-      return 'getMotorTorque' in box3d ? box3d.getMotorTorque() : new Vector3().copy(box3d.getConstraintForce()).dot(new Vector3(0, 0, 1).applyQuaternion(inA.turn).applyQuaternion(host().turn));
+      return 'getMotorTorque' in box3d ? box3d.getMotorTorque() : alongIt(box3d.getConstraintForce());
+    },
+    bears() {
+      const all = along.reduce((sum, one) => sum.add(one.getConstraintForce()), new Vector3());
+      if (!box3d) return all;
+      const force = box3d.getConstraintForce();
+      return turns ? all.add(force) : all.addScaledVector(axle.axis, alongIt(force));
     },
   };
   return axle;

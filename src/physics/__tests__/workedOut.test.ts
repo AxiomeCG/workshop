@@ -674,6 +674,22 @@ describe('what holds, lifts or presses something', () => {
   });
 
   it.each([
+    { kg: 0.05, mostN: 100, speedMS: 0.05, crateKg: 0 }, { kg: 0.05, mostN: 100, speedMS: 0.05, crateKg: 1 }, { kg: 0.01, mostN: 20, speedMS: 0.01, crateKg: 0 }, { kg: 0.3, mostN: 400, speedMS: 0.01, crateKg: 0 }, { kg: 0.05, mostN: 400, speedMS: 0.1, crateKg: 1 },
+  ])('presses from both sides with all that its motor has, as soon as its two jaws are there: $kg kg with $mostN N at $speedMS m/s, on $crateKg kg', async ({ kg, mostN, speedMS, crateKg }) => {
+    const jaw = (id: string, x: number) => block(id, [x, 0.03, 0], [0.02, 0.02, 0.02], { massKg: kg });
+    const now = await play({
+      items: [jaw('a', -0.05), jaw('b', 0.05), block('crate', [0, 0.03, 0], [0.06, 0.06, 0.06], crateKg ? { massKg: crateKg } : { body: 'fixed', massKg: undefined })],
+      joints: [slide('a', { motor: { mostN, speedMS } }), slide('b', { follows: { joint: 'a', ratio: -1 } })],
+    });
+    // 10 mm to get there. Then each jaw goes on until what it touches gives way by as much as half of that effort takes, which is a hair.
+    until(now, 0.01 / speedMS + 0.3);
+    expect(jointOf(now.report()).motor!.effort / mostN).toBeCloseTo(1, 1);
+    const inItM = mostN / 2 / kg / (2 * Math.PI * 240) ** 2 / (crateKg ? 1 : 4);
+    expect(Math.abs(now.jointValue('a') - 0.01 - inItM)).toBeLessThan(0.1 * inItM + 1e-5);
+    now.destroy();
+  });
+
+  it.each([
     { kg: [0.786, 0.143], mostN: [1.85, 22.2], speedMS: [0.049, 0.022], goes: -0.022 }, { kg: [1.97, 0.322], mostN: [1.2, 26.4], speedMS: [0.043, 0.031], goes: -0.031 },
     { kg: [0.0496, 0.345], mostN: [17.6, 1.06], speedMS: [0.042, 0.043], goes: 0.042 }, { kg: [0.2, 0.2], mostN: [5, 4.8], speedMS: [0.05, 0.05], goes: 0.05 },
   ])('pushes back a motor that has less, as fast as it is told: $mostN N, on $kg kg', async ({ kg, mostN, speedMS, goes }) => {
@@ -1024,6 +1040,64 @@ describe('what was not worked out as it was asked for', () => {
     });
     expect(await warned(pushed(0.01, 0.002))).toMatchObject({ ok: false, statuses: ['UNSURE'], warnings: [expect.stringMatching(/^Pen was pushed [\d.]+ mm out of its place, and what pushed it may have gone into it or through it: Crate is 100 times as heavy\.$/)] });
     expect(await warned(pushed(0.05, 0.1))).toMatchObject({ ok: true, warnings: [expect.stringMatching(/^Crate is 20 times as heavy as Pen, and pushed it [\d.]+ mm out of its place\. A heavier Pen holds better\.$/)] });
+  });
+
+  /** A contact gives way like a spring on which the part would swing 240 times a second: by so many millimeters under what it bears. */
+  const inItMM = (bearsN: number, massKg: number) => (bearsN / massKg / (2 * Math.PI * 240) ** 2) * 1000;
+  /** What is said of a part that is light for what it bears. */
+  const light = (warnings: string[] = []) =>
+    warnings.map((one) => {
+      const [, name, grams, newtons, millimeters, holds] = /^(.+) weighs ([\d.]+) g and bears ([\d.]+) N, so that what it touches is some ([\d.]+) mm in it\.( A heavier \1 holds better\.)?$/.exec(one) ?? [one];
+      return { name, grams: Number(grams), newtons: Number(newtons), millimeters: Number(millimeters), holds: holds !== undefined };
+    });
+  /** Right to 1.6 N and to 0.16 mm. */
+  const bears = (name: string, grams: number, newtons: number, holds: boolean, times = 1) => ({ name, grams, newtons: expect.closeTo(newtons, -0.5), millimeters: expect.closeTo(inItMM(newtons, grams / 1000) * times, 0.5), holds });
+  const heavyCrate = { id: 'crate', body: 'free', massKg: 200, friction: 1, atM: [0.08, 0.05, 0], shapes: [{ box: [0.1, 0.1, 0.1] }] };
+
+  it('is unsure when a ram is so light for its motor that what it presses on is in it, and warns when that is not far', async () => {
+    // It is 20 mm away from the crate, and ends as far in it as that gives way.
+    const ram = (massKg: number, mostN: number, crate: object = {}) => ({ items: [cube('ram', [0, 0.05, 0], { massKg }), { ...heavyCrate, ...crate }], joints: [slide('ram', { motor: { mostN, speedMS: 0.1 } })], expect: [{ joint: 'ram', measure: 'endM', least: 0.01 }] });
+    const report = await run(ram(0.01, 100));
+    expect(statuses(report)).toEqual(['UNSURE']);
+    expect(light(report.warnings)).toEqual([bears('Ram', 10, 100, false)]);
+    expect(Math.abs(jointOf(report, 'ram').end * 1000 - 20 - inItMM(100, 0.01))).toBeLessThan(0.1);
+    const little = await warned(ram(0.01, 20));
+    expect([little.statuses, light(little.warnings)]).toEqual([['PASS'], [bears('Ram', 10, 20, true)]]);
+    // What never moves gives way four times less.
+    const fixed = await warned(ram(0.01, 100, { body: 'fixed', massKg: undefined }));
+    expect([fixed.statuses, light(fixed.warnings)]).toEqual([['PASS'], [bears('Ram', 10, 100, true, 1 / 4)]]);
+    expect(await warned(ram(0.05, 20))).toMatchObject({ statuses: ['PASS'], warnings: undefined });
+    // With 1 kg that goes with it, it is not light any more.
+    const { items, joints, expect: wanted } = ram(0.01, 100);
+    expect(await warned({ items: [...items, cube('more', [0, 0.05, 1], { massKg: 1 })], joints: [...joints, slide('more', { follows: { joint: 'ram', ratio: 1 } })], expect: wanted })).toMatchObject({ statuses: ['PASS'], warnings: undefined });
+  });
+
+  it('is unsure as well when that weight lies across a slide, or when two jaws share it', async () => {
+    const tray = (massKg: number) => ({ items: [{ id: 'tray', body: 'free', massKg, atM: [0, 0.5, 0], shapes: [{ box: [0.16, 0.01, 0.16] }] }, { id: 'ball', body: 'free', massKg: 1, atM: [0, 0.525, 0], shapes: [{ ball: 0.02 }] }], joints: [slide('tray')], expect: [{ joint: 'tray', measure: 'travelM', most: 0.01 }] });
+    const thin = await warned(tray(0.002));
+    expect(thin.statuses).toEqual(['UNSURE']);
+    // What is put down all at once bears up to twice its weight for a moment.
+    const [said] = light(thin.warnings);
+    expect(said).toMatchObject({ name: 'Tray', grams: 2, holds: false });
+    expect(said!.newtons).toBeGreaterThan(0.99 * G);
+    expect(said!.newtons).toBeLessThan(2 * G);
+    expect(Math.abs(said!.millimeters - inItMM(said!.newtons, 0.002))).toBeLessThan(0.1);
+    expect(await warned(tray(0.05))).toMatchObject({ statuses: ['PASS'], warnings: undefined });
+
+    // 50 N each, on what never moves.
+    const jaw = (id: string, x: number) => cube(id, [x, 0.03, 0], { massKg: 0.01, friction: 0 });
+    const jaws = await warned({ items: [jaw('a', -0.05), jaw('b', 0.05), { ...heavyCrate, body: 'fixed', massKg: undefined, atM: [0, 0.03, 0], shapes: [{ box: [0.06, 0.06, 0.06] }] }], joints: [slide('a', { motor: { mostN: 100, speedMS: 0.02 } }), slide('b', { follows: { joint: 'a', ratio: -1 } })], expect: [{ joint: 'a', measure: 'endM', least: 0.005 }] });
+    expect([jaws.statuses, light(jaws.warnings)]).toEqual([['PASS'], [bears('A', 10, 50, true, 1 / 4), bears('B', 10, 50, true, 1 / 4)]]);
+  });
+
+  it('does not count what the parts on it bear', async () => {
+    // A light carriage with a little block on it, and a pen of 100 g on it that presses with 45 N.
+    const report = await run({
+      items: [cube('carriage', [0, 1, 0], { massKg: 0.01 }), cube('pen', [0, 0.975, 0]), { id: 'block', body: 'free', massKg: 0.005, friction: 1, atM: [0, 1.015, 0], shapes: [{ box: [0.01, 0.01, 0.01] }] }, { id: 'post', body: 'fixed', atM: [0.08, 0.95, 0], shapes: [{ box: [0.1, 0.06, 0.1] }] }],
+      joints: [slide('carriage', { motor: { mostN: 45, speedMS: 0.05 } }), { id: 'nib', slide: 'pen', on: 'carriage', axis: [0, 1, 0], motor: { mostN: 5 } }], expect: [{ joint: 'carriage', measure: 'endM', least: 0.01 }],
+    });
+    expect(statuses(report)).toEqual(['PASS']);
+    expect(report.warnings).toBeUndefined();
   });
 
   it('is unsure of what would turn or fly faster than anything can here', async () => {
