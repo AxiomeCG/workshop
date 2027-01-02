@@ -189,7 +189,7 @@ Things are rigid: nothing bends or breaks. There are no hands, no ropes, no clot
 
 A `cylinder` and a `cone` meet other things with 16 flat sides, and the results do not say so: one that lies on a slope of less than 11° does not roll, and as a wheel it takes 2.5 % less to turn than a round one. A `ball` and a `capsule` are round.
 
-Give parts and motors the weights and the efforts of real ones. What is ten times as heavy as a part on a joint, or more, pushes it aside at a hard hit, and may go through it: a box of 1 kg that fell by half a meter went through a plate of 50 g. A pen that pushes a crate of 1 kg swings in and out of it by some 3 mm when it weighs 20 g and its carriage too, and stays within 0.1 mm of it at 50 g on a carriage of 100 g. Once a part was pushed aside by more than 2 mm, the result is `UNSURE`.
+Give parts and motors the weights and the efforts of real ones. What is ten times as heavy as a part on a joint, or more, pushes it aside at a hard hit, and goes into it for a moment: by up to 10 mm for a ball of 5 kg that fell by half a meter on an arm of 50 g, where the results are `UNSURE`. A pen that pushes a crate of 1 kg swings in and out of it by some 3 mm when it weighs 20 g and its carriage too, and stays within 0.1 mm of it at 50 g on a carriage of 100 g. Once a part was pushed aside by more than 2 mm, the result is `UNSURE`.
 
 What falls or slides freely is some 2 ms ahead of the formula: by 6 mm after half a second down a slope of 37°. A spring that swings up to 20 times a second goes as far as it should to 4 %. Nothing turns more than 30 times a second next to a mechanism, or 7.5 times in a scene without joints, where the results do not say so: there, a ball with a radius of 3 cm never rolls faster than 1.4 m/s.
 
