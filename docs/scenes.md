@@ -190,10 +190,27 @@ Things are rigid: nothing bends or breaks. There are no hands, no ropes, no clot
 
 A `cylinder` and a `cone` meet other things with 16 flat sides, and the results do not say so: one that lies on a slope of less than 11° does not roll, and as a wheel it takes 2.5 % less to turn than a round one. A `ball` and a `capsule` are round.
 
-Give parts and motors the weights and the efforts of real ones. What is ten times as heavy as a part on a joint, or more, pushes it aside at a hard hit, and goes into it for a moment: by up to 10 mm for a ball of 5 kg that fell by half a meter on an arm of 50 g, where the results are `UNSURE`. A pen that pushes a crate of 1 kg swings in and out of it by some 3 mm when it weighs 20 g and its carriage too, and stays within 0.1 mm of it at 50 g on a carriage of 100 g. Once a part was pushed aside by more than 2 mm, the result is `UNSURE`. A pen that its carriage presses against what never moves stops within 0.3 mm of it, and within 0.8 mm when it weighs ten times as much as the carriage. Two linked jaws that close on a loose crate push it aside for a moment: by less than 1 mm in nine grips out of ten, and by up to 1.7 mm where the results do not say so. The lighter they are for their motor, the farther.
+Give parts and motors the weights and the efforts of real ones. What is ten times as heavy as a part on a joint, or more, pushes it aside at a hard hit, and goes into it for a moment: by up to 10 mm for a ball of 5 kg that fell by half a meter on an arm of 50 g, where the results are `UNSURE`. A pen that pushes a crate of 1 kg swings in and out of it by some 3 mm when it weighs 20 g and its carriage too, and stays within 0.1 mm of it at 50 g on a carriage of 100 g. Once a part was pushed aside by more than 2 mm, the result is `UNSURE`. A pen that its carriage presses against what never moves stops within 0.3 mm of it, and within 0.8 mm when it weighs ten times as much as the carriage. Two linked jaws that close on a loose crate push it aside for a moment: by less than 1 mm in nine grips out of ten. The lighter they are for their motor, the farther.
 
-What falls or slides freely is some 2 ms ahead of the formula: by 6 mm after half a second down a slope of 37°. A spring that swings up to 20 times a second goes as far as it should to 4 %. What goes along a joint while its base is carried, turned or let go of is right to what it goes in 1/120 s and to 1 % of its way, in 95 mechanisms out of 100. What is thrown from one stop to the other there may be 17 % off, and the results do not say so. Nothing turns more than 30 times a second next to a mechanism, or 7.5 times in a scene without joints, where the results do not say so: there, a ball with a radius of 3 cm never rolls faster than 1.4 m/s.
+What falls or slides freely is some 2 ms ahead of the formula: by 6 mm after half a second down a slope of 37°. A spring that swings up to 20 times a second goes as far as it should to 4 %. What goes along a joint while its base is carried, turned or let go of is right to what it goes in 1/120 s and to 1 % of its way, in 95 mechanisms out of 100. Nothing turns more than 30 times a second next to a mechanism, or 7.5 times in a scene without joints, where the results do not say so: there, a ball with a radius of 3 cm never rolls faster than 1.4 m/s.
 
-How fast a thing goes on after a hit is right to 15 %, and now and then to 25 %. How far something that falls pushes a part down that a motor or a spring holds is right to what it goes in 1/240 s, 10 mm at 2.4 m/s, as long as that motor has a good deal more than what weighs there. In a scene without joints, a hit is right to 30 %, something light and slow may lose half of its speed, and the results do not say so.
+How fast a thing goes on after a hit is right to 15 %, and now and then to 25 %. How far something that falls pushes a part down that a motor or a spring holds is right to what it goes in 1/240 s, 10 mm at 2.4 m/s, as long as that motor can hold what weighs there. In a scene without joints, a hit is right to 30 %, something light and slow may lose half of its speed, and the results do not say so.
 
 What comes slower than 1 m/s does not bounce: after a fall of less than 10 cm, a thing may stay where it lands, whatever its `bounce`. What stands on something that turns creeps away from the axis: 10 cm from it, by 5 mm over half a turn in a second. In a scene without joints that is 5 cm, and the results do not say so.
+
+### Wrong, and the results do not say so
+
+Each of these was played, `ok` was true for an expectation between the two numbers, and there were no `warnings`. Leave more room than that around a limit.
+
+| What | Workshop says | Right is |
+| --- | --- | --- |
+| On ice, 2.49 kg on a slide hits 58 g at 0.54 m/s. How fast that goes on | 0.66 m/s | 0.53 m/s |
+| In a scene without joints, 69 g hit 0.94 kg at 0.15 m/s. How fast that goes on | 5 mm/s | 10 mm/s |
+| Two linked rams of 90 g go at 0.18 m/s. One hits 1.62 kg, and right after that, slower than 0.1 m/s by now, the other one hits 0.98 kg. How fast this goes on | 8 mm/s | 3 mm/s |
+| 1.71 kg fall by 204 mm on a plate of 30 g that a motor holds with 776 N. How far down the plate goes | 0.4 mm | 4.4 mm |
+| Two linked jaws of 20 g close with 5 N on a loose crate of 0.2 kg. How far aside it goes | 1.6 mm | 0 |
+| A ram at 0.3 m/s lifts a plate of 20 g with 1 kg on it off its stop. How high it is after half a second | 147 mm | 149 mm |
+| A base is carried by 1.3 m in 0.37 s. The crank on it has 0.118 N·m, too little to hold on the way, and a cam lifts its follower by 31 mm. Where the follower is 0.3 s later | 21 mm | 5 mm |
+| A base is turned in 0.32 s and then let go of. A part on it slides from one stop to the other, 218 mm apart. How far from its start it is 0.4 s later | 146 mm | 176 mm |
+
+The last two are right as steps that are 8 times as short give them, and the others by hand. Of 449 random mechanisms that touch nothing, 41 were off by more than 1/240 s, 0.2 mm or 0.2° and 0.5 % of their way, and 39 of these without a word: 38 of the 41 had a base that is carried, turned or let go of.
