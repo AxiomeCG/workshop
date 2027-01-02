@@ -602,6 +602,19 @@ describe('what holds, lifts or presses something', () => {
     expect(report.warnings).toContainEqual(expect.stringContaining('A and B hit something at the same moment'));
   });
 
+  it('is unsure as well when the second hit comes while the first one is still felt', async () => {
+    // 720 g at 0.222 m/s into 2.19 kg, and 0.55 mm later into 71 g, which goes off three times too fast.
+    const { items, joints } = rams({}, { friction: 0 }, 0.020447);
+    const weighs: Record<string, number> = { a: 0.108, b: 0.236, 'crate-0': 2.19, 'crate-1': 0.0714 };
+    const now = await play({
+      room: floor(0), items: [...items.map((item) => ({ ...item, massKg: weighs[item.id], ...(item.id === 'crate-1' && { atM: [item.atM[0]! + 0.000549, item.atM[1]!, item.atM[2]!] }) })), block('more', [0, 0.05, 1], [0.04, 0.04, 0.04], { massKg: 0.376, friction: 0 })],
+      joints: [...joints, slide('more', { follows: { joint: 'a', ratio: 1 } })], events: [{ atS: 0, push: 'a', impulseNs: [0.72 * 0.222, 0, 0] }],
+    });
+    until(now, 0.5);
+    expect(now.report().warnings).toContainEqual(expect.stringContaining('A and B hit something at the same moment'));
+    now.destroy();
+  });
+
   it('is sure of what two linked rams hit one after the other', async () => {
     // 1.1 kg at 0.5 m/s into 1 kg, and then, 40 ms later, into 200 g.
     const { items, joints } = rams({}, { friction: 0 }, 0.02);
@@ -671,6 +684,19 @@ describe('what holds, lifts or presses something', () => {
     expect(now.jointValue('a') - was).toBeCloseTo(goes, 3);
     // Both give what the weaker one has.
     for (const id of ['a', 'b']) expect(jointOf(now.report(), id).motor!.effort / Math.min(...mostN)).toBeCloseTo(1, 1);
+    now.destroy();
+  });
+
+  it.each([
+    { ballKg: 0.213, fromM: 0.33, plateKg: 0.0259, mostN: 18.74 }, { ballKg: 0.893, fromM: 0.25, plateKg: 0.14, mostN: 50.67 }, { ballKg: 0.3, fromM: 0.1, plateKg: 0.3, mostN: 12 },
+  ])('goes down with its motor under what falls on it, no farther than that gives way: $ballKg kg from $fromM m, and $mostN N', async ({ ballKg, fromM, plateKg, mostN }) => {
+    const [allKg, hitMS] = [ballKg + plateKg, Math.sqrt(2 * G * fromM)];
+    const goesMS = (ballKg * hitMS) / allKg;
+    const wants = (allKg * goesMS ** 2) / 2 / (mostN - allKg * G);
+    const now = await play({ items: [block('plate', [0, 1, 0], [0.16, 0.01, 0.16], { massKg: plateKg }), { id: 'ball', body: 'free', massKg: ballKg, atM: [0, 1.025 + fromM, 0], shapes: [{ ball: 0.02 }] }], joints: [slide('plate', { ...upright, motor: { mostN, speedMS: 0 } })] });
+    until(now, Math.sqrt((2 * fromM) / G) + 0.5);
+    // Right to half of what it goes in one of the four parts of a step, and a little more for the hit.
+    expect(Math.abs(-now.jointValue('plate') - wants)).toBeLessThan((0.6 * goesMS) / 240);
     now.destroy();
   });
 

@@ -490,16 +490,19 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
       // A stop that pushes forward is behind, also when something is a hair past it.
       return most > 0 === by > 0 ? [Math.max(low, Math.min(far, 0)), high] : [low, Math.min(high, Math.max(far, 0))];
     }, [-Infinity, Infinity]);
+  /** How fast all that is loose and near its parts goes past them or at them, along the way that the joint moves them there. */
+  const comesAt = (axle: Axle): number[] =>
+    [...touching].filter(([part]) => axle.parts.has(part)).flatMap(([part, bodies]) => bodies.map((body) => {
+      const arm = new Vector3().copy(body.getWorldCenterOfMass()).sub(part.middle);
+      const along = at(goes(axle, part), arm).go.normalize();
+      return new Vector3().copy(body.getLinearVelocity()).sub(at(part.now, arm).go).dot(along);
+    }));
   /** It is still, at a stop, and something comes that pushes it there. Before it is still, so much weight would throw back what comes. */
   const isHit = (axle: Axle, seconds: number): boolean => {
     if (!moves(axle) || [speeds, end].some((one) => Math.abs(product(axle.row, one)) > SETTLED)) return false;
     const [low, high] = roomOf(axle, seconds);
     if (low < -AT_STOP && high > AT_STOP) return false;
-    const comes = [...touching].filter(([part]) => axle.parts.has(part)).flatMap(([part, bodies]) => bodies.map((body) => {
-      const arm = new Vector3().copy(body.getWorldCenterOfMass()).sub(part.middle);
-      const along = at(goes(axle, part), arm).go.normalize();
-      return new Vector3().copy(body.getLinearVelocity()).sub(at(part.now, arm).go).dot(along);
-    }));
+    const comes = comesAt(axle);
     const toStop = (speed: number) => (speed < 0 ? low > -AT_STOP : high < AT_STOP);
     return comes.some((speed) => Math.abs(speed) > HITS && toStop(speed)) && comes.every((speed) => Math.abs(speed) < HITS || toStop(speed));
   };
@@ -630,6 +633,9 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
           axle.lend();
           continue;
         }
+        // A motor holds against what hits it from that moment on, and not from the next part of a step on.
+        const fastest = axle.needs ? 0 : comesAt(axle).reduce((most, speed) => (Math.abs(speed) > Math.abs(most) ? speed : most), 0);
+        if (Math.abs(fastest) > HITS) Object.assign(axle, { needs: true, pushed: fastest });
         const group = tied.get(axle)!;
         const room = roomOf(axle, seconds);
         const way = (axle.way = axle.pushed < 0 ? 1 : -1);
