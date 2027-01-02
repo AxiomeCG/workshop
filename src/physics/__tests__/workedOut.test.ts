@@ -297,6 +297,15 @@ describe('what hangs on something that is turned by hand', () => {
   });
 });
 
+it('puts what is carried where it was told, however fast', async () => {
+  const now = await play({ items: [cube('a', [5, 1, 5]), cube('cup', [0, 1, 0], { body: 'held' })], joints: [pivot('a')], events: [{ atS: 0.1, move: 'cup', toM: [0.2, 1, 0], turnDeg: [0, 170, 0], forS: 0.05 }] });
+  until(now, 0.5);
+  const { position, rotation } = now.pose('cup');
+  expect(position.x).toBeCloseTo(0.2, 6);
+  expect((2 * Math.atan2(rotation.y, rotation.w)) / RAD).toBeCloseTo(170, 3);
+  now.destroy();
+});
+
 describe('what goes by something, or against it', () => {
   it('keeps its speed 1 mm over a plate that it does not touch', async () => {
     const now = await play({ items: [cube(), { id: 'plate', body: 'fixed', atM: [0.5, 0.984, 0], shapes: [{ box: [3, 0.01, 0.1] }] }], joints: [slide('a')], events: [{ atS: 0, push: 'a', impulseNs: [0.05, 0, 0] }] });
@@ -512,6 +521,15 @@ describe('what was not worked out as it was asked for', () => {
     });
     expect(await warned(pushed(0.01, 0.002))).toMatchObject({ ok: false, statuses: ['UNSURE'] });
     expect(await warned(pushed(0.05, 0.1))).toMatchObject({ ok: true, warnings: [expect.stringMatching(/^Crate is 20 times as heavy as Pen, and pushed it [\d.]+ mm out of its place\. A heavier Pen holds better\.$/)] });
+  });
+
+  it('is unsure of what would turn or fly faster than anything can here', async () => {
+    const ball = (radiusM: number, massKg: number, impulseNs: number[]) => ({ items: [cube('a', [5, 1, 5]), { id: 'ball', body: 'free', massKg, atM: [0, radiusM, 0], shapes: [{ ball: radiusM }] }], joints: [pivot('a')], events: [{ atS: 0, push: 'ball', impulseNs }], expect: [{ item: 'ball', measure: 'movedM', least: 0.05 }] });
+    // Pushed to a speed, a marble of 10 mm rolls on with 5/7 of it: at 1.2 m/s it turns 14 times a second, and at 4 m/s it would 45 times.
+    expect(await warned(ball(0.01, 0.02, [0.024, 0, 0]))).toMatchObject({ statuses: ['PASS'], warnings: undefined });
+    expect(await warned(ball(0.01, 0.02, [0.08, 0, 0]))).toMatchObject({ ok: false, statuses: ['UNSURE'], warnings: ['Ball turned as fast as anything can here, 30 times a second, and may have been slowed down.'] });
+    // 1 N·s on 1 g is 1000 m/s.
+    expect(await warned(ball(0.01, 0.001, [0, 1, 0]))).toMatchObject({ ok: false, statuses: ['UNSURE'], warnings: ['Ball went as fast as anything can here, 400 m/s, and may have been slowed down.'] });
   });
 
   it('is unsure when the play ends before all has happened', async () => {

@@ -16,7 +16,7 @@ import { hullOf, STEP_S, type Pose } from './box3dWorld';
 import { piecesOf, roomBox, roomIn, type Room } from './contactPieces';
 import { TOUCH } from './handBody';
 import type { Felt } from './handProbe';
-import { chainsOf, createMechanism, JOINTED, JUMPS, type JointResult, type Mechanism } from './mechanism';
+import { chainsOf, createMechanism, FASTEST, JOINTED, JUMPS, type JointResult, type Mechanism } from './mechanism';
 import { isOver, type Placed } from './overHole';
 import { HULL_ROOM } from './soundHull';
 import { addRoundSole, addSolid, groundOf, type Ground, type Solid } from './sole';
@@ -449,8 +449,11 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
   const arrive = () => {
     const there = moves.filter(({ fromS, forS }) => nowS() >= fromS + forS - 1e-9);
     if (there.length === 0) return;
-    for (const { id } of there) {
+    for (const { id, to } of there) {
       const body = movers.get(id)?.body;
+      // Box3D takes it there by what it goes in a step, which is short of a large turn. Without a joint, all stays as it was before there were any.
+      const { position, rotation } = poseIn(to);
+      if (mechanism) body?.setTransform(position, rotation);
       body?.setLinearVelocity({ x: 0, y: 0, z: 0 });
       body?.setAngularVelocity({ x: 0, y: 0, z: 0 });
     }
@@ -559,8 +562,19 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     if (!reaches.has(id)) reaches.set(id, movers.get(id)!.solids.reduce((most, { points, radiusM }) => points.reduce((far, { x, y, z }) => Math.max(far, Math.hypot(x, y, z) + radiusM), most), 0));
     return reaches.get(id)!;
   };
-  /** With joints, what is not on one: when it is so fast that it may be past something before that is felt, Box3D looks at its whole way. */
+  /** In a scene with joints, what is not on one. */
   const alone = [...movers].filter(([id]) => mechanism && !mechanism.place(id));
+  /** What went as fast as Box3D lets anything go, or nearly: what it touches may have slowed it down since. */
+  const fastest = { turns: new Set<string>(), flies: new Set<string>() };
+  const turnsAtMost = (FASTEST.turn * JOINTED.parts) / (2 * Math.PI * STEP_S);
+  const watch = () => {
+    for (const [id, { body }] of alone) {
+      const [go, spin] = [body.getLinearVelocity(), body.getAngularVelocity()].map(({ x, y, z }) => Math.hypot(x, y, z)) as [number, number];
+      if (spin > FASTEST.nearly * 2 * Math.PI * turnsAtMost) fastest.turns.add(id);
+      if (go > FASTEST.nearly * FASTEST.goMS) fastest.flies.add(id);
+    }
+  };
+  /** When one is so fast that it may be past something before that is felt, Box3D looks at its whole way. */
   const bullets = new Set<string>();
   const aim = () => {
     for (const [id, { body }] of alone) {
@@ -689,6 +703,8 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
     return [
       ...(mechanism?.doubts() ?? []),
       ...[...movers].filter(([id]) => (mechanism?.shoved(id) ?? 0) > SHOVED.mostM).map(([id]) => `${nameOf(id)} was pushed ${rounded(mechanism!.shoved(id) * 1000, 1)} mm out of its place, and what pushed it may have gone into it or through it${heaviest(id, ': ', '')}`),
+      ...[...fastest.turns].map((id) => `${nameOf(id)} turned as fast as anything can here, ${turnsAtMost} times a second, and may have been slowed down`),
+      ...[...fastest.flies].map((id) => `${nameOf(id)} went as fast as anything can here, ${FASTEST.goMS} m/s, and may have been slowed down`),
       ...[...passed.values()].map(([one, other]) => `${nameOf(one)} and ${nameOf(other)} went by each other so fast that they may have gone through each other`),
       ...(late ? [`the play ends before all has happened: the next event is at ${late.atS} s`] : []),
     ];
@@ -765,7 +781,10 @@ export function createStage(world: World, scene: Staged, { origin, given, felt }
       if (mechanism?.held()) handS = nowS() + STEP_S;
     },
     drive: (seconds) => mechanism!.drive(seconds),
-    hear,
+    hear() {
+      hear();
+      watch();
+    },
     fastestMS: () => [...movers.values()].reduce((most, { body }) => ((v) => Math.max(most, Math.hypot(v.x, v.y, v.z)))(body.getLinearVelocity()), 0),
     after() {
       steps++;

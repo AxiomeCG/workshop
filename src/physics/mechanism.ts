@@ -51,8 +51,10 @@ const TURN_M = 0.05;
 /** A hand goes to where the pointer is as fast as this share of the way in a second, no faster than that, and gives no more on a crank. */
 const HAND = { perS: 20, fastest: { pivot: 1440 * RAD, slide: 1 }, mostN: 20 };
 const SPRING_DAMPING = 0.1;
-/** What is faster than the parts of a step can follow: how often a spring may swing in a second for its swings to be right to 4 %, and how far Box3D lets anything turn in one of them. How far off what a cam gives at the start of one its follower may end, as a share of all its way: more, and it would be over a rise before that costs anything. How far what carries the parts may turn in one. Then the share of a speed that may be taken away to keep things from winning some. */
-const FOLLOWS = { swings: 20, turn: Math.PI / 4, cam: 0.02, carried: 0.2, slowed: 0.01 };
+/** Box3D lets nothing turn farther than this in one of its steps, in radians, nor go faster than this, in meters for a second. What is this near to it may be held back. */
+export const FASTEST = { turn: Math.PI / 4, goMS: 400, nearly: 0.9 };
+/** What is faster than the parts of a step can follow: how often a spring may swing in a second for its swings to be right to 4 %. How far off what a cam gives at the start of one its follower may end, as a share of all its way: more, and it would be over a rise before that costs anything. How far what carries the parts may turn in one. Then the share of a speed that may be taken away to keep things from winning some. */
+const FOLLOWS = { swings: 20, cam: 0.02, carried: 0.2, slowed: 0.01 };
 /** What goes farther than this in a part of a step may be past something before that is felt. Box3D stops it in front of that: then it goes less than this share of its way. */
 export const JUMPS = { m: 0.005, share: 0.95 };
 /** A joint whose halves come farther apart than this has a load that it cannot take: what it does then says little. */
@@ -375,7 +377,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
 
   /** How far Box3D let something go that feels nothing yet, as a share of its way: it stops what is fast in front of what it would go through. What turns faster than it can be followed tells nothing. */
   const share = (part: Part): number => {
-    if (Math.max(part.now.spin.length(), part.due.spin.length()) * partS > FOLLOWS.turn) return 1;
+    if (Math.max(part.now.spin.length(), part.due.spin.length()) * partS > FASTEST.turn) return 1;
     const is = placeOf(part.body);
     const { go, spin } = sum([part.now, partS * (1 - COUNTS)], [part.due, partS * COUNTS]);
     // Its middle tells it best. What turns about that has to say how far it turned, which is only known to a tenth when it turns about another axis too.
@@ -629,7 +631,7 @@ export function createMechanism(world: World, joints: readonly SceneJoint[], fin
         if (!part.loose() || !hangs.has(part)) continue;
         const is = placeOf(part.body);
         part.shoved = Math.max(part.shoved, middleOf(part, is).distanceTo(part.middle) + turnBetween(is.turn, part.turn).length() * sizeOf(part));
-        if (part.now.spin.length() * partS > FOLLOWS.turn) part.whirls = Math.max(part.whirls, part.now.spin.length() / (2 * Math.PI));
+        if (part.now.spin.length() * partS > FASTEST.turn) part.whirls = Math.max(part.whirls, part.now.spin.length() / (2 * Math.PI));
       }
       write();
       moving.forEach((part, k) => (part.takes = sum([knock(part, part.now), 1], [last[k]!.had, -1], [part.met, -1], [{ go: new Vector3(0, GRAVITY * part.massKg * partS, 0), spin: new Vector3() }, 1])));
