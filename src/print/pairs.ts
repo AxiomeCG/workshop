@@ -411,6 +411,14 @@ function sidesNear(solid: Solid, soup: Soup, at: Vector3, mm: number): Vector3[]
   return sides;
 }
 
+/** Whether no body of a part goes on that way from a place on one of them: nothing of it is there, and all that lie there are behind the plane across it. */
+function isFree(solid: Solid, soup: Soup, at: Vector3, way: Vector3): boolean {
+  if (isInside(solid, at.clone().addScaledVector(way, 10 * BEHIND_MM))) return false;
+  let isAll = true;
+  atOnce(eachNear([soupOfOne([at, at, at], 0), soup], new Vector3(), 2 * TOUCHING_MM, (_, { faces }) => void (isAll &&= isAllBehind(aroundOf(solid, faces[1], at), way))));
+  return isAll;
+}
+
 /** Where edges of a part go through the other one: the middle of what is in it. */
 function* edgesThrough(solid: Solid, other: Solid): Generator<void, { at: Vector3; behind: Vector3 | null }[], void> {
   const { points, faces, twins } = solid;
@@ -720,6 +728,9 @@ function* missedAt({ solids, soups, by: start, goesOff, innerAt }: Pick<PairRead
       return sides.some((side) => isUnder(side.multiplyScalar(i === 0 ? 1 : -1)));
     });
   const goesOnAt = ({ part, at: to }: NonNullable<Near['beside']>) => isInside(solids[part], part === 0 ? to.clone().sub(at) : to);
+  /** Where one body of a part ends, another one may go on: then it is no end of the part. */
+  const isEnd = ({ way, mm, beside }: Near, { ends }: Where) =>
+    mm > TOUCHING_MM || beside !== undefined || both.every((i) => solids[i].bodies.length < 2 || isFree(solids[i], soups![i], ends[i], i === 0 ? way : way.clone().negate()));
   const found: Missed[] = [];
   let unsure: Near | null = null;
   const leastMm = roomMm + range[0] - HAIR_MM;
@@ -735,7 +746,7 @@ function* missedAt({ solids, soups, by: start, goesOff, innerAt }: Pick<PairRead
       const place = asDrawn(near);
       const around = both.map((i) => aroundOf(solids[i], near.faces[i], place.ends[i])) as [Around, Around];
       if (goesOff && near.mm <= TOUCHING_MM && waysBetween(around).some(isUnder)) return;
-      if (!isBetween(around, near.way) || (near.beside && !goesOnAt(near.beside))) continue;
+      if (!isBetween(around, near.way) || (near.beside && !goesOnAt(near.beside)) || !isEnd(near, place)) continue;
       isStop = true;
       const inner = innerAt(place);
       if (near.mm < roomMm + more(inner, near.way) - HAIR_MM) found.push(stop(near, inner, false));
