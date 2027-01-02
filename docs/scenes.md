@@ -193,4 +193,6 @@ Give parts and motors the weights and the efforts of real ones. What is ten time
 
 What falls or slides freely is some 2 ms ahead of the formula: by 6 mm after half a second down a slope of 37°. A spring that swings up to 20 times a second goes as far as it should to 4 %. Nothing turns more than 30 times a second next to a mechanism, or 7.5 times in a scene without joints, where the results do not say so: there, a ball with a radius of 3 cm never rolls faster than 1.4 m/s.
 
+How fast a thing goes on after a hit is right to 15 %, and now and then to 25 %. In a scene without joints that is 30 %, where something light and slow may lose half of it, and the results do not say so.
+
 What comes slower than 1 m/s does not bounce: after a fall of less than 10 cm, a thing may stay where it lands, whatever its `bounce`. What stands on something that turns creeps away from the axis: 10 cm from it, by 5 mm over half a turn in a second. In a scene without joints that is 5 cm, and the results do not say so.

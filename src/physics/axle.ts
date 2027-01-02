@@ -58,7 +58,7 @@ export type Axle = Bears & {
   /** How fast it goes, when what holds it and its item go so. */
   along: (on: Motion, item: Motion) => number;
   /** How fast it goes in Box3D, how fast it is to go there at the end of this part of a step, how far off that it was then, and would have been without what it was lent, and whether it takes some effort: now, or a moment ago. */
-  goes: () => number; due: number; off: number; pushed: number; needs: boolean; needed: boolean;
+  goes: () => number; due: number; off: number; pushed: number; needs: boolean; needed: number;
   /** What its motor was last told. */
   told: number; effort: number; peak: number;
   /** Where it was, what its motor gave and what it was told, for a little while up to now. */
@@ -200,7 +200,7 @@ export function createAxle(world: World, joint: SceneJoint, { a, on, item, close
   let limited = false;
   let firm = false;
   const axle: Axle = {
-    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, way: 1, rests: false, shares: false, struck: 0, due: 0, off: 0, pushed: 0, lends: false, needs: false, needed: false, bore: [0, 0], holds: 0, effort: 0, peak: 0, held: null,
+    joint, kind, item, on, fixed, closes, axis, point, parts: new Set(), lately: [], value: 0, speed: 0, pace: 0, lowest: 0, highest: 0, row: new Float64Array(0), answer: new Float64Array(0), eases: 0, apart: 0, spare: 0, used: 0, way: 1, rests: false, shares: false, struck: 0, due: 0, off: 0, pushed: 0, lends: false, needs: false, needed: 0, bore: [0, 0], holds: 0, effort: 0, peak: 0, held: null,
     told: 'pivot' in joint ? (joint.motor?.speedDegS ?? 0) * RAD : (joint.motor?.speedMS ?? 0),
     seat() {
       reach();

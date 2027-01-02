@@ -90,7 +90,10 @@ describe('the scenes of the repository', () => {
   }, 30_000);
 
   it('has a bee that rises and flaps its wings, unless its crank is too weak to lift it', async () => {
-    expect((await tryScene('examples/bee-toy', libraryDir)).report.ok).toBe(true);
+    const { report } = await tryScene('examples/bee-toy', libraryDir);
+    expect(report.ok).toBe(true);
+    // What all that weighs on its cams takes at most, worked out from how steep they are.
+    expect(report.joints![0]!.motor!.peak).toBeCloseTo(0.0364, 3);
     expect(statuses(await changed('bee-toy', (scene) => (joint(scene, 'crank').motor.mostNm = 0.005)))).toEqual(['FAIL', 'FAIL', 'FAIL', 'FAIL']);
   }, 30_000);
 

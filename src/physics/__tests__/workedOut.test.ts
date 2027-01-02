@@ -567,6 +567,66 @@ describe('what holds, lifts or presses something', () => {
     now.destroy();
   });
 
+  it.each([[0, 0], [0.0015, 0], [0.003, 0.5], [0.006, 0.5]])('is pushed by a ram that gets its push right there, %d m away, at %d s: 1.05 kg, of which 1 kg goes along elsewhere', async (awayM, atS) => {
+    const [pushNs, allKg] = [0.525, 1.05];
+    const ram = { ...block('ram', [0, 0.05, 0], [0.04, 0.1, 0.1], { massKg: 0.05, friction: 0 }) };
+    const now = await play({
+      room: floor(0), items: [ram, block('more', [0, 0.05, 1], [0.04, 0.04, 0.04], { massKg: 1, friction: 0 }), block('crate', [0.07 + awayM, 0.05, 0], [0.1, 0.1, 0.1], { massKg: 0.5, friction: 0 })],
+      joints: [slide('ram'), slide('more', { follows: { joint: 'ram', ratio: 1 } })], events: [{ atS, push: 'ram', impulseNs: [pushNs, 0, 0] }],
+    });
+    const places = () => [now.jointValue('ram'), now.pose('crate').position.x];
+    until(now, atS + 0.3);
+    const was = places();
+    until(now, atS + 0.8);
+    const [ramMS, crateMS] = places().map((one, i) => (one - was[i]!) / 0.5) as [number, number];
+    expect(allKg * ramMS + 0.5 * crateMS).toBeCloseTo(pushNs, 3);
+    // Without a bounce they go on together. A hit is right to 16 % in Box3D.
+    expect(crateMS / (pushNs / (allKg + 0.5))).toBeGreaterThan(0.98);
+    expect(crateMS / (pushNs / (allKg + 0.5))).toBeLessThan(1.16);
+    expect(now.report().warnings ?? []).toEqual([]);
+    now.destroy();
+  });
+
+  it.each([
+    // The second crate is so much farther away. Half a part of a step later, or with a light crate, it is just as unsure, whichever way they go.
+    { deg: 37, otherKg: 0.2, laterM: 0 }, { deg: 37, otherKg: 1, laterM: 0.001 }, { deg: 90, otherKg: 0.05, laterM: 0.0005 },
+  ])('is unsure of two linked hits at the same moment along any way over the floor: $deg degrees, $otherKg kg, $laterM m later', async ({ deg, otherKg, laterM }) => {
+    const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+    const turned = (id: string, along: number, across: number, edge: number, massKg: number) => block(id, [along * c - across * s, 0.05, along * s + across * c], [edge, edge, edge], { massKg, friction: 0, turnDeg: [0, -deg, 0] });
+    const report = await run({
+      room: floor(0), items: [turned('a', 0, 0, 0.04, 0.05), turned('b', 0, 0.3, 0.04, 0.05), turned('more', 0, 1, 0.04, 1), turned('crate-0', 0.09, 0, 0.1, 1), turned('crate-1', 0.09 + laterM, 0.3, 0.1, otherKg)],
+      joints: [slide('a'), slide('b', { follows: { joint: 'a', ratio: 1 } }), slide('more', { follows: { joint: 'a', ratio: 1 } })],
+      events: [{ atS: 0, push: 'a', impulseNs: [0.55 * c, 0, 0.55 * s] }], expect: [{ joint: 'a', measure: 'endM', least: 0.01 }], durationS: 0.5,
+    });
+    expect(report).toMatchObject({ ok: false, expected: [{ status: 'UNSURE' }] });
+    expect(report.warnings).toContainEqual(expect.stringContaining('A and B hit something at the same moment'));
+  });
+
+  it('is sure of what two linked rams hit one after the other', async () => {
+    // 1.1 kg at 0.5 m/s into 1 kg, and then, 40 ms later, into 200 g.
+    const { items, joints } = rams({}, { friction: 0 }, 0.02);
+    const weighs: Record<string, number> = { a: 0.05, b: 0.05, 'crate-0': 1, 'crate-1': 0.2 };
+    const now = await play({
+      room: floor(0), items: [...items.map((item) => ({ ...item, massKg: weighs[item.id], ...(item.id === 'crate-1' && { atM: [item.atM[0]! + 0.01, item.atM[1]!, item.atM[2]!] }) })), block('more', [0, 0.05, 1], [0.04, 0.04, 0.04], { massKg: 1, friction: 0 })],
+      joints: [...joints, slide('more', { follows: { joint: 'a', ratio: 1 } })], events: [{ atS: 0, push: 'a', impulseNs: [0.55, 0, 0] }],
+    });
+    until(now, 0.5);
+    const was = [0, 1].map((k) => now.pose(`crate-${k}`).position.x);
+    until(now, 1);
+    const first = 0.55 / 2.1;
+    for (const [k, speed] of [[0, first], [1, (1.1 * first) / 1.3]] as const) expect(Math.abs((now.pose(`crate-${k}`).position.x - was[k]!) / 0.5 / speed - 1)).toBeLessThan(0.16);
+    expect(now.report().warnings ?? []).not.toContainEqual(expect.stringContaining('at the same moment'));
+    now.destroy();
+  });
+
+  it('is a floor that two linked feet get to at the same moment, and nothing is unsure there', async () => {
+    const feet = [0, 0.3].map((x, i) => block('ab'[i]!, [x, 0.1, 0], [0.04, 0.04, 0.04]));
+    const report = await run({ items: feet, joints: [slide('a', { ...upright, motor: { mostN: 20, speedMS: -0.3 } }), slide('b', { ...upright, follows: { joint: 'a', ratio: 1 } })], expect: [{ joint: 'a', check: 'stalls' }], durationS: 1.5 });
+    expect(report).toMatchObject({ ok: true, expected: [{ status: 'PASS' }] });
+    expect(report.warnings ?? []).toEqual([]);
+    for (const id of ['a', 'b']) expect(jointOf(report, id).end).toBeCloseTo(-0.08, 3);
+  });
+
   it('is hit once by an arm that its own crank carries', async () => {
     const arm = { ...block('arm', [0.1, 0.05, 0], [0.1, 0.02, 0.02], { massKg: 0.02, friction: 0 }), shapes: [{ box: [0.1, 0.02, 0.02], atM: [0.05, 0, 0] }] };
     const report = await run({
@@ -594,6 +654,23 @@ describe('what holds, lifts or presses something', () => {
     const now = await play({ items: [block('a', [0.5, 0.5, 0], [0.05, 0.05, 0.05]), block('lift', [0, 0.3, 0], [0.1, 0.02, 0.1]), block('load', [0, 0.34, 0], [0.06, 0.06, 0.06])], joints: [pivot('a', { motor: { mostNm: 0.1, speedDegS: 180 } }), slide('lift', { ...upright, follows: { joint: 'a', cam: [[0, 0], [60, 0], [180, 0.02], [240, 0.02]] } })] });
     until(now, 2, () => expect(jointOf(now.report()).motor!.effort).toBeGreaterThanOrEqual(0));
     expect(jointOf(now.report()).motor!.peak).toBeGreaterThan(0.01);
+    now.destroy();
+  });
+
+  it.each([
+    { kg: [0.786, 0.143], mostN: [1.85, 22.2], speedMS: [0.049, 0.022], goes: -0.022 }, { kg: [1.97, 0.322], mostN: [1.2, 26.4], speedMS: [0.043, 0.031], goes: -0.031 },
+    { kg: [0.0496, 0.345], mostN: [17.6, 1.06], speedMS: [0.042, 0.043], goes: 0.042 }, { kg: [0.2, 0.2], mostN: [5, 4.8], speedMS: [0.05, 0.05], goes: 0.05 },
+  ])('pushes back a motor that has less, as fast as it is told: $mostN N, on $kg kg', async ({ kg, mostN, speedMS, goes }) => {
+    const now = await play({
+      room: floor(0), items: ['a', 'b'].map((id, i) => block(id, [0.05 * i, 0.05, 0], [0.04, 0.04, 0.04], { massKg: kg[i], friction: 0 })),
+      joints: ['a', 'b'].map((id, i) => slide(id, { motor: { mostN: mostN[i], speedMS: speedMS[i]! * (i ? -1 : 1) } })),
+    });
+    until(now, 1.5);
+    const was = now.jointValue('a');
+    until(now, 2.5);
+    expect(now.jointValue('a') - was).toBeCloseTo(goes, 3);
+    // Both give what the weaker one has.
+    for (const id of ['a', 'b']) expect(jointOf(now.report(), id).motor!.effort / Math.min(...mostN)).toBeCloseTo(1, 1);
     now.destroy();
   });
 
