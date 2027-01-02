@@ -1641,6 +1641,23 @@ describe('A build with a scene', () => {
     expect(screen.queryByRole('table')).toBeNull();
   });
 
+  it('says what is not sure, once', async () => {
+    render(<App />);
+    await screen.findByTestId('scene-stage');
+    click('Play');
+    const report = { ok: false, durationS: 2, atRest: true, items: [], hits: [], launches: [], sources: { physics: [], formula: [], decorative: [] }, expected: [{ label: 'Rail: travel', status: 'UNSURE', measured: '0 mm from end to end. But Plate was pushed 8.5 mm out of its place', wanted: '≤ 1 mm', source: 'physics' }] };
+    const notes = () => [...document.querySelectorAll('.place-note')].map(({ textContent }) => textContent);
+    // What a result says already is not said again.
+    act(() => sceneStage.props.onEnd({ ...report, warnings: ['Plate was pushed 8.5 mm out of its place.', 'Ball is 20 times as heavy as Pen, and pushed it 0.9 mm out of its place. A heavier Pen holds better.'] }));
+    expect(screen.getByRole('table', { name: 'Results' }).textContent).toContain('But Plate was pushed 8.5 mm out of its placeWanted: ≤ 1 mmUNSURE');
+    expect(screen.getByText('What is not sure here')).toBeTruthy();
+    expect(notes()).toEqual(['Ball is 20 times as heavy as Pen, and pushed it 0.9 mm out of its place. A heavier Pen holds better.']);
+    act(() => sceneStage.props.onEnd({ ...report, warnings: ['Plate was pushed 8.5 mm out of its place.'] }));
+    expect(screen.queryByText('What is not sure here')).toBeNull();
+    act(() => sceneStage.props.onEnd(report));
+    expect(notes()).toEqual([]);
+  });
+
   it('says what can be taken by hand until it has been, plays from then on, and tells it with the results', async () => {
     files['/builds/room/scene.json'] = JSON.stringify({ ...scene, joints: [{ id: 'roll', pivot: 'box', axis: [0, 1, 0], byHand: true }], expect: [{ joint: 'roll', measure: 'endDeg', least: 90 }] });
     render(<App />);
