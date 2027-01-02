@@ -521,6 +521,21 @@ describe('a part that nothing holds from the other side', () => {
       expect(ask(kind, ...faces(1)).answer).toBe('too-loose');
     }
   });
+
+  it('is stopped by what it leans on, and not from the side, where its corner is right at the edge of that', () => {
+    // Turned as it stands, then tilted about the edge of the block: its underside holds that whole edge, and is stopped straight across itself.
+    // This printer adds 0.15 mm on each side, but only along the plate: hardly anything that way. From the side, it would be too tight.
+    const wide: PrinterErrors = { outsideMm: 0.3, holeMm: -0.2, from: { outside: 'measured', hole: 'measured' } };
+    const turn = (axis: Vector3, deg: number) => new Quaternion().setFromAxisAngle(axis, (deg * Math.PI) / 180);
+    const block = side('block', box(20, 12, 12, [-10, -12, -12]));
+    for (const yaw of [10, 15]) {
+      for (const tilt of [2, 5, 10]) {
+        // Its corner is 0.0009 mm into the block.
+        const leaning = side('leaning', box(16, 10, 10).applyQuaternion(turn(new Vector3(0, 1, 0), yaw)).applyQuaternion(turn(new Vector3(1, 0, 0), tilt)).translate(0, -9e-7, -9e-7));
+        expect([yaw, tilt, answers('press', block, leaning, {}, wide), answers('press', leaning, block, {}, wide)]).toEqual([yaw, tilt, 'unchecked', 'unchecked']);
+      }
+    }
+  });
 });
 
 describe('what is shown of a fit that is not right', () => {
@@ -632,6 +647,18 @@ describe('which of the two goes around the other', () => {
     const other = (bought: boolean) => side('other', comb(5.1, 1.5, 11.4), { bought });
     for (const pair of [[printed, other(true)], [other(true), printed]] as const) expect(ask('slide', ...pair)).toMatchObject({ answer: 'unchecked', notice: { code: 'unchecked-fit' } });
     expect(ask('slide', printed, other(false))).toMatchObject({ answer: 'too-tight', gapMm: 0.1 });
+  });
+
+  it('is not checked either where one of them is hardly more around the other', () => {
+    // Teeth of 5 mm between teeth of 8: from the middle of one, 11 ways out of 16 lead to the other comb, and 9 from the middle of the other. That says nothing.
+    const comb = (x: number, y: number, wide: number, back: number) => together(...[0, 1, 2].map((i) => box(wide, 10, 10, [x + i * 13.2, y, 0])), box(39, 4, 10, [x - 1, back, 0]));
+    const narrow = (bought: boolean) => side('narrow', comb(0, 0, 5, -3.9), { bought });
+    const wide = (bought: boolean) => side('wide', comb(5.1, 1.5, 8, 11.4), { bought });
+    for (const isNarrowBought of [false, true]) {
+      const [a, b] = [narrow(isNarrowBought), wide(!isNarrowBought)];
+      expect([isNarrowBought, answers('slide', a, b), answers('slide', b, a)]).toEqual([isNarrowBought, 'unchecked', 'unchecked']);
+    }
+    expect(ask('slide', narrow(false), wide(false))).toMatchObject({ answer: 'too-tight', gapMm: 0.1 });
   });
 });
 
