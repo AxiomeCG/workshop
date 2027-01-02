@@ -1,6 +1,6 @@
 /** The checks of a printed model: read a little at a time, for the panel to list and for the 3D view to show. */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import type { PrinterId, PrintSpec } from '../model/assemblySchema';
 import { downloadFile } from '../model/download';
 import type { PrintPlan } from '../model/printPlates';
@@ -73,7 +73,9 @@ export function usePrintChecks(
   const [measured, setMeasured] = useState(loadMeasured);
   const profileId = profileOf(printer, filament);
   const measures = measured[profileId] ?? NONE;
-  const report = useMemo(() => (isRead && read.reading ? judgePrint(read.reading, errorsOf(measures)) : null), [isRead, read, measures]);
+  // Every triangle is looked at again, and very fine meshes have many: what is typed shows first.
+  const judged = useDeferredValue(measures);
+  const report = useMemo(() => (isRead && read.reading ? judgePrint(read.reading, errorsOf(judged)) : null), [isRead, read, judged]);
 
   const [openKey, setOpenKey] = useState<string | null>(null);
   const shown = report?.notices.find((notice) => keyOf(notice) === openKey) ?? null;

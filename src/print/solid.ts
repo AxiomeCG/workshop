@@ -21,7 +21,7 @@ export type Solid = {
   openEdges: number;
   /** More than two faces meet at an edge, as where two boxes stand on each other. Each body still has two of them there. */
   isCrowded: boolean;
-  /** The faces that are there already, with the same corners. */
+  /** The faces that are there already: with the same corners, or as all of a body whose skin is on that of others. */
   again: number[];
   bodies: Body[];
   /** Of each face. */
@@ -165,15 +165,46 @@ function pairEdges(faces: Uint32Array, corners: number): Pick<Solid, 'twins' | '
 
 export const hasCrowdedEdges = (faces: Uint32Array, corners: number): boolean => pairEdges(faces, corners).isCrowded;
 
-/** The faces of each body that another one has the same corners as, and as much in it: other faces between them make no other body. */
-function* copiesIn({ faces, bodies, bodyOf }: Pick<Solid, 'faces' | 'bodies' | 'bodyOf'>): Generator<void, number[], void> {
-  const corners = bodies.map(() => new Set<number>());
-  faces.forEach((corner, h) => void corners[bodyOf[Math.floor(h / 3)]!]!.add(corner));
-  yield;
-  const isCopy = bodies.map(({ volumeMm3 }, i) =>
-    bodies.slice(0, i).some((other, j) => corners[i]!.size === corners[j]!.size && Math.abs(other.volumeMm3 - volumeMm3) < 1e-4 * Math.abs(volumeMm3) && [...corners[i]!].every((corner) => corners[j]!.has(corner))),
-  );
-  return Array.from(bodyOf.keys()).filter((face) => isCopy[bodyOf[face]!]);
+/** Two skins that are that near are one. */
+const SAME_MM = 2 * WELD_MM;
+/**
+ * The faces of each body that is there already, hollows and all. Its triangles may be others, and so may its corners: it goes by
+ * where its skin is, and which way that looks.
+ */
+function* copiesIn(solid: Solid): Generator<void, number[], void> {
+  const { faces, bodies, bodyOf } = solid;
+  const own: { faces: number[]; box: Box3 }[] = [];
+  const at = new Vector3();
+  for (let h = 0; h < faces.length; h++) {
+    if (h % AT_ONCE === 0) yield;
+    const face = Math.floor(h / 3);
+    const group = (own[bodies[bodyOf[face]!]!.group] ??= { faces: [], box: new Box3() });
+    if (h % 3 === 0) group.faces.push(face);
+    group.box.expandByPoint(cornerOf(solid, h, at));
+  }
+  const look = new Vector3();
+  const copies = new Set<number>();
+  for (let i = own.length - 1; i >= 0; i--) {
+    const near = own[i]!.box.clone().expandByScalar(SAME_MM);
+    const others = [...own.keys()].filter((j) => j !== i && !copies.has(j) && near.intersectsBox(own[j]!.box));
+    if (others.length === 0) continue;
+    yield* prepare(solid);
+    const isOnThem = (spot: Vector3) => others.map((j) => gridsOf(solid)[j]!).some((grid) => grid.distance(spot, SAME_MM) < SAME_MM && grid.normalOf(grid.nearest, look).dot(at) > 0.99);
+    let isCopy = true;
+    for (const [count, face] of own[i]!.faces.entries()) {
+      if (count % 128 === 0) yield;
+      const corners = [0, 1, 2].map((k) => cornerOf(solid, face * 3 + k, new Vector3())) as [Vector3, Vector3, Vector3];
+      const middle = corners.reduce((sum, corner) => sum.addScaledVector(corner, 1 / 3), new Vector3());
+      at.copy(corners[1]).sub(corners[0]).cross(look.copy(corners[2]).sub(corners[0]));
+      // One that is flat to a line looks any way.
+      if (at.length() < WELD_MM * Math.max(...corners.map((corner) => corner.distanceTo(middle)))) continue;
+      at.normalize();
+      // Right at a corner, other faces are as near.
+      if (!(isCopy = [middle, ...corners.map((corner) => corner.lerp(middle, 0.05))].every(isOnThem))) break;
+    }
+    if (isCopy) copies.add(i);
+  }
+  return [...copies].sort((a, b) => a - b).flatMap((i) => own[i]!.faces);
 }
 
 /** Numbers what hangs together: `count` things, of which each names its neighbors. */
@@ -229,9 +260,9 @@ export function* solidOf(geometry: BufferGeometry): Generator<void, Solid, void>
   for (const body of bodies) body.center.divideScalar(body.volumeMm3 || 1).add(middle);
   yield;
   const openEdges = twins.reduce((sum, twin) => sum + (twin < 0 ? 1 : 0), 0);
-  if (isCrowded && again.length === 0 && bodies.length > 1) again.push(...(yield* copiesIn({ faces, bodies, bodyOf })));
   const solid = { points, faces, twins, openEdges, isCrowded, again, bodies, bodyOf, box };
   if (openEdges === 0) yield* groupBodies(solid);
+  if (again.length === 0 && bodies.length > 1 && bodies.every(({ group }) => group >= 0)) again.push(...(yield* copiesIn(solid)));
   known.set(geometry, solid);
   yield;
   return solid;

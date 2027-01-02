@@ -81,7 +81,9 @@ export function* cutTestPiece(part: PartName, mesh: BufferGeometry, turn: Quater
   for (const i of own) box.union(pieces[i]!.box);
   // Where it was cut: put elsewhere, its corners would be rounded again.
   const geometry = toGeometry(cut.cutPoints, Array.from(cut.faces).filter((_, h) => own.has(cut.bodies[cut.bodyOf[Math.floor(h / 3)]!]!.group)));
-  if ((yield* solidOf(geometry)).isCrowded) return { refused: `Two bodies of “${part.name}” share an edge there, and a file with both would have four faces at it. Join them in your CAD first, or try a place where there is only one.` };
+  const { again, isCrowded } = yield* solidOf(geometry);
+  if (again.length > 0) return { refused: `Two bodies of “${part.name}” are in the same place there, and a file with both would have all of it twice. Join them in your CAD first, or try a place where there is only one.` };
+  if (isCrowded) return { refused: `Two bodies of “${part.name}” share an edge there, and a file with both would have four faces at it. Join them in your CAD first, or try a place where there is only one.` };
 
   const { notices, plastic } = yield* checkPart({ id: part.id, name: `${part.name}, test piece` }, geometry, AS_IT_LIES, setting);
   // That it has no volume is all that can be wrong with a piece that is closed like that.

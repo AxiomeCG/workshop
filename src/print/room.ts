@@ -13,8 +13,9 @@ export type Room = {
   held: { stop: number; share: number }[];
 };
 
-/** A cage around all of it: what ends up against that can go away. */
-const CAGE = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]].map(([x, y, z]): Stop => ({ way: new Vector3(x, y, z).normalize(), mm: 100 }));
+/** A cage around all of it: what ends up against that can go that far. */
+export const cageOf = (mm: number): Stop[] => [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]].map(([x, y, z]) => ({ way: new Vector3(x, y, z).normalize(), mm }));
+const CAGE = cageOf(100);
 /** It is only moved where that gives it more room than this, for each millimeter. Sides that open by less than that, 0.1°, are straight. */
 const WORTH_IT = 0.002;
 /** Of several places that are as good, it is drawn to one, or it would go around between them forever. */

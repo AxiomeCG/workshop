@@ -1,11 +1,15 @@
-/** What there is between two meshes: what is in both, all that stops one of them against the other, and what kept it from being measured. `fits.ts` says what it means. */
+/**
+ * What there is between two meshes: what is in both, all that stops one of them against the other, and what kept it from being
+ * measured. Points find it, and every pair of triangles is held against that: see `inWayOf`. `fits.ts` says what it means.
+ */
 
 import { Box3, Vector3, type BufferGeometry } from 'three';
 import type { Fit } from '../model/assemblySchema';
 import type { RayGrid } from '../model/rayGrid';
 import type { PartName } from './partChecks';
-import { awayFrom, mostRoom, type Away, type Stop } from './room';
-import { crossedBy, faultOf, gridsOf, isInside, nextOf, prepare, solidOf, surfaceOf, TOUCH_MM, type Fault, type Solid } from './solid';
+import { awayFrom, cageOf, mostRoom, type Away, type Stop } from './room';
+import { crossedBy, faultOf, gridsOf, isInside, nextOf, prepare, solidOf, TOUCH_MM, type Fault, type Solid } from './solid';
+import { eachNear, nearestOf, soupOf, soupOfOne, TOUCHING_MM, type Near, type Skips, type Soup } from './triangles';
 
 /** One of the two parts, as it is in the assembled model. */
 export type PairSide = {
@@ -26,8 +30,8 @@ const SPREAD = 2500;
 const FINEST_MM = 0.5;
 /** Along an edge they are no farther from each other than that: one that crosses it between two of them would not be within reach. */
 const WIDEST_MM = 4;
-/** Nearer than that, they touch: what goes from one to the other has no way any more. */
-const CLOSE_MM = 1e-3;
+/** What is nearer than was found by less than that is the same. */
+const HAIR_MM = 5e-4;
 /** How far behind a face a part is looked at: more than its numbers are rounded, and less than anything that is made. */
 const BEHIND_MM = 0.002;
 /** Two faces that look that nearly the same way are one around a corner. */
@@ -36,11 +40,11 @@ const SAME_LOOK = Math.cos((10 * Math.PI) / 180);
 const LOOKS_AT = 0.1;
 /** Straight out of a face. */
 const STRAIGHT = 0.999;
-/** Where they touch, and not face to face, one of them is taken so far back to see which way the other one is. */
-const NUDGE_MM = 0.01;
+/** Hardly out of a plane. */
+const HARDLY = 2e-3;
 /** In the middle, for a printer. */
 const CENTERED_MM = 0.002;
-const MOST_ROUNDS = 12;
+const MOST_ROUNDS = 24;
 /** What finds more room than that many times in a row is not held: it slips off, as a ring from a ball. */
 const SLIPS = 4;
 /** Walls that lean by 30° and more are no sides any more: a part only lies on them. */
@@ -49,23 +53,56 @@ const LEANS = 0.5;
 const ONE_IN = 8;
 
 /** A point on a part, near the other one. */
-export type Sample = { at: Vector3; /** The way the face looks. */ out: Vector3; /** A hair behind the face, where the part is solid. */ behind: Vector3; /** How much of the faces it stands for: 0 for a corner, an edge, or the middle of a face. */ mm2: number; /** On a corner or an edge: the next one along it is no farther than that. 0 for the others. */ nextMm: number };
+export type Sample = {
+  at: Vector3;
+  /** The way the face looks. */
+  out: Vector3;
+  /** A hair behind the face, where the part is solid. */
+  behind: Vector3;
+  /** How much of the faces it stands for: 0 for a corner, an edge, or the middle of a face. */
+  mm2: number;
+  /** For one that is a hair beside an edge or a corner: that place itself, and a face that it is on. Null when the face was only cut off there. */
+  edge?: { at: Vector3; face: number } | null;
+};
+/** A piece of an edge that sticks out, and a face that it is an edge of. */
+type Ridge = { from: Vector3; to: Vector3; face: number };
+/** What may be the nearest to the other part. */
+type Looks = { samples: [Sample[], Sample[]]; ridges: [Ridge[], Ridge[]] };
+/** The way from the first part to the second in some place, and a point of each there. */
+type Where = { way: Vector3; ends: [Vector3, Vector3] };
 /** One part stops the other: how far the first one can go that way, and the two points that meet. */
-type Met = Stop & { ends: [Vector3, Vector3]; /** Whose point it was that met the other part, and how much of its faces that stands for. */ of: 0 | 1; mm2: number };
+type Met = Stop & Where & {
+  /** Whose point it was that met the other part, and how much of its faces that stands for. */
+  of: 0 | 1;
+  mm2: number;
+  /** They are that near, and no plane between the two says which way it stops them. */
+  isUnsure?: boolean;
+};
 export type Meeting = Met & { /** Which of the two is inside of the other there: null when the shapes do not say. */ inner: 0 | 1 | null };
+/** One that was found by its two faces. */
+type Missed = Meeting & { faces: [number, number] };
 export type Faulty = { part: PartName; fault: Fault };
 
 /** In millimeters, in the assembled model. */
 export type PairReading = {
   sides: [PairSide, PairSide];
+  solids: [Solid, Solid];
+  /** Every triangle of each, or of what is around the place. */
+  soups: [Soup, Soup] | null;
   /** The parts that have no inside: nothing was measured. */
   faults: Faulty[];
   /** How deep one is in the other, at most. */
   overlap: { mm: number; at: Vector3 } | null;
   /** Between their nearest points: 0 when they overlap. Null when one of them is not there at all. */
   apart: { mm: number; ends: [Vector3, Vector3] } | null;
+  /** The same wherever they are, and not only around the place: for parts that are printed in place. */
+  anywhere: PairReading['apart'];
   /** All that stops one against the other within reach. Null when that could not be told. */
   meetings: Meeting[] | null;
+  /** Where the first part was moved to for that. */
+  by: Vector3;
+  /** Which one is inside there. */
+  innerAt: (one: Where) => Meeting['inner'];
   /** One is between sides of the other: `meetings` are then those from the middle of them. Else they are as it is drawn. */
   isHeld: boolean;
   /** The one way that it is free to go, where these sides lean. Along it, it was left where it is drawn: higher up it would have more room, and not stay there. */
@@ -75,19 +112,23 @@ export type PairReading = {
 };
 
 /** What a fit asks for, measured. */
-export function* readPair(a: PairSide, b: PairSide, { kind, atM }: Pick<Fit, 'kind' | 'atM'>): Generator<void, PairReading, void> {
+export function* readPair(a: PairSide, b: PairSide, { kind, atM, printedInPlace }: Pick<Fit, 'kind' | 'atM' | 'printedInPlace'>): Generator<void, PairReading, void> {
   const sides: [PairSide, PairSide] = [a, b];
   const solids: [Solid, Solid] = [yield* solidOf(a.mesh), yield* solidOf(b.mesh)];
-  const reading: PairReading = { sides, faults: yield* faultsOf(sides, solids), overlap: null, apart: null, meetings: [], isHeld: false, goesOff: null, facing: [] };
+  const reading: PairReading = { sides, solids, soups: null, faults: yield* faultsOf(sides, solids), overlap: null, apart: null, anywhere: null, meetings: [], by: new Vector3(), innerAt: () => null, isHeld: false, goesOff: null, facing: [] };
   if (reading.faults.length > 0) return reading;
   for (const solid of solids) yield* prepare(solid);
   const place = atM ? { at: new Vector3(...atM).multiplyScalar(1000), mm: PLACE_MM } : null;
-  const nearby = yield* samplesNear(solids, place, REACH_MM);
-  reading.overlap = yield* overlapOf(solids, nearby, place);
-  reading.apart = reading.overlap ? { mm: 0, ends: [reading.overlap.at, reading.overlap.at] } : yield* apartOf(solids, nearby, place);
+  const rooms = yield* roomsOf(solids, place, REACH_MM);
+  const samples: Looks['samples'] = [yield* samplesIn(solids[0], rooms[0], place), yield* samplesIn(solids[1], rooms[1], place)];
+  reading.soups = [yield* soupOf(solids[0], place), yield* soupOf(solids[1], place)];
+  reading.overlap = yield* overlapOf(solids, reading.soups, samples, place);
+  reading.apart = reading.overlap ? { mm: 0, ends: [reading.overlap.at, reading.overlap.at] } : nearestOf(reading.soups, Infinity);
+  if (printedInPlace) reading.anywhere = place ? nearestOf([yield* soupOf(solids[0]), yield* soupOf(solids[1])], Infinity) : reading.apart;
   // A press fit is drawn a hair too large: how much is said by the gap.
   if (kind === 'touch' || isInto(reading.overlap)) return reading;
-  return { ...reading, ...((yield* meetingsOf(solids, nearby)) ?? { meetings: null }) };
+  const ridges: Looks['ridges'] = [yield* ridgesIn(solids[0], rooms[0], place), yield* ridgesIn(solids[1], rooms[1], place)];
+  return { ...reading, ...((yield* meetingsOf(solids, reading.soups, { samples, ridges })) ?? { meetings: null }) };
 }
 
 export type PairLook = { sides: [PairSide, PairSide]; overlap: PairReading['overlap']; /** Nearer than what was asked, or in each other by no more than what is left alone. */ near: boolean; /** Why nobody knows whether they are in each other. None when they are clearly apart. */ faults: Faulty[] };
@@ -102,14 +143,13 @@ export function* lookAtPair(a: PairSide, b: PairSide, withinMm: number): Generat
   const faults = yield* faultsOf(look.sides, solids);
   if (faults.length > 0) {
     // One may be in the other wherever their boxes are, and nothing tells.
-    const surfaces = [[yield* surfaceOf(solids[0])], [yield* surfaceOf(solids[1])]] as const;
-    const meet = solids[0].box.intersectsBox(solids[1].box) || (yield* areNear(surfaces, yield* samplesNear(solids, null, withinMm, surfaces), withinMm));
+    const meet = solids[0].box.intersectsBox(solids[1].box) || (yield* areNear(solids, withinMm));
     return { ...look, near: meet, faults: meet ? faults : [] };
   }
   for (const solid of solids) yield* prepare(solid);
-  const nearby = yield* samplesNear(solids, null, withinMm);
-  const overlap = yield* overlapOf(solids, nearby, null);
-  return { ...look, overlap, near: overlap ? !isInto(overlap) : yield* areNear([gridsOf(solids[0]), gridsOf(solids[1])], nearby, withinMm) };
+  const rooms = yield* roomsOf(solids, null, withinMm);
+  const overlap = yield* overlapOf(solids, [yield* soupOf(solids[0]), yield* soupOf(solids[1])], [yield* samplesIn(solids[0], rooms[0], null), yield* samplesIn(solids[1], rooms[1], null)], null);
+  return { ...look, overlap, near: overlap ? !isInto(overlap) : yield* areNear(solids, withinMm) };
 }
 
 function* faultsOf(sides: [PairSide, PairSide], solids: [Solid, Solid]): Generator<void, Faulty[], void> {
@@ -121,19 +161,11 @@ function* faultsOf(sides: [PairSide, PairSide], solids: [Solid, Solid]): Generat
   return faults;
 }
 
-type Grids = readonly [readonly RayGrid[], readonly RayGrid[]];
 const both = [0, 1] as const;
 const otherOf = (i: 0 | 1) => (1 - i) as 0 | 1;
 
-function* areNear(grids: Grids, samples: [Sample[], Sample[]], withinMm: number): Generator<void, boolean, void> {
-  for (const i of both) {
-    let count = 0;
-    for (const { at } of samples[i]) {
-      if (++count % 64 === 0) yield;
-      if (nearestOn(grids[otherOf(i)], at, withinMm)) return true;
-    }
-  }
-  return false;
+function* areNear([a, b]: [Solid, Solid], withinMm: number): Generator<void, boolean, void> {
+  return nearestOf([yield* soupOf(a), yield* soupOf(b)], withinMm, { first: true }) !== null;
 }
 
 /* ——— Where the two are looked at ——— */
@@ -155,7 +187,8 @@ const areaOf = (corners: Vector3[], i: number): number => corners[i + 1]!.clone(
  * the middle of every face, and spread over all of them. What is small has corners of its own, and so it is not missed in a
  * mesh of many faces.
  */
-function* samplesIn({ points, faces, twins }: Solid, room: Box3, place: Place): Generator<void, Sample[], void> {
+function* samplesIn(solid: Solid, room: Box3, place: Place): Generator<void, Sample[], void> {
+  const { points, faces, twins } = solid;
   /** `face` for one that is whole: its neighbors have the same corners and edges. */
   const polygons: { corners: Vector3[]; out: Vector3; mm2: number; face: number | null }[] = [];
   const [a, b, c] = [new Vector3(), new Vector3(), new Vector3()];
@@ -184,19 +217,15 @@ function* samplesIn({ points, faces, twins }: Solid, room: Box3, place: Place): 
   const samples: Sample[] = [];
   /** Of each corner, how the faces look that have it already. */
   const seen = new Map<number, Vector3[]>();
-  const normalOf = (at: number) => {
-    const [from, u, v] = [0, 1, 2].map((k) => new Vector3().fromArray(points, faces[Math.floor(at / 3) * 3 + k]! * 3)) as [Vector3, Vector3, Vector3];
-    return u.sub(from).cross(v.sub(from)).normalize();
-  };
   let [left, count] = [apartMm ** 2 / 2, 0];
   for (const [i, { corners, out, mm2, face }] of polygons.entries()) {
     if (i % 256 === 0) yield;
-    const add = (at: Vector3, behind: Vector3, own: number, nextMm = 0) => void ((!place || at.distanceTo(place.at) <= place.mm) && samples.push({ at, out, behind: behind.addScaledVector(out, -BEHIND_MM), mm2: own, nextMm }));
+    const add = (at: Vector3, behind: Vector3, own: number, edge?: Sample['edge']) => void ((!place || at.distanceTo(place.at) <= place.mm) && samples.push({ at, out, behind: behind.addScaledVector(out, -BEHIND_MM), mm2: own, edge }));
     const middle = corners.reduce((sum, corner) => sum.add(corner), new Vector3()).divideScalar(corners.length);
     /** On the edge of a face, a point would belong to two: it goes a hair to the middle, and ten times as far to be in the solid. */
     const edge = (at: Vector3) => {
       const towards = (mm: number) => at.clone().lerp(middle, Math.min(0.1, mm / Math.max(1e-6, at.distanceTo(middle))));
-      add(towards(BEHIND_MM), towards(BEHIND_MM * 10), 0, stepMm);
+      add(towards(BEHIND_MM), towards(BEHIND_MM * 10), 0, face === null ? null : { at, face });
     };
     for (const [k, corner] of corners.entries()) {
       if (face === null) edge(corner);
@@ -209,7 +238,7 @@ function* samplesIn({ points, faces, twins }: Solid, room: Box3, place: Place): 
         }
         // The face on its other side has it already.
         const twin = twins[face * 3 + k]!;
-        if (twin >= 0 && twin < face * 3 + k && normalOf(twin).dot(out) > SAME_LOOK) continue;
+        if (twin >= 0 && twin < face * 3 + k && lookOf(solid, Math.floor(twin / 3)).dot(out) > SAME_LOOK) continue;
       }
       const next = corners[(k + 1) % corners.length]!;
       const steps = Math.ceil(corner.distanceTo(next) / stepMm);
@@ -230,32 +259,59 @@ function* samplesIn({ points, faces, twins }: Solid, room: Box3, place: Place): 
   return samples;
 }
 
-/** The samples of each part that may be the nearest to the other, or in front of it. */
-function* samplesNear(solids: [Solid, Solid], place: Place, reachMm: number, grids: Grids = [gridsOf(solids[0]), gridsOf(solids[1])]): Generator<void, [Sample[], Sample[]], void> {
+/** No longer than that, as each of them finds only the nearest place of the other part. */
+const PIECE_MM = 4;
+/** In a mesh of many faces, every edge that turns by more than 20° counts, and of the others so many. */
+const SHARP = Math.cos((20 * Math.PI) / 180);
+const MOST_EDGES = 3000;
+/** The edges that stick out, in pieces: only there and in the middle of a face is a part the nearest to anything. */
+function* ridgesIn(solid: Solid, room: Box3, place: Place): Generator<void, Ridge[], void> {
+  const { points, faces, twins } = solid;
+  const corner = (h: number) => new Vector3().fromArray(points, faces[h]! * 3);
+  const [sharp, round]: [Ridge[], Ridge[]] = [[], []];
+  const box = new Box3();
+  for (let h = 0; h < faces.length; h++) {
+    if (h % 1024 === 0) yield;
+    if (twins[h]! < h) continue;
+    const [from, to] = [corner(h), corner(nextOf(h))];
+    if (!box.makeEmpty().expandByPoint(from).expandByPoint(to).intersectsBox(room)) continue;
+    const look = lookOf(solid, Math.floor(h / 3));
+    const turn = look.dot(lookOf(solid, Math.floor(twins[h]! / 3)));
+    // Level, or in an inner corner.
+    if (turn > 1 - 1e-7 || corner(nextOf(nextOf(twins[h]!))).sub(from).dot(look) > 0) continue;
+    (turn < SHARP ? sharp : round).push({ from, to, face: Math.floor(h / 3) });
+  }
+  const every = Math.ceil(round.length / MOST_EDGES);
+  const pieceMm = place ? PIECE_MM / 4 : PIECE_MM;
+  return [...sharp, ...round.filter((_, i) => i % every === 0)].flatMap(({ from, to, face }) => {
+    const pieces = Math.ceil(from.distanceTo(to) / pieceMm);
+    return Array.from({ length: pieces }, (_, i) => ({ from: from.clone().lerp(to, i / pieces), to: from.clone().lerp(to, (i + 1) / pieces), face }))
+      .filter((one) => box.makeEmpty().expandByPoint(one.from).expandByPoint(one.to).intersectsBox(room) && (!place || one.from.clone().add(one.to).divideScalar(2).distanceTo(place.at) <= place.mm));
+  });
+}
+
+/** Around each part, where something of it may be the nearest to the other, or in front of it. */
+function* roomsOf(solids: [Solid, Solid], place: Place, reachMm: number): Generator<void, readonly [Box3, Box3], void> {
   // Nothing that is farther than this from the other part is the nearest to it.
   let mostMm = Infinity;
   const at = new Vector3();
   const { points } = solids[0];
   const every = Math.ceil(points.length / 3 / 200);
   for (let p = 0; p < points.length; p += 3 * every) {
-    mostMm = nearestOn(grids[1], at.fromArray(points, p), mostMm)?.mm ?? mostMm;
+    mostMm = nearestOn(gridsOf(solids[1]), at.fromArray(points, p), mostMm)?.mm ?? mostMm;
     if (p % 30 === 0) yield;
   }
   const roomOf = (other: Solid) => {
     const room = other.box.clone().expandByScalar(Math.max(reachMm, place ? place.mm * 2 : mostMm) + FINEST_MM);
     return place ? room.intersect(new Box3().setFromCenterAndSize(place.at, new Vector3().setScalar(2 * place.mm))) : room;
   };
-  return [yield* samplesIn(solids[0], roomOf(solids[1]), place), yield* samplesIn(solids[1], roomOf(solids[0]), place)];
+  return [roomOf(solids[1]), roomOf(solids[0])];
 }
 
-type Near = { mm: number; on: Vector3; grid: RayGrid; face: number };
-/** A point of one, and the nearest of the other. */
-type Two = Near & { at: Vector3 };
-/** From the one to the other, where the first one was moved by `shift`. */
-const wayOf = ({ at, on, mm }: Two, shift: Vector3): Vector3 => on.clone().sub(at).sub(shift).divideScalar(mm);
+type Spot = { mm: number; on: Vector3; grid: RayGrid; face: number };
 /** The nearest place on a part, nearer than `withinMm`. */
-function nearestOn(grids: readonly RayGrid[], from: Vector3, withinMm: number): Near | null {
-  let found: Near | null = null;
+function nearestOn(grids: readonly RayGrid[], from: Vector3, withinMm: number): Spot | null {
+  let found: Spot | null = null;
   const on = new Vector3();
   for (const grid of grids) {
     const mm = grid.distance(from, found?.mm ?? withinMm, on);
@@ -265,7 +321,7 @@ function nearestOn(grids: readonly RayGrid[], from: Vector3, withinMm: number): 
 }
 
 /** Whether a point near a part is in it. Right in front of a face, the face says it. */
-function isBehind(solid: Solid, { mm, on, grid, face }: Near, from: Vector3): boolean {
+function isBehind(solid: Solid, { mm, on, grid, face }: Spot, from: Vector3): boolean {
   const aside = from.clone().sub(on).dot(grid.normalOf(face, new Vector3())) / mm;
   return Math.abs(aside) > 0.99 ? aside < 0 : isInside(solid, from);
 }
@@ -282,10 +338,10 @@ function ballIn(solids: [Solid, Solid], from: Vector3, leastMm: number): { mm: n
   let best: { mm: number; at: Vector3 } | null = null;
   const at = from.clone();
   for (let round = 0; round < 8; round++) {
-    const [one, two] = solids.map((solid) => nearestOn(gridsOf(solid), at, Infinity)!) as [Near, Near];
+    const [one, two] = solids.map((solid) => nearestOn(gridsOf(solid), at, Infinity)!) as [Spot, Spot];
     const { mm, on } = one.mm < two.mm ? one : two;
     // On a wall, as where two bodies of one part lie against each other, there is no way from it.
-    if (mm < CLOSE_MM) break;
+    if (mm < TOUCHING_MM) break;
     if (round > 0) {
       if (mm * 2 <= (best?.mm ?? leastMm) + 1e-3) break;
       best = { mm: mm * 2, at: at.clone() };
@@ -304,18 +360,23 @@ function ballIn(solids: [Solid, Solid], from: Vector3, leastMm: number): { mm: n
  * in the same place have no face in each other, and everything in both.
  *
  * What is in both has corners. Each of them is a corner of a part, or a place where an edge of one goes through a face of the
- * other: all of these are looked at.
+ * other: all of these are looked at. An edge in an edge is deeper than that is thick: then every pair of triangles is asked.
  */
-function* overlapOf(solids: [Solid, Solid], samples: [Sample[], Sample[]], place: Place): Generator<void, PairReading['overlap'], void> {
+function* overlapOf(solids: [Solid, Solid], soups: [Soup, Soup], samples: [Sample[], Sample[]], place: Place): Generator<void, PairReading['overlap'], void> {
   let deepest: PairReading['overlap'] = null;
   let looks = 0;
+  const whole = [yield* soupOf(solids[0]), yield* soupOf(solids[1])] as const;
   const look = (i: 0 | 1, at: Vector3, behind: Vector3 | null) => {
-    const { mm, on, grid, face } = nearestOn(gridsOf(solids[otherOf(i)]), at, Infinity)!;
-    const way = at.clone().sub(on).divideScalar(mm || 1);
-    // Parts that lie against each other are not in each other. In the corner of a hole, its two sides say how deep it is, and not its
-    // edge; nor does the far side of a plate that a pin is nearly through.
-    const isDeep = mm > 1e-3 && Math.abs(way.dot(grid.normalOf(face, new Vector3()))) > STRAIGHT && (!behind || way.dot(at.clone().sub(behind)) >= LOOKS_AT * BEHIND_MM);
-    if (isDeep && mm > (deepest?.mm ?? 0) && isInside(solids[otherOf(i)], at)) deepest = { mm, at };
+    const other = otherOf(i);
+    const { mm, on } = nearestOn(gridsOf(solids[other]), at, Infinity)!;
+    // Parts that lie against each other are not in each other.
+    if (mm > TOUCHING_MM && mm > (deepest?.mm ?? 0) && isInside(solids[other], at)) {
+      const way = at.clone().sub(on);
+      // In the corner of a hole, its sides say how deep it is, and not its edge. The far side of a plate that a pin is nearly through says nothing.
+      const sides = sidesNear(solids[other], whole[other], at, mm).filter((side) => !behind || side.dot(at.clone().sub(behind)) >= LOOKS_AT * BEHIND_MM);
+      const deepMm = Math.max(0, ...sides.map((side) => side.dot(way)));
+      if (deepMm > (deepest?.mm ?? 0)) deepest = { mm: deepMm, at };
+    }
     if (!behind || (isInto(deepest) && ++looks % ONE_IN > 0)) return;
     deepest = ballIn(solids, behind, Math.max(TOUCH_MM, deepest?.mm ?? 0)) ?? deepest;
   };
@@ -332,17 +393,22 @@ function* overlapOf(solids: [Solid, Solid], samples: [Sample[], Sample[]], place
       yield;
     }
   }
-  return deepest;
+  const asDrawn = { solids, soups, by: new Vector3(), goesOff: null, innerAt: () => null };
+  return missedAt(asDrawn, new Vector3(), -TOUCH_MM, USUAL).reduce<PairReading['overlap']>((most, { mm, ends }) => (-mm > (most?.mm ?? 0) ? { mm: -mm, at: ends[0] } : most), deepest);
+}
+
+/** Straight into a part from each face of it that is no farther from a point than that: in an inner corner, there are several. */
+function sidesNear(solid: Solid, soup: Soup, at: Vector3, mm: number): Vector3[] {
+  const sides: Vector3[] = [];
+  eachNear([soupOfOne([at, at, at], 0), soup], new Vector3(), mm + HAIR_MM, (_, { faces }) => void sides.push(lookOf(solid, faces[1]).negate()));
+  return sides;
 }
 
 /** Where edges of a part go through the other one: the middle of what is in it. */
-function* edgesThrough({ points, faces, twins }: Solid, other: Solid): Generator<void, { at: Vector3; behind: Vector3 | null }[], void> {
+function* edgesThrough(solid: Solid, other: Solid): Generator<void, { at: Vector3; behind: Vector3 | null }[], void> {
+  const { points, faces, twins } = solid;
   const found: { at: Vector3; behind: Vector3 | null }[] = [];
   const [from, to, way] = [new Vector3(), new Vector3(), new Vector3()];
-  const normal = (h: number) => {
-    const [a, b, c] = [0, 1, 2].map((k) => new Vector3().fromArray(points, faces[Math.floor(h / 3) * 3 + k]! * 3)) as [Vector3, Vector3, Vector3];
-    return b.sub(a).cross(c.sub(a)).normalize();
-  };
   const { min, max } = other.box;
   for (let h = 0; h < faces.length; h++) {
     if (h % 1024 === 0) yield;
@@ -355,172 +421,196 @@ function* edgesThrough({ points, faces, twins }: Solid, other: Solid): Generator
       // What is in both is no thicker than that here.
       if (toMm - fromMm <= TOUCH_MM) continue;
       const at = from.clone().addScaledVector(way, (fromMm + toMm) / 2);
-      const out = normal(h).add(normal(twins[h]!));
+      const out = lookOf(solid, Math.floor(h / 3)).add(lookOf(solid, Math.floor(twins[h]! / 3)));
       found.push({ at, behind: out.length() > 0.01 ? at.clone().addScaledVector(out.normalize(), -BEHIND_MM) : null });
     }
   }
   return found;
 }
 
-/* ——— How near they are ——— */
-
-function* apartOf(solids: [Solid, Solid], samples: [Sample[], Sample[]], place: Place): Generator<void, PairReading['apart'], void> {
-  if (samples.some((own) => own.length === 0)) return null;
-  let best = { mm: Infinity, ends: [new Vector3(), new Vector3()] as [Vector3, Vector3] };
-  const counts = (at: Vector3) => !place || at.distanceTo(place.at) <= place.mm;
-  for (const i of both) {
-    let count = 0;
-    for (const { at } of samples[i]) {
-      if (++count % 32 === 0) yield;
-      const near = nearestOn(gridsOf(solids[otherOf(i)]), at, best.mm);
-      if (near && counts(near.on)) best = { mm: near.mm, ends: i === 0 ? [at.clone(), near.on] : [near.on, at.clone()] };
-    }
-  }
-  // From there to and fro between the two: between round sides, the nearest points are no samples.
-  for (let round = 0; round < 60; round++) {
-    const i = (round % 2) as 0 | 1;
-    const near = nearestOn(gridsOf(solids[i]), best.ends[otherOf(i)], best.mm);
-    if (near && counts(near.on)) [best.mm, best.ends[i]] = [near.mm, near.on];
-  }
-  return best.mm < Infinity ? best : null;
-}
-
 /* ——— What stops one against the other ——— */
 
 /**
- * All that would stop the first part, once it was moved by `by`, and how near the two are then. A point of one and the nearest
- * of the other are only a stop when they are straight in front of each other: from aside, there is another point that is nearer.
- * For one that goes off some way, what it only lies on is no stop: it is free to leave it.
+ * What would stop the first part, once it was moved by `by`. A point of one and the nearest of the other are only a stop when
+ * they are straight in front of each other: from aside, there is another point that is nearer. For one that goes off some way,
+ * what it only lies on is no stop: it is free to leave it.
  */
-function* metAt(solids: [Solid, Solid], samples: [Sample[], Sample[]], by: Vector3, goesOff: Vector3 | null = null): Generator<void, { met: Met[]; facing: Met[]; leastMm: number }, void> {
+function* metAt(solids: [Solid, Solid], { samples, ridges }: Looks, by: Vector3, goesOff: Vector3 | null = null): Generator<void, { met: Met[]; facing: Met[] }, void> {
   const [met, facing]: [Met[], Met[]] = [[], []];
-  let leastMm = Infinity;
   const from = new Vector3();
   // As it was drawn, they are in each other by no more than that.
   const mayBeInMm = by.length() + 2 * TOUCH_MM;
+  const soups = [yield* soupOf(solids[0]), yield* soupOf(solids[1])] as const;
   for (const i of both) {
     const other = solids[otherOf(i)];
     const sign = i === 0 ? 1 : -1;
     const shift = by.clone().multiplyScalar(sign);
     const isUnder = (way: Vector3) => goesOff !== null && way.dot(goesOff) * sign < -LEANS;
     let count = 0;
-    for (const { at, out, nextMm, mm2 } of samples[i]) {
+    const add = (own: Vector3, on: Vector3, way: Vector3, mm: number, mm2 = 0, isStop = true) => {
+      if (isUnder(way)) return;
+      const one: Met = { way: way.multiplyScalar(sign), mm, ends: i === 0 ? [own, on] : [on, own], of: i, mm2 };
+      if (mm2 > 0) facing.push(one);
+      if (isStop) met.push(one);
+    };
+    for (const { at, out, mm2, edge } of samples[i]) {
       if (++count % 32 === 0) yield;
       const near = isUnder(out) ? null : nearestOn(gridsOf(other), from.copy(at).add(shift), REACH_MM);
       if (!near) continue;
-      leastMm = Math.min(leastMm, near.mm);
-      const add = (own: Vector3, on: Vector3, way: Vector3, mm: number, isStop = true) => {
-        if (isUnder(way)) return;
-        const one: Met = { way: way.multiplyScalar(sign), mm, ends: i === 0 ? [own, on] : [on, own], of: i, mm2 };
-        if (mm2 > 0) facing.push(one);
-        if (isStop) met.push(one);
-      };
-      // What touches may also slide along the other one: then nothing of it is in front, once it is taken back.
-      const touch = (two: Two) => {
-        const back = out.clone().multiplyScalar(-NUDGE_MM);
-        const moved = back.clone().add(shift);
-        const pair = settled(gridsOf(solids[i]), gridsOf(other), moved, { ...two, mm: NUDGE_MM }, Infinity);
-        if (pair.mm <= CLOSE_MM || !pair.isThere) return;
-        const to = wayOf(pair, moved);
-        add(pair.at, pair.on, to, pair.mm + back.dot(to));
-      };
       const toWall = near.grid.normalOf(near.face, new Vector3()).negate();
-      if (near.mm <= CLOSE_MM) {
-        if (out.dot(toWall) > STRAIGHT) add(at, near.on, toWall, near.mm);
+      if (near.mm <= TOUCHING_MM) {
+        if (out.dot(toWall) > STRAIGHT) add(at, near.on, toWall, near.mm, mm2);
         continue;
       }
-      const here: Two = { at, ...near };
-      const way = wayOf(here, shift);
+      const way = near.on.clone().sub(at).sub(shift).divideScalar(near.mm);
       const isIn = near.mm <= mayBeInMm && isBehind(other, near, from);
+      // What is in front of the other one with an edge is looked at below, right where that is.
+      if (edge !== undefined && !isIn) continue;
       if (isIn) way.negate();
       const isOut = way.dot(out) > STRAIGHT;
-      if (way.dot(out) >= LOOKS_AT && (isOut || way.dot(toWall) > STRAIGHT)) {
-        // A hair beside the end of a face, it goes straight out of it all the same.
-        const mm = isIn ? -near.mm : near.mm;
-        add(at, near.on, (way.dot(out) > way.dot(toWall) ? out : toWall).clone(), mm, isOut || endsAt(gridsOf(solids[i]), at, out, way));
-        leastMm = Math.min(leastMm, mm);
+      if (way.dot(out) < LOOKS_AT || (!isOut && way.dot(toWall) <= STRAIGHT)) continue;
+      const mm = isIn ? -near.mm : near.mm;
+      add(at, near.on, (way.dot(out) > way.dot(toWall) ? out : toWall).clone(), mm, mm2, isOut || (edge != null && isAllBehind(aroundOf(solids[i], edge.face, edge.at), way)));
+    }
+    // An edge may come nearer where it crosses another one, and that is hardly ever a sample.
+    const isFloor: Skips | undefined = goesOff ? (part, x, y, z) => part === 1 && isUnder(new Vector3(-x, -y, -z)) : undefined;
+    for (const { from: start, to, face } of ridges[i]) {
+      if (++count % 32 === 0) yield;
+      const near = nearestOf([soupOfOne([start, to, to], face), soups[otherOf(i)]], REACH_MM, { by: shift, skips: isFloor });
+      if (!near) continue;
+      const [own, on] = [near.ends[0].sub(shift), near.ends[1]];
+      const around = [aroundOf(solids[i], face, own), aroundOf(other, near.faces[1], on)] as const;
+      const way = on.clone().sub(own).sub(shift);
+      if (near.mm > TOUCHING_MM) {
+        if (isBetween(around, way.divideScalar(near.mm))) add(own, on, way, near.mm);
+        continue;
       }
-      // An edge may come nearer farther along it, where it crosses another one. Beyond the next sample, it is for that one to find.
-      if (isOut || isIn || nextMm === 0) continue;
-      const pair = settled(gridsOf(solids[i]), gridsOf(other), shift, here, nextMm);
-      leastMm = Math.min(leastMm, pair.mm);
-      if (!pair.isThere) continue;
-      if (pair.mm > CLOSE_MM) add(pair.at, pair.on, wayOf(pair, shift), pair.mm);
-      // Only along the edge itself, `out` is still the way out.
-      else if (Math.abs(pair.at.clone().sub(at).dot(out)) <= CLOSE_MM) touch(pair);
+      const ways = waysBetween(around);
+      if (!ways.some(isUnder)) for (const through of ways) add(own, on, through, way.dot(through));
     }
   }
-  return { met, facing, leastMm };
+  return { met, facing };
 }
 
-/** Whether a part ends there, at a corner or an edge. Else its face goes on that way, and has a point that is nearer to what is in front. */
-function endsAt(own: readonly RayGrid[], at: Vector3, out: Vector3, way: Vector3): boolean {
-  const on = way.clone().addScaledVector(out, -way.dot(out)).setLength(10 * BEHIND_MM);
-  return !nearestOn(own, on.add(at), BEHIND_MM / 10);
+const cornersOf = ({ points, faces }: Solid, face: number) => [0, 1, 2].map((k) => new Vector3().fromArray(points, faces[face * 3 + k]! * 3)) as [Vector3, Vector3, Vector3];
+/** The way a face looks. */
+function lookOf(solid: Solid, face: number): Vector3 {
+  const [a, b, c] = cornersOf(solid, face);
+  return b.sub(a).cross(c.sub(a)).normalize();
 }
-
-type Settled = Two & { /** Else it is nearer still, a little farther on. */ isThere: boolean };
-/**
- * From an edge, to and fro between the two parts until each point is the nearest to the other: where two edges cross, that is
- * hardly ever a sample.
- */
-function settled(own: readonly RayGrid[], other: readonly RayGrid[], shift: Vector3, start: Two, farMm: number): Settled {
-  let now = start;
-  for (let round = 0; round < 24 && now.at.distanceTo(start.at) <= farMm; round++) {
-    const back = nearestOn(own, now.on.clone().sub(shift), now.mm + CLOSE_MM);
-    if (!back) break;
-    const stepMm = back.on.distanceTo(now.at);
-    now = { ...now, at: back.on, mm: back.mm, ...nearestOn(other, back.on.clone().add(shift), back.mm) };
-    if (stepMm < CLOSE_MM / 100) return { ...now, isThere: true };
+/** How a solid goes on from a place on it, by the faces that are there: one, both at an edge, or all that meet in a corner. */
+type Around = { /** To each of their corners, one unit long. */ rim: Vector3[]; /** About the way that they look, each by its angle there: however a corner is split into faces, it is the same. */ out: Vector3 };
+function aroundOf(solid: Solid, face: number, at: Vector3): Around {
+  const { points, faces, twins } = solid;
+  const towards = (h: number) => new Vector3().fromArray(points, faces[h]! * 3).sub(at);
+  const own = [0, 1, 2].map((k) => face * 3 + k);
+  const corner = own.find((h) => towards(h).length() < TOUCHING_MM);
+  const all = [face];
+  if (corner !== undefined) {
+    // From each to the one beside it.
+    for (let h = twins[nextOf(nextOf(corner))]!; h !== corner; h = twins[nextOf(nextOf(h))]!) all.push(Math.floor(h / 3));
+  } else {
+    const edge = own.find((h) => {
+      const [from, way] = [towards(h), towards(nextOf(h))];
+      way.sub(from);
+      return from.addScaledVector(way, -from.dot(way) / way.lengthSq()).length() < TOUCHING_MM;
+    });
+    if (edge !== undefined) all.push(Math.floor(twins[edge]! / 3));
   }
-  return { ...now, isThere: false };
+  const out = new Vector3();
+  const rim = all.flatMap((one) => {
+    const ways = [0, 1, 2].map((k) => towards(one * 3 + k)).filter((to) => to.length() >= TOUCHING_MM).map((to) => to.normalize());
+    out.addScaledVector(lookOf(solid, one), ways.reduce((sum, to, i) => sum + to.angleTo(ways[(i + 1) % ways.length]!), 0));
+    return ways;
+  });
+  return { rim, out };
+}
+/** Whether all of a solid around a place is behind the plane there that goes straight across this way. */
+const isAllBehind = ({ rim, out }: Around, way: Vector3): boolean => out.dot(way) > 0 && rim.every((to) => to.dot(way) <= HARDLY);
+/** Whether such a plane has all of the first one on its side, and all of the other in front, around a place of each. */
+const isBetween = ([own, other]: readonly [Around, Around], way: Vector3): boolean => isAllBehind(own, way) && isAllBehind(other, way.clone().negate());
+/** Where two parts touch: every such way, as far as it can be turned. */
+function waysBetween(around: readonly [Around, Around]): Vector3[] {
+  const ways: Vector3[] = [];
+  const rim = around.flatMap((one) => one.rim);
+  for (const [i, one] of rim.entries()) {
+    for (const two of rim.slice(i + 1)) {
+      const across = one.clone().cross(two);
+      if (across.length() < 0.01) continue;
+      across.normalize();
+      for (const way of [across, across.clone().negate()]) if (isBetween(around, way) && ways.every((known) => known.dot(way) < SAME_LOOK)) ways.push(way);
+    }
+  }
+  return ways;
 }
 
 /** From the middle of what holds one of them, if anything does. Null when no such place was found. */
-function* meetingsOf(solids: [Solid, Solid], samples: [Sample[], Sample[]]): Generator<void, Pick<PairReading, 'meetings' | 'isHeld' | 'goesOff' | 'facing'> | null, void> {
-  const drawn = yield* metAt(solids, samples, new Vector3());
-  const { facing } = drawn;
+function* meetingsOf(solids: [Solid, Solid], soups: [Soup, Soup], looks: Looks): Generator<void, Pick<PairReading, 'meetings' | 'by' | 'innerAt' | 'isHeld' | 'goesOff' | 'facing'> | null, void> {
+  const { met, facing } = yield* metAt(solids, looks, new Vector3());
   let goesOff: Away | null = null;
-  let middle = yield* middleOf(solids, samples, drawn, null);
+  let middle = yield* middleOf(solids, soups, looks, met, null);
   if (middle && 'gain' in middle && middle.gain < LEANS) {
     goesOff = middle;
-    middle = yield* middleOf(solids, samples, yield* metAt(solids, samples, new Vector3(), goesOff.way), goesOff.way);
+    middle = yield* middleOf(solids, soups, looks, (yield* metAt(solids, looks, new Vector3(), goesOff.way)).met, goesOff);
   }
   if (!middle) return null;
-  if ('gain' in middle) return { meetings: yield* ordered(solids, drawn.met, null), isHeld: false, goesOff: null, facing };
-  return { meetings: yield* ordered(solids, middle.met, goesOff?.way ?? null), isHeld: true, goesOff, facing };
+  if ('gain' in middle) return { ...(yield* ordered(solids, met, null)), by: new Vector3(), isHeld: false, goesOff: null, facing };
+  return { ...(yield* ordered(solids, middle.met, goesOff?.way ?? null)), by: middle.by, isHeld: true, goesOff, facing };
 }
 
-/** Moved to where it has as much room on all sides, but not along `goesOff`. Or else the way it goes off. Null when neither was found. */
-function* middleOf(solids: [Solid, Solid], samples: [Sample[], Sample[]], drawn: { met: Met[]; leastMm: number }, goesOff: Vector3 | null): Generator<void, { met: Met[] } | Away | null, void> {
+/**
+ * Moved to where it has as much room on all sides, but not along `goesOff`. Or else the way it goes off. Null when neither was
+ * found. What the points say is held against every pair of triangles each time: where it was to go, and also that nothing is in
+ * the way when it is free.
+ */
+function* middleOf(solids: [Solid, Solid], soups: [Soup, Soup], looks: Looks, drawn: Met[], goesOff: Away | null): Generator<void, { met: Met[]; by: Vector3 } | Away | null, void> {
   const by = new Vector3();
-  let now = drawn;
-  /** Where it was to go, as long as there was more room each time. */
-  let path: { to: Vector3; mm: number }[] = [];
+  let met = drawn;
+  /** What the points missed, by its two faces: they may miss it again. */
+  let missed = new Map<string, Missed>();
+  /** Where it went, with more room each time, and how much it has now. */
+  const path: { to: Vector3; mm: number }[] = [];
+  let hasMm = -Infinity;
   for (let round = 0; round < MOST_ROUNDS; round++) {
     yield;
-    const room = mostRoom(now.met, goesOff);
-    if (room === 'unknown') return null;
-    if (room === 'free') return awayFrom(now.met);
-    if (!(room.mm > path.at(-1)?.mm! + CENTERED_MM)) path = [];
+    const stops = [...met, ...missed.values()];
+    const all = mostRoom(stops, goesOff?.way);
+    const room = all === 'free' ? mostRoom([...stops, ...CAGE], goesOff?.way) : all;
+    if (typeof room === 'string') return null;
+    const step = room.by.clone().clampLength(0, REACH_MM);
+    const inWay = inWayOf({ solids, soups, by, goesOff, innerAt: () => null }, step, (share) => Math.min(...stops.map(({ way, mm }) => mm - share * way.dot(step))) - CENTERED_MM, { reachMm: all === 'free' ? REACH_MM : Infinity });
+    for (const one of inWay) missed.set(one.faces.join(' '), one);
+    if (inWay.length > 0) continue;
+    if (all === 'free') return awayFrom(stops);
+    // What was not sure on the way there is looked at again before anything is said.
+    if (room.by.length() < CENTERED_MM || room.mm < hasMm + CENTERED_MM) return { met: stops.filter(({ isUnsure }) => !isUnsure), by };
     path.push({ to: by.clone().add(room.by), mm: room.mm });
     if (path.length > SLIPS) {
       const way = path.at(-1)!.to.clone().sub(path[0]!.to);
       return { gain: (room.mm - path[0]!.mm) / way.length(), way: way.normalize() };
     }
-    // Nothing at all is nearer than that, and it would be no farther from what holds it anywhere else. What goes off leaves first what it lies on.
-    const isThere = !goesOff || room.by.length() < CENTERED_MM;
-    const { leastMm } = goesOff && isThere ? yield* metAt(solids, samples, by.clone().addScaledVector(goesOff, Math.max(0, room.mm))) : now;
-    if (isThere && leastMm > room.mm - CENTERED_MM) return { met: now.met };
-    by.add(room.by.clampLength(0, REACH_MM));
-    now = yield* metAt(solids, samples, by, goesOff);
+    // From there, something else may be the nearest, and look another way.
+    by.add(step);
+    hasMm = step.equals(room.by) ? room.mm : -Infinity;
+    met = (yield* metAt(solids, looks, by, goesOff?.way)).met;
+    missed = new Map([...missed].map(([key, one]) => [key, fromThere(solids, one, by, step)]));
   }
   return null;
 }
+/** What holds nothing within reach is free. */
+const CAGE = cageOf(REACH_MM);
+/** The same two faces, once the first part was moved by a step to `by`. */
+function fromThere(solids: [Solid, Solid], one: Missed, by: Vector3, step: Vector3): Missed {
+  const near = nearestOf([soupOfOne(cornersOf(solids[0], one.faces[0]), 0), soupOfOne(cornersOf(solids[1], one.faces[1]), 0)], Infinity, { by })!;
+  const way = near.ends[1].clone().sub(near.ends[0]);
+  // In each other, they have no other way out than the one that they had.
+  if (near.mm <= TOUCHING_MM || one.mm <= TOUCHING_MM) return { ...one, mm: one.mm - one.way.dot(step) };
+  return { ...one, way: way.divideScalar(near.mm), mm: near.mm, ends: [near.ends[0].sub(by), near.ends[1]] };
+}
 
 /** Of those that go the same way with the same part inside, only the nearest stops anything. */
-function* ordered(solids: [Solid, Solid], met: Met[], goesOff: Vector3 | null): Generator<void, Meeting[], void> {
-  if (met.length === 0) return [];
+function* ordered(solids: [Solid, Solid], met: Met[], goesOff: Vector3 | null): Generator<void, Pick<PairReading, 'innerAt'> & { meetings: Meeting[] }, void> {
+  if (met.length === 0) return { meetings: [], innerAt: () => null };
   const nearest = <T extends Met>(all: T[], keyOf: (one: T) => string): T[] => {
     const kept = new Map<string, T>();
     for (const one of all) {
@@ -529,28 +619,117 @@ function* ordered(solids: [Solid, Solid], met: Met[], goesOff: Vector3 | null): 
     }
     return [...kept.values()];
   };
-  const roughly = ({ way: { x, y, z } }: Met, fine: number) => `${Math.round(x * fine)} ${Math.round(y * fine)} ${Math.round(z * fine)}`;
+  const roughly = ({ way: { x, y, z } }: Where, fine: number) => `${Math.round(x * fine)} ${Math.round(y * fine)} ${Math.round(z * fine)}`;
   // First one for each place, as the same way may have another part inside elsewhere.
   const places = nearest(met, (one) => `${roughly(one, 20)} ${one.ends[0].toArray().map((value) => Math.round(value / 2)).join(' ')}`);
   yield;
   const out = goesOff ?? outWay(nearest(met, (one) => roughly(one, 20)));
-  const told: (Met & { inner: Inner })[] = [];
+  const asked: (Met & { inner: Inner })[] = [];
   for (const [i, one] of places.entries()) {
     if (i % 16 === 0) yield;
-    told.push({ ...one, inner: innerOf(solids, one, out) });
+    asked.push({ ...one, inner: innerOf(solids, one, out) });
   }
   yield;
-  const known = told.filter(({ inner }) => inner !== 'none');
   /** From the floor of a groove nothing looks back: it goes by what holds the part on it. */
-  const heldOnIt = ({ way }: Met): Inner => {
-    const against = new Set(known.filter((one) => one.way.dot(way) < -LOOKS_AT).map((one) => one.inner));
-    return against.size === 1 ? [...against][0]! : 'none';
+  const told = (inner: Inner, { way }: Where): Meeting['inner'] => {
+    const all = inner === 'none' ? [...new Set(asked.filter((one) => one.inner !== 'none' && one.way.dot(way) < -LOOKS_AT).map((one) => one.inner))] : [inner];
+    return all.length === 1 && typeof all[0] === 'number' ? all[0] : null;
   };
-  const meetings = told.map((one): Meeting => {
-    const inner = one.inner === 'none' ? heldOnIt(one) : one.inner;
-    return { ...one, inner: typeof inner === 'number' ? inner : null };
-  });
-  return nearest(meetings, (one) => `${one.inner} ${roughly(one, 40)}`);
+  const roles = asked.map((one): Meeting => ({ ...one, inner: told(one.inner, one) }));
+  /** As in the nearest place the same way that was asked about: at the very end of an edge, the shapes say less. */
+  const innerAt = (one: Where): Meeting['inner'] => {
+    let near: { mm: number; inner: Meeting['inner'] } | null = null;
+    for (const { way, ends, inner } of roles) {
+      const mm = ends[0].distanceTo(one.ends[0]);
+      if (mm < (near?.mm ?? REACH_MM) && way.dot(one.way) > SAME_LOOK) near = { mm, inner };
+    }
+    return near ? near.inner : told(innerOf(solids, one, out), one);
+  };
+  return { meetings: nearest(roles, (one) => `${one.inner} ${roughly(one, 40)}`), innerAt };
+}
+
+/* ——— What was missed ——— */
+
+export type Asked = {
+  /** What each way needs over the room that there must be: more or less for the one that is inside there, or for null when the shapes do not say. */
+  more: (inner: Meeting['inner'], way: Vector3) => number;
+  /** The least and the most that this can be. */
+  range: readonly [number, number];
+  /** What was farther from it than that before the step is left out. */
+  reachMm: number;
+};
+const USUAL: Asked = { more: () => 0, range: [0, 0], reachMm: Infinity };
+/** It is looked at no farther from the last place than that, which is the thinnest that a printer makes: it would come out on the other side of something. */
+const STEP_MM = 0.4;
+/** The same where the two may be in each other: what gets too deep is seen as soon as it does. */
+const DEEPER_MM = TOUCH_MM;
+
+/**
+ * All that stops the first part too soon when it goes by a step from where `meetings` are: the first that it comes to, and none
+ * when it gets there. `roomAt` says how much room there must be after so much of it.
+ */
+export function inWayOf(reading: Pick<PairReading, 'solids' | 'soups' | 'by' | 'goesOff' | 'innerAt'>, step: Vector3, roomAt: (share: number) => number, asked: Partial<Asked>): Missed[] {
+  const look = (share: number) => missedAt(reading, step.clone().multiplyScalar(share), roomAt(share), { ...USUAL, ...asked });
+  const mayBeIn = Math.min(roomAt(0), roomAt(1)) + (asked.range ?? USUAL.range)[0] < 0;
+  const steps = Math.ceil(step.length() / (mayBeIn ? DEEPER_MM : STEP_MM)) || 1;
+  for (let i = 1; i <= steps; i++) {
+    let [free, at] = [(i - 1) / steps, i / steps];
+    let missed = look(at);
+    // In something, it says nothing of how it came there: back to where the two only touch.
+    for (let time = 0; time < 10 && missed.some(({ isUnsure }) => isUnsure); time++) {
+      const between = (free + at) / 2;
+      const sooner = look(between);
+      if (sooner.length === 0) free = between;
+      else [at, missed] = [between, sooner];
+    }
+    if (missed.length > 0) return missed;
+  }
+  return [];
+}
+
+/**
+ * By every pair of triangles, and not by points, what is too near in one place, `by` from where `meetings` are.
+ *
+ * Where two solids are the nearest to each other, a plane between them has all of each on its own side around that place. What
+ * else is near is only beside such a place, and stops nothing by itself. Should it be nearer than anything may be, and no such
+ * place be found, it counts all the same: none is dropped without a word.
+ */
+function missedAt({ solids, soups, by: start, goesOff, innerAt }: Pick<PairReading, 'solids' | 'soups' | 'by' | 'goesOff' | 'innerAt'>, by: Vector3, roomMm: number, { more, range, reachMm }: Asked): Missed[] {
+  const at = start.clone().add(by);
+  // What it only lies on is no stop: it is free to leave it.
+  const isUnder = (way: Vector3) => goesOff !== null && way.dot(goesOff.way) < -LEANS;
+  const isFloor: Skips | undefined = goesOff ? (side, x, y, z) => isUnder(new Vector3(x, y, z).multiplyScalar(side === 0 ? 1 : -1)) : undefined;
+  const asDrawn = ({ way, ends: [own, on] }: Near): Where => ({ way, ends: [own.clone().sub(at), on] });
+  const stop = (near: Near, inner: Meeting['inner'], isUnsure: boolean): Missed => ({ ...asDrawn(near), mm: near.mm + near.way.dot(by), of: 0, mm2: 0, inner, faces: near.faces, isUnsure });
+  /** No plane is between what is beside the floor and the part that lies on it: the floor is as near. */
+  const isByFloor = ({ mm, ends }: Near): boolean =>
+    goesOff !== null && both.some((i) => {
+      const other = otherOf(i);
+      const sides = sidesNear(solids[other], soups![other], i === 0 ? ends[0] : ends[1].clone().sub(at), Math.max(mm, TOUCHING_MM));
+      return sides.some((side) => isUnder(side.multiplyScalar(i === 0 ? 1 : -1)));
+    });
+  const goesOnAt = ({ part, at: to }: NonNullable<Near['beside']>) => isInside(solids[part], part === 0 ? to.clone().sub(at) : to);
+  const found: Missed[] = [];
+  let unsure: Near | null = null;
+  const leastMm = roomMm + range[0] - HAIR_MM;
+  // A step before, nothing was in the other one by more than it may be, and the way through all of a part is no way out of it.
+  const deepestMm = Math.min(0, leastMm) - 2 * TOUCH_MM;
+  eachNear(soups!, at, roomMm + range[1] - HAIR_MM, (places, soonest) => {
+    if (isUnder(soonest.way) || soonest.mm + soonest.way.dot(by) > reachMm) return;
+    let isStop = false;
+    for (const near of places) {
+      if (near.mm < deepestMm || (near.beside && !goesOnAt(near.beside))) continue;
+      const place = asDrawn(near);
+      const around = both.map((i) => aroundOf(solids[i], near.faces[i], place.ends[i])) as [Around, Around];
+      if (goesOff && near.mm <= TOUCHING_MM && waysBetween(around).some(isUnder)) return;
+      if (!isBetween(around, near.way)) continue;
+      isStop = true;
+      const inner = innerAt(place);
+      if (near.mm < roomMm + more(inner, near.way) - HAIR_MM) found.push(stop(near, inner, false));
+    }
+    if (!isStop && Math.max(0, soonest.mm) < leastMm && !(soonest.mm >= unsure?.mm!) && !isByFloor(soonest)) unsure = soonest;
+  }, isFloor);
+  return found.length > 0 || !unsure ? found : [stop(unsure, null, true)];
 }
 
 type Inner = 0 | 1 | 'either' | 'none';
@@ -602,14 +781,15 @@ function sidesOf(own: Solid, other: Solid, from: Vector3, way: Vector3, aside: V
   return count;
 }
 
-/** A hair in each of the two where they meet, clear of its edges: beside the place itself when that is on one of them. */
-function solidAt(solids: [Solid, Solid], ends: [Vector3, Vector3], way: Vector3, [up, aside]: [Vector3, Vector3]): [Vector3, Vector3] | null {
-  const hairMm = 10 * BEHIND_MM;
-  for (const mm of [0, 2 * hairMm, 10 * hairMm]) {
-    for (let k = 0; k < (mm > 0 ? 8 : 1); k++) {
-      const by = up.clone().multiplyScalar(mm * Math.cos((k * Math.PI) / 4)).addScaledVector(aside, mm * Math.sin((k * Math.PI) / 4));
-      const starts = both.map((i) => ends[i].clone().add(by).addScaledVector(way, i === 0 ? -hairMm : hairMm)) as [Vector3, Vector3];
-      if (both.every((i) => !nearestOn(gridsOf(solids[i]), starts[i], hairMm / 2) && isInside(solids[i], starts[i]))) return starts;
+/** In a part, a little behind a place on it and clear of its faces: where that is an edge, a little to one side as well. */
+function solidBehind(solid: Solid, place: Vector3, back: Vector3, [up, aside]: [Vector3, Vector3]): Vector3 | null {
+  for (const mm of [10 * BEHIND_MM, 40 * BEHIND_MM, 160 * BEHIND_MM]) {
+    for (const far of [0, 0.5, 1, 2]) {
+      for (let k = 0; k < (far > 0 ? 8 : 1); k++) {
+        const angle = (k * Math.PI) / 4;
+        const at = place.clone().addScaledVector(back, mm).addScaledVector(up, far * mm * Math.cos(angle)).addScaledVector(aside, far * mm * Math.sin(angle));
+        if (!nearestOn(gridsOf(solid), at, 5 * BEHIND_MM) && isInside(solid, at)) return at;
+      }
     }
   }
   return null;
@@ -620,30 +800,26 @@ function solidAt(solids: [Solid, Solid], ends: [Vector3, Vector3], way: Vector3,
  * Each may be around the other, as with two pins in two holes. Then it is the one that has the other on more of its sides:
  * the pin, and not what is between the holes. `out` is the way it goes in and out.
  */
-function innerOf(solids: [Solid, Solid], { way, ends }: Met, out: Vector3): Inner {
+function innerOf(solids: [Solid, Solid], { way, ends }: Where, out: Vector3): Inner {
   const isOut = out.clone().cross(way).length() < 0.1;
   const aside = isOut ? beside(way) : out.clone().cross(way).normalize();
   // Where the sides lean, the other one is straight across, and not where they look.
   const across = isOut ? way.clone() : aside.clone().cross(out).normalize();
   const up = way.clone().cross(aside);
-  const starts = solidAt(solids, ends, way, [up, aside]);
-  if (!starts) return 'none';
+  const starts = both.map((i) => solidBehind(solids[i], ends[i], i === 0 ? way.clone().negate() : way, [up, aside])) as [Vector3, Vector3];
+  if (!starts[0] || !starts[1]) return 'either';
   // In the middle of where both are: at the rim of a hole nothing is beside the pin, and in a corner all of it is too near.
   for (const along of [up, aside]) {
     const [more, less] = [along, along.clone().negate()].map((to) => Math.min(...both.map((i) => goesOn(solids[i], starts[i], to)))) as [number, number];
     for (const start of starts) start.addScaledVector(along, (more - less) / 2);
   }
-  const isAround = both.map((i) => {
-    const to = i === 0 ? across : across.clone().negate();
-    return ahead(gridsOf(solids[i]), starts[i].clone().addScaledVector(to, 10 * BEHIND_MM), to) < Infinity;
-  });
+  const isAround = both.map((i) => crossedBy(solids[i], starts[i], i === 0 ? across : across.clone().negate(), FAR_MM).length > 1);
   if (isAround[0] !== isAround[1]) return isAround[0] ? 1 : 0;
-  if (!isAround[0]) return 'none';
   const sides = both.map((i) => sidesOf(solids[i], solids[otherOf(i)], starts[i], across, aside)) as [number, number];
   for (const i of both) {
     const more = sides[i] - sides[otherOf(i)];
-    // All around is in a hole, however little is missing of the other one.
-    if (more >= SIDES / 4 || (more > 0 && sides[i] === SIDES)) return i;
+    // All around is in a hole, however little is missing of the other one. With nothing that looks back, it must be on most sides.
+    if (isAround[0] ? more >= SIDES / 4 || (more > 0 && sides[i] === SIDES) : more >= SIDES / 4 && sides[i] > SIDES / 2) return i;
   }
-  return 'either';
+  return isAround[0] ? 'either' : 'none';
 }

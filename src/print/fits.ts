@@ -3,12 +3,13 @@
 import { Vector3 } from 'three';
 import type { Fit, Vec3 } from '../model/assemblySchema';
 import { mesh, mm, round, usual, type Code, type Evidence, type Mark, type Notice } from './notices';
-import { isInto, PLACE_MM, REACH_MM, type Faulty, type Meeting, type PairLook, type PairReading, type PairSide } from './pairs';
+import { inWayOf, isInto, PLACE_MM, REACH_MM, type Asked, type Faulty, type Meeting, type PairLook, type PairReading, type PairSide } from './pairs';
 import { FUSES_MM } from './pieces';
 import { DEFAULT_ERRORS, type PrinterErrors } from './profile';
 import { mostRoom, type Room, type Stop } from './room';
 import { TOUCH_MM, type Fault } from './solid';
 
+const both = [0, 1] as const;
 /** On each side, as it is drawn, for a printer that makes `DEFAULT_ERRORS`. */
 export const LIMITS_MM: Record<Exclude<Fit['kind'], 'touch'>, { from: number; aim: number; to: number }> = {
   press: { from: -0.05, aim: 0.05, to: 0.075 },
@@ -99,6 +100,8 @@ type Left = {
   /** What is drawn there, and how much more than usual it takes on this printer. */
   gapMm: number;
   moreMm: number;
+  /** Where that is, from where `meetings` are. */
+  by: Vector3;
   held: { meeting: Meeting; share: number }[];
 };
 
@@ -110,21 +113,60 @@ function errorOf(side: PairSide, which: 'outsideMm' | 'holeMm', errors: PrinterE
 }
 const USUAL_MM = DEFAULT_ERRORS.outsideMm - DEFAULT_ERRORS.holeMm;
 
-/** `wary` takes the one that needs more room where the shapes do not say which part is inside. */
-function leastLeft({ sides, meetings, isHeld, goesOff }: PairReading, errors: PrinterErrors, wary: boolean): Left | null {
+/** How much more than usual a way needs on this printer, for the one that is inside. `wary` takes the most of both where the shapes do not say which it is. */
+type More = (inner: Meeting['inner'], way: Vector3, wary: boolean) => number;
+const moreOf = (sides: [PairSide, PairSide], errors: PrinterErrors): More => {
   const takes = (inner: 0 | 1, way: Vector3) => (errorOf(sides[inner], 'outsideMm', errors, way) - errorOf(sides[1 - inner as 0 | 1], 'holeMm', errors, way) - USUAL_MM) / 2;
-  const more = meetings!.map(({ way, inner }) => (inner === null ? (wary ? Math.max : Math.min)(takes(0, way), takes(1, way)) : takes(inner, way)));
-  const stops = meetings!.map(({ way, mm: drawnMm }, i) => ({ way, mm: drawnMm - more[i]! }));
-  const room = isHeld ? mostRoom(stops, goesOff?.way) : nearestOf(stops);
+  return (inner, way, wary) => (inner === null ? (wary ? Math.max : Math.min)(takes(0, way), takes(1, way)) : takes(inner, way));
+};
+
+function leastLeft({ isHeld, goesOff }: PairReading, meetings: Meeting[], moreFor: More, wary: boolean): Left | null {
+  const more = meetings.map(({ way, inner }) => moreFor(inner, way, wary));
+  const stops = meetings.map(({ way, mm: drawnMm }, i) => ({ way, mm: drawnMm - more[i]! }));
+  const room = isHeld ? mostRoom(stops, goesOff?.way) : asDrawn(stops);
   if (typeof room === 'string') return null;
   const sum = (valueOf: (i: number) => number) => room.held.reduce((total, { stop, share }) => total + share * valueOf(stop), 0);
-  return { mm: room.mm, gapMm: sum((i) => meetings![i]!.mm), moreMm: sum((i) => more[i]!), held: room.held.map(({ stop, share }) => ({ meeting: meetings![stop]!, share })) };
+  return { mm: room.mm, by: room.by, gapMm: sum((i) => meetings[i]!.mm), moreMm: sum((i) => more[i]!), held: room.held.map(({ stop, share }) => ({ meeting: meetings[stop]!, share })) };
 }
 
 /** What nothing holds stays where it is drawn. */
-function nearestOf(stops: Stop[]): Pick<Room, 'mm' | 'held'> {
+function asDrawn(stops: Stop[]): Room {
   const stop = stops.reduce((best, { mm: own }, i) => (own < stops[best]!.mm ? i : best), 0);
-  return { mm: stops[stop]!.mm, held: [{ stop, share: 1 }] };
+  return { mm: stops[stop]!.mm, by: new Vector3(), held: [{ stop, share: 1 }] };
+}
+
+/** So many times what is left is held against the triangles. */
+const MOST_TIMES = 24;
+/** The least and the most that any way may need over what is usual. */
+function rangeOf(sides: [PairSide, PairSide], errors: PrinterErrors): [number, number] {
+  const ends = (side: PairSide, which: 'outsideMm' | 'holeMm') => (side.bought ? [0] : [DEFAULT_ERRORS[which], errors[which]]);
+  const all = both.flatMap((i) => ends(sides[i], 'outsideMm').flatMap((outsideMm) => ends(sides[1 - i as 0 | 1], 'holeMm').map((holeMm) => (outsideMm - holeMm - USUAL_MM) / 2)));
+  return [Math.min(...all), Math.max(...all)];
+}
+/**
+ * How much is left, and where: what was found proposes it, and every pair of triangles is held against it there. What is nearer
+ * than that stops them too, and was missed: then it is worked out again, until nothing is nearer. Null when that has no end, or
+ * when it goes by a place where nothing says which way the two stop each other.
+ */
+function provenLeft(reading: PairReading, errors: PrinterErrors): { most: Left; least: Left } | null {
+  const more = moreOf(reading.sides, errors);
+  const asked: Partial<Asked> = { more: (inner, way) => more(inner, way, true), range: rangeOf(reading.sides, errors) };
+  let meetings = reading.meetings!;
+  for (let time = 0; time < MOST_TIMES; time++) {
+    const least = meetings.length > 0 ? leastLeft(reading, meetings, more, true) : null;
+    if (meetings.length > 0 && !least) return null;
+    // With nothing to go by, nothing is nearer than their nearest points.
+    const by = least?.by ?? new Vector3();
+    const roomAt = (share: number) => (least ? Math.min(...meetings.map(({ way, mm: drawnMm, inner }) => drawnMm - more(inner, way, true) - share * way.dot(by))) : reading.apart!.mm + HAIR_MM);
+    const missed = inWayOf(reading, by, roomAt, asked);
+    if (missed.length === 0 && least) {
+      if (least.held.some(({ meeting }) => meeting.isUnsure)) return null;
+      const most = leastLeft(reading, meetings, more, false);
+      return most && { most, least };
+    }
+    meetings = [...meetings, ...missed];
+  }
+  return null;
 }
 
 const isUpright = (sides: [PairSide, PairSide], way: Vector3): boolean => sides.some(({ bought, up }) => !bought && Math.abs(up.dot(way)) > UPRIGHT);
@@ -145,9 +187,9 @@ export function alongOf(way: Vec3 | null): string {
   return ` along ${axis >= 0 ? 'xyz'[axis] : `(${way.join(', ')})`}`;
 }
 
-/** Says what a reading means for this printer. Takes no time: `errors` may change while one types. */
+/** Says what a reading means for this printer: in a few milliseconds, and up to half a second for two meshes of thousands of faces that are near each other all over. */
 export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'atM' | 'printedInPlace'>, errors: PrinterErrors, layerMm: number): FitAnswer {
-  const { sides, faults, overlap, apart, meetings, isHeld } = reading;
+  const { sides, faults, overlap, apart, anywhere, meetings, isHeld } = reading;
   const loose = looseOf(reading);
   const [a, b] = sides;
   const { kind } = fit;
@@ -174,11 +216,11 @@ export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'a
     };
   }
   // What is in the other by so little that it is left alone is no farther from it than what touches it.
-  const fuses = fit.printedInPlace && apart && apart.mm < FUSES_MM - HAIR_MM
-    ? notice('may-fuse', 'warn', apart.ends, {
-        message: `${names[0]} and ${names[1]} are printed in place, and ${round(apart.mm) > 0 ? `${mm(apart.mm)} apart where they are the nearest` : 'touch each other'}: they may come out as one.`,
+  const fuses = anywhere && anywhere.mm < FUSES_MM - HAIR_MM
+    ? notice('may-fuse', 'warn', anywhere.ends, {
+        message: `${names[0]} and ${names[1]} are printed in place, and ${round(anywhere.mm) > 0 ? `${mm(anywhere.mm)} apart where they are the nearest` : 'touch each other'}: they may come out as one.`,
         fix: `Leave ${FUSES_MM} mm between them all around.`,
-      }, [mesh('Apart', apart.mm), usual('Stays apart from', FUSES_MM)])
+      }, [mesh('Apart', anywhere.mm), usual('Stays apart from', FUSES_MM)])
     : null;
   if (kind === 'touch') {
     if (apart && apart.mm <= TOUCH_MM) return { ...base, answer: 'good', gapMm: round(apart.mm, 3), atMm: vec(apart.ends[0]), fuses };
@@ -191,7 +233,7 @@ export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'a
         : notice('out-of-reach', 'error', null, { message: `${names[0]} and ${names[1]} should touch, but one of them is not within ${PLACE_MM} mm of the place that was given.`, fix: 'Look at `atM` of this fit, in meters in the assembled model, and at where the parts are.' }, []),
     };
   }
-  if (meetings?.length === 0) {
+  if (meetings?.length === 0 && !(apart && apart.mm < REACH_MM)) {
     return {
       ...base, answer: 'out-of-reach', atMm: apart && vec(apart.ends[0]), fuses,
       notice: notice('out-of-reach', 'error', apart?.ends ?? null, {
@@ -204,8 +246,9 @@ export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'a
   const limits = LIMITS_MM[kind];
   const nearby = fit.atM ? ` within ${PLACE_MM} mm of the place that was given` : '';
   const answerOf = ({ mm: left }: Left) => (left < limits.from - HAIR_MM ? 'too-tight' : left > limits.to + HAIR_MM ? 'too-loose' : 'good');
-  const [most, least] = meetings ? [leastLeft(reading, errors, false), leastLeft(reading, errors, true)] : [null, null];
-  if (!most || !least) return { ...base, fuses, ...unchecked('no place was found where one is as far from the other on all sides', 'Cut a test piece out of both, and try it.', apart?.ends) };
+  const left = meetings && provenLeft(reading, errors);
+  if (!left) return { ...base, fuses, ...unchecked('no place was found where one is as far from the other on all sides', 'Cut a test piece out of both, and try it.', apart?.ends) };
+  const { most, least } = left;
   const { gapMm, moreMm, held } = least;
   const { meeting } = held.reduce((one, other) => (other.share > one.share ? other : one));
   const way = lineOf(held);
@@ -259,7 +302,6 @@ export function judgeFit(reading: PairReading, fit: Pick<Fit, 'id' | 'kind' | 'a
   };
 }
 
-const both = [0, 1] as const;
 /** These go in by force, and stay. */
 const STAYS: readonly Fit['kind'][] = ['press', 'snug'];
 

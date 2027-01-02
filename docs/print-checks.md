@@ -36,7 +36,7 @@ The first four of these say that nobody knows what is inside of the mesh. Nothin
 
 | Code | What is read | Limit |
 | --- | --- | --- |
-| `double-faces` | Faces that are there again, with the same corners, or a body that is there twice. Each edge of a body has exactly two faces. Two bodies may share an edge, as boxes that stand on each other do. | `error` for one face: what is between may be solid to one slicer, and empty to another. |
+| `double-faces` | Faces that are there again, with the same corners, or a body that is there twice, however its skin is split into triangles. Each edge of a body has exactly two faces. Two bodies may share an edge, as boxes that stand on each other do. | `error` for one face: what is between may be solid to one slicer, and empty to another. |
 | `open-mesh` | Edges without a face on each side, looking the same way. Points less than 0.001 mm apart are one. | `error` for one edge: a mesh that is open has no inside. |
 | `inside-out` | The volume, with the sign its faces give it. And whether there is something solid behind its faces: where a body goes across itself, a piece of it may be inside out. | `error` under 0, and from 4 mm² of such faces on. |
 | `no-volume` | The volume. | `error` under 1 mm³. |
@@ -79,23 +79,28 @@ The answer is `overlap`, `too-tight`, `good`, `too-loose`, `out-of-reach` or `un
 
 **`good` has to be earned.** It means all three of these, and whenever one is missing the answer is `unchecked`, with the reason:
 
-1. No material is in both parts. Workshop looks behind their faces too, as two solids in the same place have all of their faces against each other. Up to 0.05 mm deep is left alone.
+1. No material is in both parts. Workshop looks behind their faces too, as two solids in the same place have all of their faces against each other. Up to 0.05 mm deep is left alone: that is how far one would have to go to be out of the other there.
 2. All that stops one part against the other, every way around, was judged by what that way needs.
 3. Nothing kept it from being measured: both meshes have an inside, and where it matters their shapes say which of the two goes around the other.
 
-It does not hang on which part is named first, nor on how the model is turned or where it stands. Only the places that are looked at are not quite the same once it is turned, and with them the gap, by about 0.01 mm: one that is right at a limit may fall on either side of it, or come out as `unchecked`.
+**Two steps say it, and the second one does not trust the first.** Points on both meshes look for the place where a part has the most room, and for what stops it there. Then every pair of triangles that is near enough to matter is measured in that place, by formula: from corner to face and from edge to edge. This step knows nothing of the points. What is nearer than it may be was missed: it is added, and the place is looked for again. `good` is only said once nothing is. When that has no end, or when it goes by a place where no plane fits between the two to say which way they stop each other, the answer is `unchecked`.
+
+What that proves is about the two meshes, in the place where they are judged, and nothing more: see [what it does not see](#what-it-does-not-see).
+
+It does not hang on which part is named first, on how the model is turned or where it stands, nor on how a shape is split into triangles. Only the last digit of a gap may change with that, by 0.001 mm or so: one that is right at a limit may fall on either side of it.
 
 **How the gap is read**
 
-- As the model is assembled, from every corner of both meshes, along their edges, and from points all over their faces, to the nearest place of the other part, up to 3 mm away. Two places only stop each other where each of them is the nearest to the other. Where one part is held between sides of the other, the gap is what is left on each side once it is in the middle, so it does not matter on which side it rests.
+- As the model is assembled, and up to 3 mm from one part to the other. Two places only stop each other where a plane fits between them, with all that is around each of them on its own side. Where one part is held between sides of the other, the gap is what is left on each side once it is in the middle, so it does not matter on which side it rests.
+- A point in a pit has no face straight in front of it: its gap is the one straight out of the sides of the pit, and as much less than nothing when it is too long.
 - Each way is judged by itself, with what was measured on the printer for that way, and the one with the least left counts. The answer names it. A gap along the height of the print comes out in steps of one layer, and the coupon says nothing of it: this is said also when the answer is `good`.
-- What goes in has the error of an outside, and what is around it the error of a hole. Which is which is read on the shapes: what is around has two sides that look at each other, with the other part between them. Where each is around the other, as with two pins in two holes, the one that has the other on more of its sides goes in. When the shapes do not say, and the answer would not be the same, it is `unchecked`. This only happens with a part that is bought, or with two parts that are not printed the same way up.
+- What goes in has the error of an outside, and what is around it the error of a hole. Which is which is read on the shapes: what is around has two sides that look at each other, with the other part between them. Where each is around the other, as with two pins in two holes, or where nothing looks back, the one that has the other on more of its sides goes in: of 16 ways around the middle of each, by 4 at least, or by 1 when it has the other all around. That margin is a rule of thumb. When the shapes do not say, and the answer would not be the same, it is `unchecked`. This only happens with a part that is bought, or with two parts that are not printed the same way up.
 - Between sides that lean, as in a funnel, a part is free to go one way. Across it, the gap is measured from the middle all the same, and along it where the part is drawn. What it only lies on does not count. From 30° on, a side that leans is no side any more.
 - Without sides to hold it, as with two faces, the gap is the nearest one, as it is drawn.
 - The answer says so in both cases, and a `press` or a `snug` fit is then `unchecked`: nothing keeps it there. Sides that lean by less than 6° do.
 - `overlap` and `out-of-reach` are an `error` on any printer. Parts that are to go into each other, with nothing of one within 3 mm of the other, are `out-of-reach` too. `too-tight` and `too-loose` are a `warn`: they depend on the gaps above, which are `default`.
-- `atM` is for two parts that meet in several places: only what is within 10 mm of it counts for the answer. That they are in each other somewhere else is still told.
-- `"printedInPlace": true` is for parts that leave the plate already assembled: under 0.35 mm, they may come out as one (`may-fuse`, `warn`), also when they touch or are in each other by no more than what is left alone. So may two bodies of one mesh that are 0.05 to 0.35 mm apart.
+- `atM` is for two parts that meet in several places: only what is within 10 mm of it counts for the answer. That they are in each other somewhere else is still told, and so is that they may come out as one.
+- `"printedInPlace": true` is for parts that leave the plate already assembled: under 0.35 mm anywhere, they may come out as one (`may-fuse`, `warn`), also when they touch or are in each other by no more than what is left alone. So may two bodies of one mesh that are 0.05 to 0.35 mm apart.
 
 **Without a fit**
 
@@ -116,10 +121,11 @@ What is bought, in the group `hardware`, has the size of its mesh: no correction
 
 ## A test piece
 
-Print the clip before the whole box. `Test piece` cuts a cube out of a part, around the place you touch, or out of both parts of a fit. It is one closed body, the one you touched: what else the cube cuts off is left out, and Workshop says so. It lies on the plate the way the whole part does, so that its layers run the same way, and it says about how much it weighs. Each edge of it has exactly two faces. When it is not closed like that, or would stand on less than 5 mm², there is no file, and Workshop says why. Each part has a file name of its own, also when two ids only differ by a capital.
+Print the clip before the whole box. `Test piece` cuts a cube out of a part, around the place you touch, or out of both parts of a fit. It is one closed body, the one you touched: what else the cube cuts off is left out, and Workshop says so. It lies on the plate the way the whole part does, so that its layers run the same way, and it says about how much it weighs. Each edge of it has exactly two faces. When it is not closed like that, when two bodies are in the same place in it, or when it would stand on less than 5 mm², there is no file, and Workshop says why. Each part has a file name of its own, also when two ids only differ by a capital.
 
 ## What it does not see
 
+- The shape that a mesh stands for: a round part is measured by its flats, and a coarse mesh has other gaps than the part that was drawn.
 - How strong a part is, and how well its layers hold together.
 - What your slicer does: walls, infill, speed, heat, supports and the marks they leave.
 - The first layer that spreads, a part that shrinks or bends as it cools, a wet filament.

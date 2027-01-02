@@ -1,10 +1,11 @@
 // @vitest-environment node
 /** What is found between two parts is only proposed: that nothing is nearer is worked out by itself, from every pair of triangles. */
+import { Vector3, type BufferGeometry } from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { judgeFit, type FitAnswer } from '../fits';
-import { readPair, type PairReading } from '../pairs';
+import { inWayOf, readPair, type Meeting, type PairReading, type PairSide } from '../pairs';
 import { chanceOf, draw, FAMILY_NAMES, type Drawn } from './randomPairs';
-import { done } from './shapes';
+import { box, cutThrough, done } from './shapes';
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -34,5 +35,16 @@ describe('pairs drawn by chance', () => {
       // By chance half of it, and then all of it.
       for (const left of [reading.meetings.filter(() => chance() < 0.5), []]) expect([n, one.text, say({ ...reading, meetings: left }, one).answer]).not.toEqual([n, one.text, 'good']);
     }
+  });
+});
+
+describe('what is held against every triangle', () => {
+  const side = (id: string, mesh: BufferGeometry): PairSide => ({ part: { id, name: id }, mesh, bought: false, up: new Vector3(0, 0, 1) });
+  const reading = done(readPair(side('pin', box(10, 10, 20, [-5, -5, -10])), side('plate', cutThrough([[-12, -12], [12, -12], [12, 12], [-12, 12]], [[[-5, -5], [5, -5], [5, 5], [-5, 5]]], 8, -4)), { kind: 'press' }));
+  const inWay = (mm: number, roomMm: number): Meeting[] => inWayOf(reading, new Vector3(0, mm, 0), () => roomMm, {});
+
+  it('is found however deep it is, also where the two may be in each other a little', () => {
+    expect(inWay(0.02, -0.03)).toEqual([]);
+    for (const mm of [0.05, 0.12, 0.3, 1.5]) expect([mm, inWay(mm, -0.03)]).toEqual([mm, expect.arrayContaining([expect.objectContaining({ mm: expect.closeTo(0, 3), way: expect.objectContaining({ y: expect.closeTo(1, 3) }) })])]);
   });
 });
