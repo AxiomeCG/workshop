@@ -80,7 +80,7 @@ describe('two parts of many triangles', () => {
         }
       }
       let found = 0;
-      eachNear(soups, by, 0.9, () => void found++);
+      done(eachNear(soups, by, 0.9, () => void found++));
       expect(count).toBeGreaterThan(100);
       expect([found, nearestOf(soups, Infinity, { by })!.mm]).toEqual([count, nearest]);
     }

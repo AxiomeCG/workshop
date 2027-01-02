@@ -85,7 +85,7 @@ function inBall(polygon: Vector3[], { at, mm }: { at: Vector3; mm: number }): Ve
   return left;
 }
 /** What is left of a polygon that goes no farther than that along a way. */
-export const cutOff = (polygon: Vector3[], way: Vector3, mostMm: number): Vector3[] =>
+const cutOff = (polygon: Vector3[], way: Vector3, mostMm: number): Vector3[] =>
   polygon.flatMap((from, i) => {
     const to = polygon[(i + 1) % polygon.length]!;
     const [over, next] = [from.dot(way) - mostMm, to.dot(way) - mostMm];
@@ -154,11 +154,13 @@ function apart2(a: Soup, i: number, b: Soup, j: number, x: number, y: number, z:
   const dz = Math.max(0, other[j * 6 + 2]! - own[i * 6 + 5]! - z, own[i * 6 + 2]! + z - other[j * 6 + 5]!);
   return dx * dx + dy * dy + dz * dz;
 }
-/** Every two triangles whose boxes are nearer than `visit` still asks for, the nearest boxes first. The first part is moved by `by`. */
-function eachPair(a: Soup, b: Soup, { x, y, z }: Vector3, withinMm: number, visit: (i: number, j: number) => number): void {
+/** The two boxes that are still to be looked at, and how far apart they are, times itself: first those around all of each. */
+const allOf = (a: Soup, b: Soup, { x, y, z }: Vector3): number[] => [0, 0, apart2(a, 0, b, 0, x, y, z)];
+/** Every two triangles whose boxes are nearer than `visit` still asks for, the nearest boxes first. The first part is moved by `by`. With `waiting`, it goes on from there, and by no more than so many steps. */
+function eachPair(a: Soup, b: Soup, by: Vector3, withinMm: number, visit: (i: number, j: number) => number, waiting = allOf(a, b, by), steps = Infinity): void {
+  const { x, y, z } = by;
   let most2 = withinMm * withinMm;
-  const waiting = [0, 0, apart2(a, 0, b, 0, x, y, z)];
-  while (waiting.length > 0) {
+  for (let step = 0; step < steps && waiting.length > 0; step++) {
     const far2 = waiting.pop()!;
     const j = waiting.pop()!;
     const i = waiting.pop()!;
@@ -338,9 +340,9 @@ const isGap = (mm: number): boolean => mm > TINY && ahead((off[0]! - on[0]!) / m
  * Every two triangles that are nearer than that, the first part moved by `by`: where one may stop the other, and how they come
  * apart the soonest. None is left out but those that `skips` names.
  */
-export function eachNear([a, b]: readonly [Soup, Soup], by: Vector3, withinMm: number, visit: (places: Near[], soonest: Near) => void, skips?: Skips): void {
+export function* eachNear([a, b]: readonly [Soup, Soup], by: Vector3, withinMm: number, visit: (places: Near[], soonest: Near) => void, skips?: Skips): Generator<void, void, void> {
   const mostMm = Math.max(TOUCHING_MM, withinMm);
-  eachPair(a, b, by, mostMm, (i, j) => {
+  const look = (i: number, j: number): number => {
     if (isOut(a, i, 0, skips) || isOut(b, j, 1, skips)) return mostMm;
     load(a, i, by, b, j);
     if (areFar(a, i, b, j, mostMm)) return mostMm;
@@ -353,7 +355,8 @@ export function eachNear([a, b]: readonly [Soup, Soup], by: Vector3, withinMm: n
       visit([near], near);
     }
     return mostMm;
-  });
+  };
+  for (const waiting = allOf(a, b, by); waiting.length > 0; yield) eachPair(a, b, by, mostMm, look, waiting, AT_ONCE);
 }
 
 /** The nearest points of two parts, and the faces that they are on. */

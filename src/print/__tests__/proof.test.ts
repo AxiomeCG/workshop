@@ -41,7 +41,7 @@ describe('pairs drawn by chance', () => {
 describe('what is held against every triangle', () => {
   const side = (id: string, mesh: BufferGeometry): PairSide => ({ part: { id, name: id }, mesh, bought: false, up: new Vector3(0, 0, 1) });
   const reading = done(readPair(side('pin', box(10, 10, 20, [-5, -5, -10])), side('plate', cutThrough([[-12, -12], [12, -12], [12, 12], [-12, 12]], [[[-5, -5], [5, -5], [5, 5], [-5, 5]]], 8, -4)), { kind: 'press' }));
-  const inWay = (mm: number, roomMm: number): Meeting[] => inWayOf(reading, new Vector3(0, mm, 0), () => roomMm, {});
+  const inWay = (mm: number, roomMm: number): Meeting[] => done(inWayOf(reading, new Vector3(0, mm, 0), () => roomMm, {}));
 
   it('is found however deep it is, also where the two may be in each other a little', () => {
     expect(inWay(0.02, -0.03)).toEqual([]);

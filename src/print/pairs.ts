@@ -5,7 +5,7 @@
 
 import { Box3, Vector3, type BufferGeometry } from 'three';
 import type { Fit } from '../model/assemblySchema';
-import type { RayGrid } from '../model/rayGrid';
+import { atOnce, type RayGrid } from '../model/rayGrid';
 import type { PartName } from './partChecks';
 import { awayFrom, cageOf, mostRoom, type Away, type Stop } from './room';
 import { crossedBy, faultOf, gridsOf, isInside, nextOf, prepare, solidOf, TOUCH_MM, type Fault, type Solid } from './solid';
@@ -122,7 +122,9 @@ export function* readPair(a: PairSide, b: PairSide, { kind, atM, printedInPlace 
   const rooms = yield* roomsOf(solids, place, REACH_MM);
   const samples: Looks['samples'] = [yield* samplesIn(solids[0], rooms[0], place), yield* samplesIn(solids[1], rooms[1], place)];
   reading.soups = [yield* soupOf(solids[0], place), yield* soupOf(solids[1], place)];
-  reading.overlap = yield* overlapOf(solids, reading.soups, samples, place);
+  reading.overlap = yield* overlapOf(solids, samples, place);
+  // An edge in an edge is deeper than it is thick what both have.
+  for (const { mm, ends } of yield* missedAt(reading, new Vector3(), -TOUCH_MM, USUAL)) if (-mm > (reading.overlap?.mm ?? 0)) reading.overlap = { mm: -mm, at: ends[0] };
   reading.apart = reading.overlap ? { mm: 0, ends: [reading.overlap.at, reading.overlap.at] } : nearestOf(reading.soups, Infinity);
   if (printedInPlace) reading.anywhere = place ? nearestOf([yield* soupOf(solids[0]), yield* soupOf(solids[1])], Infinity) : reading.apart;
   // A press fit is drawn a hair too large: how much is said by the gap.
@@ -148,7 +150,7 @@ export function* lookAtPair(a: PairSide, b: PairSide, withinMm: number): Generat
   }
   for (const solid of solids) yield* prepare(solid);
   const rooms = yield* roomsOf(solids, null, withinMm);
-  const overlap = yield* overlapOf(solids, [yield* soupOf(solids[0]), yield* soupOf(solids[1])], [yield* samplesIn(solids[0], rooms[0], null), yield* samplesIn(solids[1], rooms[1], null)], null);
+  const overlap = yield* overlapOf(solids, [yield* samplesIn(solids[0], rooms[0], null), yield* samplesIn(solids[1], rooms[1], null)], null);
   return { ...look, overlap, near: overlap ? !isInto(overlap) : yield* areNear(solids, withinMm) };
 }
 
@@ -360,12 +362,12 @@ function ballIn(solids: [Solid, Solid], from: Vector3, leastMm: number): { mm: n
  * in the same place have no face in each other, and everything in both.
  *
  * What is in both has corners. Each of them is a corner of a part, or a place where an edge of one goes through a face of the
- * other: all of these are looked at. An edge in an edge is deeper than that is thick: then every pair of triangles is asked.
+ * other: all of these are looked at.
  */
-function* overlapOf(solids: [Solid, Solid], soups: [Soup, Soup], samples: [Sample[], Sample[]], place: Place): Generator<void, PairReading['overlap'], void> {
+function* overlapOf(solids: [Solid, Solid], samples: [Sample[], Sample[]], place: Place): Generator<void, PairReading['overlap'], void> {
   let deepest: PairReading['overlap'] = null;
   let looks = 0;
-  const whole = [yield* soupOf(solids[0]), yield* soupOf(solids[1])] as const;
+  const soups = [yield* soupOf(solids[0]), yield* soupOf(solids[1])] as const;
   const look = (i: 0 | 1, at: Vector3, behind: Vector3 | null) => {
     const other = otherOf(i);
     const { mm, on } = nearestOn(gridsOf(solids[other]), at, Infinity)!;
@@ -373,7 +375,7 @@ function* overlapOf(solids: [Solid, Solid], soups: [Soup, Soup], samples: [Sampl
     if (mm > TOUCHING_MM && mm > (deepest?.mm ?? 0) && isInside(solids[other], at)) {
       const way = at.clone().sub(on);
       // In the corner of a hole, its sides say how deep it is, and not its edge. The far side of a plate that a pin is nearly through says nothing.
-      const sides = sidesNear(solids[other], whole[other], at, mm).filter((side) => !behind || side.dot(at.clone().sub(behind)) >= LOOKS_AT * BEHIND_MM);
+      const sides = sidesNear(solids[other], soups[other], at, mm).filter((side) => !behind || side.dot(at.clone().sub(behind)) >= LOOKS_AT * BEHIND_MM);
       const deepMm = Math.max(0, ...sides.map((side) => side.dot(way)));
       if (deepMm > (deepest?.mm ?? 0)) deepest = { mm: deepMm, at };
     }
@@ -393,14 +395,13 @@ function* overlapOf(solids: [Solid, Solid], soups: [Soup, Soup], samples: [Sampl
       yield;
     }
   }
-  const asDrawn = { solids, soups, by: new Vector3(), goesOff: null, innerAt: () => null };
-  return missedAt(asDrawn, new Vector3(), -TOUCH_MM, USUAL).reduce<PairReading['overlap']>((most, { mm, ends }) => (-mm > (most?.mm ?? 0) ? { mm: -mm, at: ends[0] } : most), deepest);
+  return deepest;
 }
 
 /** Straight into a part from each face of it that is no farther from a point than that: in an inner corner, there are several. */
 function sidesNear(solid: Solid, soup: Soup, at: Vector3, mm: number): Vector3[] {
   const sides: Vector3[] = [];
-  eachNear([soupOfOne([at, at, at], 0), soup], new Vector3(), mm + HAIR_MM, (_, { faces }) => void sides.push(lookOf(solid, faces[1]).negate()));
+  atOnce(eachNear([soupOfOne([at, at, at], 0), soup], new Vector3(), mm + HAIR_MM, (_, { faces }) => void sides.push(lookOf(solid, faces[1]).negate())));
   return sides;
 }
 
@@ -578,7 +579,7 @@ function* middleOf(solids: [Solid, Solid], soups: [Soup, Soup], looks: Looks, dr
     const room = all === 'free' ? mostRoom([...stops, ...CAGE], goesOff?.way) : all;
     if (typeof room === 'string') return null;
     const step = room.by.clone().clampLength(0, REACH_MM);
-    const inWay = inWayOf({ solids, soups, by, goesOff, innerAt: () => null }, step, (share) => Math.min(...stops.map(({ way, mm }) => mm - share * way.dot(step))) - CENTERED_MM, { reachMm: all === 'free' ? REACH_MM : Infinity });
+    const inWay = yield* inWayOf({ solids, soups, by, goesOff, innerAt: () => null }, step, (share) => Math.min(...stops.map(({ way, mm }) => mm - share * way.dot(step))) - CENTERED_MM, { reachMm: all === 'free' ? REACH_MM : Infinity });
     for (const one of inWay) missed.set(one.faces.join(' '), one);
     if (inWay.length > 0) continue;
     if (all === 'free') return awayFrom(stops);
@@ -668,17 +669,17 @@ const DEEPER_MM = TOUCH_MM;
  * All that stops the first part too soon when it goes by a step from where `meetings` are: the first that it comes to, and none
  * when it gets there. `roomAt` says how much room there must be after so much of it.
  */
-export function inWayOf(reading: Pick<PairReading, 'solids' | 'soups' | 'by' | 'goesOff' | 'innerAt'>, step: Vector3, roomAt: (share: number) => number, asked: Partial<Asked>): Missed[] {
+export function* inWayOf(reading: Pick<PairReading, 'solids' | 'soups' | 'by' | 'goesOff' | 'innerAt'>, step: Vector3, roomAt: (share: number) => number, asked: Partial<Asked>): Generator<void, Missed[], void> {
   const look = (share: number) => missedAt(reading, step.clone().multiplyScalar(share), roomAt(share), { ...USUAL, ...asked });
   const mayBeIn = Math.min(roomAt(0), roomAt(1)) + (asked.range ?? USUAL.range)[0] < 0;
   const steps = Math.ceil(step.length() / (mayBeIn ? DEEPER_MM : STEP_MM)) || 1;
   for (let i = 1; i <= steps; i++) {
     let [free, at] = [(i - 1) / steps, i / steps];
-    let missed = look(at);
+    let missed = yield* look(at);
     // In something, it says nothing of how it came there: back to where the two only touch.
     for (let time = 0; time < 10 && missed.some(({ isUnsure }) => isUnsure); time++) {
       const between = (free + at) / 2;
-      const sooner = look(between);
+      const sooner = yield* look(between);
       if (sooner.length === 0) free = between;
       else [at, missed] = [between, sooner];
     }
@@ -694,7 +695,7 @@ export function inWayOf(reading: Pick<PairReading, 'solids' | 'soups' | 'by' | '
  * else is near is only beside such a place, and stops nothing by itself. Should it be nearer than anything may be, and no such
  * place be found, it counts all the same: none is dropped without a word.
  */
-function missedAt({ solids, soups, by: start, goesOff, innerAt }: Pick<PairReading, 'solids' | 'soups' | 'by' | 'goesOff' | 'innerAt'>, by: Vector3, roomMm: number, { more, range, reachMm }: Asked): Missed[] {
+function* missedAt({ solids, soups, by: start, goesOff, innerAt }: Pick<PairReading, 'solids' | 'soups' | 'by' | 'goesOff' | 'innerAt'>, by: Vector3, roomMm: number, { more, range, reachMm }: Asked): Generator<void, Missed[], void> {
   const at = start.clone().add(by);
   // What it only lies on is no stop: it is free to leave it.
   const isUnder = (way: Vector3) => goesOff !== null && way.dot(goesOff.way) < -LEANS;
@@ -714,7 +715,7 @@ function missedAt({ solids, soups, by: start, goesOff, innerAt }: Pick<PairReadi
   const leastMm = roomMm + range[0] - HAIR_MM;
   // A step before, nothing was in the other one by more than it may be, and the way through all of a part is no way out of it.
   const deepestMm = Math.min(0, leastMm) - 2 * TOUCH_MM;
-  eachNear(soups!, at, roomMm + range[1] - HAIR_MM, (places, soonest) => {
+  yield* eachNear(soups!, at, roomMm + range[1] - HAIR_MM, (places, soonest) => {
     if (isUnder(soonest.way) || soonest.mm + soonest.way.dot(by) > reachMm) return;
     let isStop = false;
     for (const near of places) {

@@ -2,6 +2,7 @@
 
 import { Vector3 } from 'three';
 import type { Fit, Vec3 } from '../model/assemblySchema';
+import { atOnce } from '../model/rayGrid';
 import { mesh, mm, round, usual, type Code, type Evidence, type Mark, type Notice } from './notices';
 import { inWayOf, isInto, PLACE_MM, REACH_MM, type Asked, type Faulty, type Meeting, type PairLook, type PairReading, type PairSide } from './pairs';
 import { FUSES_MM } from './pieces';
@@ -158,7 +159,7 @@ function provenLeft(reading: PairReading, errors: PrinterErrors): { most: Left; 
     // With nothing to go by, nothing is nearer than their nearest points.
     const by = least?.by ?? new Vector3();
     const roomAt = (share: number) => (least ? Math.min(...meetings.map(({ way, mm: drawnMm, inner }) => drawnMm - more(inner, way, true) - share * way.dot(by))) : reading.apart!.mm + HAIR_MM);
-    const missed = inWayOf(reading, by, roomAt, asked);
+    const missed = atOnce(inWayOf(reading, by, roomAt, asked));
     if (missed.length === 0 && least) {
       if (least.held.some(({ meeting }) => meeting.isUnsure)) return null;
       const most = leastLeft(reading, meetings, more, false);
