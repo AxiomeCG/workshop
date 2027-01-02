@@ -729,7 +729,12 @@ function* missedAt({ solids, soups, by: start, goesOff, innerAt }: Pick<PairRead
       const sides = sidesNear(solids[other], soups![other], i === 0 ? ends[0] : ends[1].clone().sub(at), Math.max(mm, TOUCHING_MM));
       return sides.some((side) => isUnder(side.multiplyScalar(i === 0 ? 1 : -1)));
     });
-  const goesOnAt = ({ part, at: to }: NonNullable<Near['beside']>) => isInside(solids[part], part === 0 ? to.clone().sub(at) : to);
+  /** All the way from there to what is past it. */
+  const goesOnAt = ({ beside, ends }: Near) => {
+    const { part, at: from } = beside!;
+    const to = from.clone().add(ends[part === 0 ? 1 : 0]).sub(ends[part]);
+    return [from, to].every((one) => isInside(solids[part], part === 0 ? one.clone().sub(at) : one));
+  };
   /** Where one body of a part ends, another one may go on: then it is no end of the part. */
   const isEnd = ({ way, mm, beside }: Near, { ends }: Where) =>
     mm > TOUCHING_MM || beside !== undefined || both.every((i) => solids[i].bodies.length < 2 || isFree(solids[i], soups![i], ends[i], i === 0 ? way : way.clone().negate()));
@@ -748,7 +753,7 @@ function* missedAt({ solids, soups, by: start, goesOff, innerAt }: Pick<PairRead
       const place = asDrawn(near);
       const around = both.map((i) => aroundOf(solids[i], near.faces[i], place.ends[i])) as [Around, Around];
       if (goesOff && near.mm <= TOUCHING_MM && waysBetween(around).some(isUnder)) return;
-      if (!isBetween(around, near.way) || (near.beside && !goesOnAt(near.beside)) || !isEnd(near, place)) continue;
+      if (!isBetween(around, near.way) || (near.beside && !goesOnAt(near)) || !isEnd(near, place)) continue;
       isStop = true;
       const inner = innerAt(place);
       if (near.mm < roomMm + more(inner, near.way) - HAIR_MM) found.push(stop(near, inner, false));
