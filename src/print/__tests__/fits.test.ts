@@ -167,6 +167,17 @@ describe('parts that have to touch', () => {
     // A place where there is nothing of one of them.
     expect(ask('touch', bar, bracket, { atM: [0.04, 0.06, 0.005] })).toMatchObject({ answer: 'out-of-reach', gapMm: null });
   });
+
+  it('counts how far an edge is in an edge, and not how thick it is what both have', () => {
+    const lying = (turnDeg: number, y: number) => box(10, 10, 40, [-5, -5, -20]).rotateZ(Math.PI / 4).rotateY((turnDeg * Math.PI) / 180).translate(0, y / 1000, 0);
+    for (const turnDeg of [90, 35, 12]) {
+      for (const inMm of [0.03, 0.06, 0.08, 0.14, 0.4]) {
+        const answer = ask('touch', side('under', lying(0, 0)), side('over', lying(turnDeg, 10 * Math.SQRT2 - inMm)));
+        expect([turnDeg, inMm, answer]).toEqual([turnDeg, inMm, expect.objectContaining({ answer: inMm > 0.05 ? 'overlap' : 'good' })]);
+        if (inMm > 0.05 && inMm < 0.15) expect([turnDeg, inMm, answer.overlapMm]).toEqual([turnDeg, inMm, expect.closeTo(inMm, 2)]);
+      }
+    }
+  });
 });
 
 describe('another printer', () => {
@@ -282,9 +293,8 @@ describe('solids in the same place', () => {
     const low = box(10, 10, 80, [-5, -5, -40]).applyQuaternion(turned(new Vector3(0, 0, 1))).translate(0, -0.005 * Math.SQRT2, 0);
     const crossing = (deep: number) => [side('low', low), side('high', box(80, 10, 10, [-40, -5, -5]).applyQuaternion(turned(new Vector3(1, 0, 0))).translate(0.00331, 0.005 * Math.SQRT2 - deep / 1000, 0.00173))] as const;
     expect(answers('touch', ...crossing(0))).toBe('good');
-    // Under the ridge by 0.12 mm, and so 0.12 sin 45° from both of its sides.
-    expect(ask('touch', ...crossing(0.12))).toMatchObject({ answer: 'overlap' });
-    expect(ask('touch', ...crossing(0.12)).overlapMm).toBeCloseTo(0.12 * Math.SQRT1_2, 2);
+    // As far as one has to go up to be out of the other, though what both have is no thicker than 0.12 sin 45°.
+    expect(ask('touch', ...crossing(0.12))).toMatchObject({ answer: 'overlap', overlapMm: expect.closeTo(0.12, 3) });
     expect(ask('touch', ...crossing(-0.3)).gapMm).toBeCloseTo(0.3, 2);
   });
 });
@@ -426,11 +436,11 @@ describe('a part that is held in several ways', () => {
 
 describe('a part between sides that lean', () => {
   /** Two walls that lean, each so far away: the part is drawn so far beside the middle. */
-  const wedge = (leanDeg: number, gap: number, aside: number, floor = 4, lid = 4): [PairSide, PairSide] => {
+  const wedge = (leanDeg: number, gap: number, aside: number, floor = 4, lid = 4, long = 30): [PairSide, PairSide] => {
     const lean = (leanDeg * Math.PI) / 180;
     const at = (y: number, more = 0) => 5 + y * Math.tan(lean) + more / Math.cos(lean);
     const sides = (low: number, high: number, more: number): [number, number][] => [[-at(low, more), low], [at(low, more), low], [at(high, more), high], [-at(high, more), high]];
-    return [side('wedge', extrude(sides(0, 12, 0), 30, -15).translate(aside / 1000, 0, 0)), side('frame', cutThrough([[-24, -10], [24, -10], [24, 22], [-24, 22]], [sides(-floor, 12 + lid, gap)], 20, -10))];
+    return [side('wedge', extrude(sides(0, 12, 0), long, -long / 2).translate(aside / 1000, 0, 0)), side('frame', cutThrough([[-24, -10], [24, -10], [24, 22], [-24, 22]], [sides(-floor, 12 + lid, gap)], 20, -10))];
   };
 
   it('has the same on each side, wherever it is drawn across, and the answer says which way it can go off', () => {
@@ -465,6 +475,12 @@ describe('a part between sides that lean', () => {
     expect(ask('slide', ...wedge(40, 0.2, 0, 0.03))).toMatchObject({ answer: 'too-tight', gapMm: 0.03, held: false, way: [0, 1, 0] });
   });
 
+  it('is held the same whether it ends in the frame, right with it, or a hair past it', () => {
+    for (const long of [12, 19.82, 20, 20.003, 30]) {
+      for (const floor of [0, 0.03]) expect([long, floor, ask('slide', ...wedge(15, 0.2, 0.1, floor, 4, long))]).toEqual([long, floor, expect.objectContaining({ answer: 'good', gapMm: expect.closeTo(0.2, 2), held: true })]);
+    }
+  });
+
   it('is over its floor by what is straight under it: what its sides take more on this printer has the floor beside them, and not in front', () => {
     const wide: PrinterErrors = { outsideMm: 0.34, holeMm: -0.38, from: { outside: 'measured', hole: 'measured' } };
     for (const leanDeg of [35, 45]) {
@@ -491,6 +507,39 @@ describe('a part between sides that lean', () => {
       const answer = ask('slide', ...pair);
       expect(answer).toMatchObject({ answer: 'good', gapMm: 0.2, held: false });
       expect(answer.remark).toBe('Nothing holds it from the other side: this is the gap as it is drawn.');
+    }
+  });
+});
+
+describe('a point in a pit', () => {
+  /** A flat bar with a point at each end, between two pits that are so much wider. It is so far from the bottom of each: under 0, it is too long. */
+  const pointed = (pointDeg: number, pitDeg: number, mm: number, high: number): [PairSide, PairSide] => {
+    const slope = (deg: number) => Math.tan((deg * Math.PI) / 180);
+    const tip = 10 + 2.5 / slope(pointDeg);
+    const [bottom, wide] = [tip + mm, 6 * slope(pitDeg)];
+    const pit = [[bottom, 0], [bottom - 6, wide], [bottom + 6, wide], [bottom + 6, -wide], [bottom - 6, -wide]] as [number, number][];
+    const bar = extrude([[-tip, 0], [-10, -2.5], [10, -2.5], [tip, 0], [10, 2.5], [-10, 2.5]], high, -high / 2);
+    return [side('bar', bar), side('pits', together(extrude([...pit].reverse(), 12, -6), extrude(pit.map(([x, y]): [number, number] => [-x, y]), 12, -6)))];
+  };
+  /** The pits are 12 mm high, and the bar is less, as much or more. */
+  const PITS = ([[20, 40], [30, 45], [15, 70]] as const).flatMap(([pointDeg, pitDeg]) => [8, 12, 20].map((high) => ({ pointDeg, pitDeg, high })));
+  /** There, no face is straight in front of another one: it is as far from each side of the pit as it is straight out of that. */
+  const straight = (pitDeg: number, mm: number) => expect.closeTo(mm * Math.sin((pitDeg * Math.PI) / 180), 2) as number;
+
+  it('has the room that is straight out of the sides of the pit, and as much less than nothing when it is too long', () => {
+    for (const { pointDeg, pitDeg, high } of PITS) {
+      for (const mm of [0.3, 0.05, -0.02, -0.05]) expect([pointDeg, high, mm, ask('press', ...pointed(pointDeg, pitDeg, mm, high)).gapMm]).toEqual([pointDeg, high, mm, straight(pitDeg, mm)]);
+    }
+  });
+
+  it('is never good when it is too long for that, nor when it should only touch', () => {
+    for (const { pointDeg, pitDeg, high } of PITS) {
+      for (const kind of ['press', 'touch'] as const) {
+        for (const mm of [-0.1, -0.12, -0.2, -0.5]) {
+          const { answer, overlapMm } = ask(kind, ...pointed(pointDeg, pitDeg, mm, high));
+          expect([kind, pointDeg, high, mm, answer, overlapMm]).toEqual([kind, pointDeg, high, mm, 'overlap', straight(pitDeg, -mm)]);
+        }
+      }
     }
   });
 });

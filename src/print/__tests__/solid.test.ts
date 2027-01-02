@@ -78,9 +78,12 @@ describe('solidOf', () => {
     const hollow = (each: number) => together(fine(24, 24, 24, [8, 8, 8], each), insideOut(cube));
     expect(why(together(hollow(1), hollow(2)))).toBe('again');
     expect(why(together(pin(5, 20), new CylinderGeometry(5, 5, 20, 64, 3).translate(0, 10, 0).scale(0.001, 0.001, 0.001)))).toBe('again');
-    // A hollow is no copy, nor is a body in it, nor two that only have the same box and as much in them.
-    const wedge = (corner: [number, number]) => extrude([[0, 0], [16, 0], corner], 16);
-    for (const once of [meshed(2), hollow(2), together(hollow(2), box(8, 8, 8, [4, 4, 4])), together(wedge([16, 16]), wedge([0, 16])), together(cube, box(16, 16, 16, [0, 0, 4]))]) expect(why(once)).toBeNull();
+    // Once as one, and once as two halves.
+    const halves = together(box(8, 16, 16), box(8, 16, 16, [8, 0, 0]));
+    for (const twice of [together(halves, meshed(3)), together(meshed(3), halves)]) expect(why(twice)).toBe('again');
+    // A hollow is no copy, nor is a body in it, nor two that only have the same box and as much in them, nor what stands in something and ends where that does.
+    const wedges = together(extrude([[0, 0], [16, 0], [16, 16]], 16), extrude([[0, 0], [16, 16], [0, 16]], 16));
+    for (const once of [meshed(2), hollow(2), together(hollow(2), box(8, 8, 8, [4, 4, 4])), halves, wedges, together(cube, box(16, 16, 16, [0, 0, 4])), together(box(40, 5, 40), box(10, 5, 10, [10, 0, 10]))]) expect(why(once)).toBeNull();
   });
 
   it('keeps bodies apart that share an edge or a face, each with two faces at every edge of its own', () => {
