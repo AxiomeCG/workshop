@@ -525,12 +525,14 @@ function aroundOf(solid: Solid, face: number, at: Vector3): Around {
     // From each to the one beside it.
     for (let h = twins[nextOf(nextOf(corner))]!; h !== corner; h = twins[nextOf(nextOf(h))]!) all.push(Math.floor(h / 3));
   } else {
-    const edge = own.find((h) => {
+    const offMm = own.map((h) => {
       const [from, way] = [towards(h), towards(nextOf(h))];
       way.sub(from);
-      return from.addScaledVector(way, -from.dot(way) / way.lengthSq()).length() < TOUCHING_MM;
+      return from.addScaledVector(way, -from.dot(way) / way.lengthSq()).length();
     });
-    if (edge !== undefined) all.push(Math.floor(twins[edge]! / 3));
+    // Near a sharp corner of a face, two of its edges are that near: it is on the nearest one.
+    const least = Math.min(...offMm);
+    if (least < TOUCHING_MM) all.push(Math.floor(twins[own[offMm.indexOf(least)]!]! / 3));
   }
   const out = new Vector3();
   const rim = all.flatMap((one) => {
